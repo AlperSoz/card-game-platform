@@ -1,3 +1,4 @@
+import type { GameDefinition } from "@talo/engine";
 import {
   CreateGuestSessionResponseSchema,
   ListLobbiesResponseSchema,
@@ -83,6 +84,67 @@ export async function getPresetApi(idOrCode: string): Promise<PresetRecord> {
         throw new Error("Missing preset field");
       }
       return PresetRecordSchema.parse((raw as { preset: unknown }).preset);
+    }
+  );
+}
+
+export async function createPresetApi(
+  definition: GameDefinition
+): Promise<PresetRecord> {
+  return fetchJson(
+    "/api/presets",
+    (raw) => {
+      if (raw === null || typeof raw !== "object" || !("preset" in raw)) {
+        throw new Error("Missing preset field");
+      }
+      return PresetRecordSchema.parse((raw as { preset: unknown }).preset);
+    },
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ definition })
+    }
+  );
+}
+
+export async function updatePresetApi(
+  id: string,
+  definition: GameDefinition
+): Promise<PresetRecord> {
+  return fetchJson(
+    `/api/presets/${encodeURIComponent(id)}`,
+    (raw) => {
+      if (raw === null || typeof raw !== "object" || !("preset" in raw)) {
+        throw new Error("Missing preset field");
+      }
+      return PresetRecordSchema.parse((raw as { preset: unknown }).preset);
+    },
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ definition })
+    }
+  );
+}
+
+export async function deletePresetApi(
+  id: string
+): Promise<{ deleted: boolean; id: string }> {
+  return fetchJson(
+    `/api/presets/${encodeURIComponent(id)}`,
+    (raw) => {
+      if (
+        raw === null ||
+        typeof raw !== "object" ||
+        !("deleted" in raw) ||
+        !("id" in raw)
+      ) {
+        throw new Error("Missing delete response fields");
+      }
+      return raw as { deleted: boolean; id: string };
+    },
+    {
+      method: "DELETE"
     }
   );
 }

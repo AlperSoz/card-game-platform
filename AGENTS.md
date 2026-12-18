@@ -32,7 +32,7 @@
   - `packages/engine` *(Phase 1 — DONE)*: Pure TS declarative rule engine (`@talo/engine`), Zod schemas, Murlan & Color Rush presets, Vitest suite.
   - `packages/protocol` *(Phase 2 — DONE)*: Shared typed Socket.IO & REST Zod schemas (`@talo/protocol`).
   - `apps/server` *(Phase 2 — DONE)*: Fastify + Socket.IO authoritative lobby/match server + `node:sqlite` storage behind `StorageRepository` (presets, match results, HMAC reconnect tokens).
-  - `apps/web` *(Phase 3 — DONE; Phase 4 — NEXT)*: React + Vite + Tailwind CSS + Motion + Zustand SPA (wrap-ready for Tauri / Capacitor) consuming `@talo/protocol`.
+  - `apps/web` *(Phase 3 & Phase 4 — DONE)*: React + Vite + Tailwind CSS + Motion + Zustand SPA (wrap-ready for Tauri / Capacitor) consuming `@talo/protocol`, including the Game Studio & Custom Card Game Builder.
 
 ## Murlan Default Ruleset & House Rules
 - **Deck & Rank Order:** 54 cards (`3 < 4 < 5 < 6 < 7 < 8 < 9 < 10 < J < Q < K < A < 2 < Black Joker < Red Joker`), dealt evenly (`2–6` players). Black & Red Jokers cannot pair.
@@ -64,7 +64,14 @@
     - `pnpm.cmd typecheck` — passed (`pnpm -r typecheck` across all 4 packages)
     - `pnpm.cmd test` — passed (`15` test files, `51` tests passing: `25` in `@talo/engine`, `5` in `@talo/protocol`, `8` in `@talo/server`, `13` in `@talo/web`)
   - Live E2E verification: Two-player browser session verified against `@talo/server` (`127.0.0.1:5173` → `127.0.0.1:3001`) covering guest entry, room creation, dynamic house-rule modification, `?invite=CODE` auto-join, ready/start, server-authoritative move rejection toast, valid `3♠` play/pass trick cycle, and mid-match reload reconnect recovery.
-- **Phase 4 — Custom Card Game Builder & Sharing: NEXT**
+- **Phase 4 — Custom Card Game Builder & Sharing: COMPLETE**
+  - Scope: `apps/web` + `apps/server` (`PresetLibraryView`, `PresetPreviewModal` with `?preset=CODE` & Share Code import, 7-tab `GameBuilderView` with auto-slugged IDs, deck generators & card effect inspector, `climb_combo`/`match_top` editors, between-rounds exchange & scoring, declarative House Rules designer with live `applyHouseRules` preview, live `GameDefinitionSchema` & playability diagnostics, raw JSON import/export, data-driven custom suit/color card rendering, and `RoomManager.startMatch` `MATCH_START_FAILED` error handling).
+  - Verified commands:
+    - `pnpm.cmd typecheck` — passed (`pnpm -r typecheck` across all 4 packages)
+    - `pnpm.cmd build` — passed (`packages/engine/dist/`, `packages/protocol/dist/`, `apps/server/dist/`, `apps/web/dist/`)
+    - `pnpm.cmd test` — passed (`18` test files, `60` tests passing: `25` in `@talo/engine`, `5` in `@talo/protocol`, `9` in `@talo/server`, `21` in `@talo/web`)
+  - Live E2E verification: Two-player browser session verified against `@talo/server` (`127.0.0.1:5173` → `127.0.0.1:3001`) covering cloning `Murlan` in Game Studio, auto-slugging `studio_turbo_murlan`, adding a custom house rule with live patch validation, saving to SQLite (`shareCode` `6RZKQC2G`), loading via `?preset=6RZKQC2G` into Preset Preview, hosting a room, toggling the custom house rule in `HouseRulesPanel`, `?invite=CODE` auto-join, ready/start, and live turn sync on the oval felt table.
+- **Phase 5 — Polish, Packaging & Ranked/Profile Extensions: NEXT**
 
 ## Non-Negotiable Conventions for Phase 2+
 1. Validate all client Socket.IO intents and REST payloads with shared Zod schemas in `packages/protocol`.

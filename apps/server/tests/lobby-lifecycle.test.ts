@@ -1,3 +1,4 @@
+import { COLOR_RUSH_PRESET } from "@talo/engine";
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type TaloServerInstance } from "../src/server.js";
 import {
@@ -160,5 +161,66 @@ describe("Lobby lifecycle, invite codes, host controls & dynamic house rules", (
       roomId: pubCreate.room.roomId
     });
     expect(joinById.ok).toBe(true);
+  });
+
+  it("returns MATCH_START_FAILED cleanly when a custom preset has too few cards to deal", async () => {
+    server = await createServer({ dbPath: ":memory:", port: 0 });
+    const { url } = await server.listen();
+
+    const undersizedPreset = {
+      ...structuredClone(COLOR_RUSH_PRESET),
+      meta: {
+        ...COLOR_RUSH_PRESET.meta,
+        id: "undersized_custom",
+        name: "Undersized Custom"
+      },
+      deck: {
+        decksCount: 1,
+        cards: COLOR_RUSH_PRESET.deck.cards.slice(0, 2).map((card) => ({
+          ...card,
+          count: 2
+        }))
+      },
+      deal: {
+        mode: "fixed_count" as const,
+        cardsPerPlayer: 10,
+        flipInitialPlayCard: false
+      }
+    };
+
+    const createPresetRes = await fetch(`${url}/api/presets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ definition: undersizedPreset })
+    });
+    expect(createPresetRes.status).toBe(201);
+
+    const host = await connectGuestClient(url, { displayName: "Host" }, sockets);
+    const guest = await connectGuestClient(url, { displayName: "Guest" }, sockets);
+
+    const createRoom = await emitAck(host.socket, "lobby:create", {
+      name: "Undersized Room",
+      presetId: "undersized_custom",
+      visibility: "public"
+    });
+    expect(createRoom.ok).toBe(true);
+    if (!createRoom.ok) return;
+
+    const joinRoom = await emitAck(guest.socket, "lobby:join", {
+      roomId: createRoom.room.roomId
+    });
+    expect(joinRoom.ok).toBe(true);
+
+    const ready = await emitAck(guest.socket, "lobby:set_ready", {
+      isReady: true
+    });
+    expect(ready.ok).toBe(true);
+
+    const startRes = await emitAck(host.socket, "lobby:start_match", {});
+    expect(startRes.ok).toBe(false);
+    if (!startRes.ok) {
+      expect(startRes.error.code).toBe("MATCH_START_FAILED");
+      expect(startRes.error.message).toContain("cannot deal");
+    }
   });
 });

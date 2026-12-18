@@ -1,4 +1,11 @@
-import { ArrowRight, Plus, RefreshCw, Ticket, Users } from "lucide-react";
+import {
+  ArrowRight,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Ticket,
+  Users
+} from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { CreateRoomModal } from "../components/lobby/CreateRoomModal.js";
 import { useAppStore } from "../store/useAppStore.js";
@@ -9,6 +16,7 @@ export function LobbyBrowserView() {
   const isLoadingLobbies = useAppStore((s) => s.isLoadingLobbies);
   const lobbyPresetFilter = useAppStore((s) => s.lobbyPresetFilter);
   const setLobbyPresetFilter = useAppStore((s) => s.setLobbyPresetFilter);
+  const setActiveMainView = useAppStore((s) => s.setActiveMainView);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
   const joinRoom = useAppStore((s) => s.joinRoom);
 
@@ -69,6 +77,15 @@ export function LobbyBrowserView() {
               Join Code
             </button>
           </form>
+
+          <button
+            type="button"
+            onClick={() => setActiveMainView("studio")}
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 hover:text-[var(--accent-primary)]"
+          >
+            <Sparkles className="h-4 w-4 text-[var(--accent-primary)]" />
+            <span>Game Studio</span>
+          </button>
 
           <button
             type="button"
@@ -195,6 +212,9 @@ export function LobbyBrowserView() {
 
       <CreateRoomModal
         isOpen={isCreateOpen}
+        initialPresetId={
+          lobbyPresetFilter !== "all" ? lobbyPresetFilter : undefined
+        }
         onClose={() => setIsCreateOpen(false)}
       />
     </main>

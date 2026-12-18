@@ -8,6 +8,7 @@ import type {
 import type {
   ClientGameIntent,
   GuestSession,
+  PresetRecord,
   PresetSummary,
   PublicLobbySummary,
   RoomSnapshot,
@@ -17,10 +18,17 @@ import { create } from "zustand";
 import {
   ApiClientError,
   createGuestSessionApi,
+  createPresetApi,
+  deletePresetApi,
   getPresetApi,
   listLobbiesApi,
-  listPresetsApi
+  listPresetsApi,
+  updatePresetApi
 } from "../lib/api.js";
+import {
+  cloneGameDefinition,
+  createScratchGameDefinition
+} from "../lib/builder-utils.js";
 import type { HandSortMode } from "../lib/hand-utils.js";
 import {
   createSocketClient,
@@ -38,10 +46,12 @@ import {
 } from "../lib/socket.js";
 import {
   clearInviteCodeFromUrl,
+  clearPresetCodeFromUrl,
   clearStoredSession,
   loadRememberedDisplayName,
   loadStoredSession,
   readInviteCodeFromUrl,
+  readPresetCodeFromUrl,
   saveRememberedDisplayName,
   saveStoredSession
 } from "../lib/storage.js";
@@ -66,6 +76,14 @@ export interface PostMatchState {
   finalState: PlayerViewState;
 }
 
+export type MainView = "lobbies" | "studio";
+
+export interface BuilderSession {
+  mode: "create" | "edit";
+  initialDefinition: GameDefinition;
+  shareCode: string | null;
+}
+
 interface AppState {
   session: GuestSession | null;
   rememberedDisplayName: string;
@@ -73,9 +91,16 @@ interface AppState {
   isBootstrapping: boolean;
   isAuthenticating: boolean;
   pendingInviteCode: string | null;
+  pendingPresetCode: string | null;
+  activeMainView: MainView;
 
   presets: PresetSummary[];
   presetDefinitions: Record<string, GameDefinition>;
+  previewPreset: PresetRecord | null;
+  isLoadingPreset: boolean;
+  builderSession: BuilderSession | null;
+  hostModalPresetId: string | null;
+
   lobbies: PublicLobbySummary[];
   isLoadingLobbies: boolean;
   lobbyPresetFilter: string;
@@ -101,6 +126,20 @@ interface AppState {
   refreshLobbies: () => Promise<void>;
   ensurePresetDefinition: (presetId: string) => Promise<GameDefinition | null>;
   setLobbyPresetFilter: (presetId: string) => void;
+  setActiveMainView: (view: MainView) => void;
+  openHostModalForPreset: (presetId: string) => void;
+  closeHostModal: () => void;
+  openPresetPreview: (idOrCode: string) => Promise<PresetRecord | null>;
+  closePresetPreview: () => void;
+  openBuilderCreate: (template?: GameDefinition) => void;
+  openBuilderClone: (idOrCode: string) => Promise<boolean>;
+  openBuilderEdit: (id: string) => Promise<boolean>;
+  closeBuilder: () => void;
+  saveCustomPreset: (
+    mode: "create" | "edit",
+    definition: GameDefinition
+  ) => Promise<PresetRecord | null>;
+  deleteCustomPreset: (id: string) => Promise<boolean>;
 
   createRoom: (input: {
     name: string;
@@ -236,6 +275,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
 
       const pendingInvite = get().pendingInviteCode;
+      const pendingPreset = get().pendingPresetCode;
       if (pendingInvite && !payload.room) {
         set({ pendingInviteCode: null });
         clearInviteCodeFromUrl();
@@ -243,6 +283,15 @@ export const useAppStore = create<AppState>((set, get) => {
       } else if (pendingInvite && payload.room) {
         set({ pendingInviteCode: null });
         clearInviteCodeFromUrl();
+      }
+
+      if (pendingPreset && !payload.room && !pendingInvite) {
+        set({ pendingPresetCode: null, activeMainView: "studio" });
+        clearPresetCodeFromUrl();
+        void get().openPresetPreview(pendingPreset);
+      } else if (pendingPreset) {
+        set({ pendingPresetCode: null });
+        clearPresetCodeFromUrl();
       }
     });
 
@@ -364,9 +413,15 @@ export const useAppStore = create<AppState>((set, get) => {
     isBootstrapping: true,
     isAuthenticating: false,
     pendingInviteCode: readInviteCodeFromUrl(),
+    pendingPresetCode: readPresetCodeFromUrl(),
+    activeMainView: "lobbies",
 
     presets: [],
     presetDefinitions: {},
+    previewPreset: null,
+    isLoadingPreset: false,
+    builderSession: null,
+    hostModalPresetId: null,
     lobbies: [],
     isLoadingLobbies: false,
     lobbyPresetFilter: "all",
@@ -510,6 +565,243 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ lobbyPresetFilter: presetId });
     },
 
+    setActiveMainView(view) {
+      set({ activeMainView: view });
+    },
+
+    openHostModalForPreset(presetId) {
+      set({ hostModalPresetId: presetId, previewPreset: null });
+    },
+
+    closeHostModal() {
+      set({ hostModalPresetId: null });
+    },
+
+    async openPresetPreview(idOrCode) {
+      const key = idOrCode.trim();
+      if (!key) return null;
+      set({ isLoadingPreset: true });
+      try {
+        const record = await getPresetApi(key);
+        set((state) => ({
+          previewPreset: record,
+          isLoadingPreset: false,
+          presetDefinitions: {
+            ...state.presetDefinitions,
+            [record.id]: record.definition
+          }
+        }));
+        return record;
+      } catch (error) {
+        set({ isLoadingPreset: false });
+        pushToast({
+          tone: "error",
+          title: "Preset not found",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not load preset by that ID or share code."
+        });
+        return null;
+      }
+    },
+
+    closePresetPreview() {
+      set({ previewPreset: null });
+    },
+
+    openBuilderCreate(template) {
+      const existingIds = new Set(get().presets.map((p) => p.id));
+      const initialDefinition = template
+        ? structuredClone(template)
+        : createScratchGameDefinition(existingIds);
+      set({
+        activeMainView: "studio",
+        previewPreset: null,
+        builderSession: {
+          mode: "create",
+          initialDefinition,
+          shareCode: null
+        }
+      });
+    },
+
+    async openBuilderClone(idOrCode) {
+      set({ isLoadingPreset: true });
+      try {
+        const record = await getPresetApi(idOrCode);
+        const existingIds = new Set(get().presets.map((p) => p.id));
+        const cloned = cloneGameDefinition(record.definition, existingIds);
+        set((state) => ({
+          isLoadingPreset: false,
+          previewPreset: null,
+          activeMainView: "studio",
+          presetDefinitions: {
+            ...state.presetDefinitions,
+            [record.id]: record.definition
+          },
+          builderSession: {
+            mode: "create",
+            initialDefinition: cloned,
+            shareCode: null
+          }
+        }));
+        return true;
+      } catch (error) {
+        set({ isLoadingPreset: false });
+        pushToast({
+          tone: "error",
+          title: "Could not clone preset",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Failed to load preset definition."
+        });
+        return false;
+      }
+    },
+
+    async openBuilderEdit(id) {
+      set({ isLoadingPreset: true });
+      try {
+        const record = await getPresetApi(id);
+        if (record.source !== "custom") {
+          set({ isLoadingPreset: false });
+          pushToast({
+            tone: "warning",
+            title: "Built-in preset is read-only",
+            message: "Clone it instead to customize your own version."
+          });
+          return false;
+        }
+        set((state) => ({
+          isLoadingPreset: false,
+          previewPreset: null,
+          activeMainView: "studio",
+          presetDefinitions: {
+            ...state.presetDefinitions,
+            [record.id]: record.definition
+          },
+          builderSession: {
+            mode: "edit",
+            initialDefinition: structuredClone(record.definition),
+            shareCode: record.shareCode
+          }
+        }));
+        return true;
+      } catch (error) {
+        set({ isLoadingPreset: false });
+        pushToast({
+          tone: "error",
+          title: "Could not open preset editor",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Failed to load custom preset."
+        });
+        return false;
+      }
+    },
+
+    closeBuilder() {
+      set({ builderSession: null });
+    },
+
+    async saveCustomPreset(mode, definition) {
+      try {
+        const saved =
+          mode === "create"
+            ? await createPresetApi(definition)
+            : await updatePresetApi(definition.meta.id, definition);
+
+        const refreshedPresets = await listPresetsApi().catch(() => null);
+        set((state) => {
+          const nextSummary = {
+            id: saved.id,
+            shareCode: saved.shareCode,
+            source: saved.source,
+            name: saved.name,
+            description: saved.description,
+            version: saved.version,
+            minPlayers: saved.minPlayers,
+            maxPlayers: saved.maxPlayers,
+            houseRules: saved.houseRules,
+            createdAt: saved.createdAt,
+            updatedAt: saved.updatedAt
+          };
+          const fallbackPresets = state.presets.some((p) => p.id === saved.id)
+            ? state.presets.map((p) => (p.id === saved.id ? nextSummary : p))
+            : [...state.presets, nextSummary];
+
+          return {
+            presets: refreshedPresets ?? fallbackPresets,
+            presetDefinitions: {
+              ...state.presetDefinitions,
+              [saved.id]: saved.definition
+            },
+            builderSession: {
+              mode: "edit",
+              initialDefinition: structuredClone(saved.definition),
+              shareCode: saved.shareCode
+            }
+          };
+        });
+
+        pushToast({
+          tone: "success",
+          title: mode === "create" ? "Custom game saved" : "Changes saved",
+          message: saved.shareCode
+            ? `Share code: ${saved.shareCode}`
+            : saved.name
+        });
+        return saved;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not save preset",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Failed to save custom preset."
+        });
+        return null;
+      }
+    },
+
+    async deleteCustomPreset(id) {
+      try {
+        await deletePresetApi(id);
+        set((state) => {
+          const nextDefinitions = { ...state.presetDefinitions };
+          delete nextDefinitions[id];
+          return {
+            presets: state.presets.filter((p) => p.id !== id),
+            presetDefinitions: nextDefinitions,
+            previewPreset:
+              state.previewPreset?.id === id ? null : state.previewPreset,
+            lobbyPresetFilter:
+              state.lobbyPresetFilter === id ? "all" : state.lobbyPresetFilter
+          };
+        });
+        pushToast({
+          tone: "success",
+          title: "Custom preset deleted",
+          message: "Removed from your preset library."
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not delete preset",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Failed to delete custom preset."
+        });
+        return false;
+      }
+    },
+
     async createRoom(input) {
       if (!activeSocket) return false;
       const payload: {
@@ -539,7 +831,9 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         room: res.room,
         postMatchResult: null,
-        disconnectedPlayers: {}
+        disconnectedPlayers: {},
+        hostModalPresetId: null,
+        previewPreset: null
       });
       void get().ensurePresetDefinition(res.room.presetId);
       return true;
@@ -566,7 +860,9 @@ export const useAppStore = create<AppState>((set, get) => {
       set({
         room: res.room,
         postMatchResult: null,
-        disconnectedPlayers: {}
+        disconnectedPlayers: {},
+        hostModalPresetId: null,
+        previewPreset: null
       });
       void get().ensurePresetDefinition(res.room.presetId);
       return true;

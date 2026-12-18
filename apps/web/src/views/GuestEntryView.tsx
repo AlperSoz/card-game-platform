@@ -8,6 +8,7 @@ export function GuestEntryView() {
   const rememberedDisplayName = useAppStore((s) => s.rememberedDisplayName);
   const isAuthenticating = useAppStore((s) => s.isAuthenticating);
   const pendingInviteCode = useAppStore((s) => s.pendingInviteCode);
+  const pendingPresetCode = useAppStore((s) => s.pendingPresetCode);
   const enterAsGuest = useAppStore((s) => s.enterAsGuest);
 
   const [displayName, setDisplayName] = useState(rememberedDisplayName);
@@ -81,6 +82,19 @@ export function GuestEntryView() {
                 {pendingInviteCode}
               </strong>
               . Enter your name to join automatically.
+            </span>
+          </div>
+        )}
+
+        {!pendingInviteCode && pendingPresetCode && (
+          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-hover)]">
+            <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+            <span>
+              Shared preset{" "}
+              <strong className="font-mono tracking-wider">
+                {pendingPresetCode}
+              </strong>{" "}
+              detected. Enter your name to preview, clone, or host it.
             </span>
           </div>
         )}

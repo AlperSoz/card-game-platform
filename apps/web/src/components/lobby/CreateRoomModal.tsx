@@ -6,10 +6,15 @@ import { useAppStore } from "../../store/useAppStore.js";
 
 interface CreateRoomModalProps {
   isOpen: boolean;
+  initialPresetId?: string | null | undefined;
   onClose: () => void;
 }
 
-export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
+export function CreateRoomModal({
+  isOpen,
+  initialPresetId,
+  onClose
+}: CreateRoomModalProps) {
   const session = useAppStore((s) => s.session);
   const presets = useAppStore((s) => s.presets);
   const createRoom = useAppStore((s) => s.createRoom);
@@ -23,11 +28,15 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
   useEffect(() => {
     if (!isOpen) return;
     setName(session ? `${session.displayName}'s Table` : "Card Table");
+    if (initialPresetId && presets.some((p) => p.id === initialPresetId)) {
+      setPresetId(initialPresetId);
+      return;
+    }
     const firstPreset = presets[0];
     if (firstPreset && !presets.some((p) => p.id === presetId)) {
       setPresetId(firstPreset.id);
     }
-  }, [isOpen, session, presets, presetId]);
+  }, [isOpen, session, presets, presetId, initialPresetId]);
 
   if (!isOpen) return null;
 
@@ -97,7 +106,7 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
             <span className="mb-2 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Game Preset
             </span>
-            <div className="grid gap-2.5">
+            <div className="grid max-h-60 gap-2.5 overflow-y-auto pr-1">
               {presets.map((preset) => {
                 const selected = preset.id === presetId;
                 return (
@@ -112,9 +121,16 @@ export function CreateRoomModal({ isOpen, onClose }: CreateRoomModalProps) {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {preset.name}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[var(--text-primary)]">
+                          {preset.name}
+                        </span>
+                        {preset.source === "custom" && (
+                          <span className="rounded-full border border-[var(--status-success)]/40 bg-[var(--status-success)]/12 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--status-success)]">
+                            Custom
+                          </span>
+                        )}
+                      </div>
                       <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
                         {preset.minPlayers}–{preset.maxPlayers} players
                       </span>

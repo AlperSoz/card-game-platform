@@ -57,6 +57,12 @@ function SuitSvg({
   }
 }
 
+const STANDARD_SUITS = new Set(["spades", "hearts", "diamonds", "clubs"]);
+
+function isStandardSuit(suit: string | null): suit is string {
+  return suit !== null && STANDARD_SUITS.has(suit);
+}
+
 function getSuitColorStyle(card: CardInstance): {
   textColor: string;
   accentBg: string;
@@ -89,6 +95,30 @@ function getSuitColorStyle(card: CardInstance): {
       accentBg: "bg-[#D97706]/14"
     };
   }
+  if (card.color === "purple") {
+    return {
+      textColor: "text-[#7C3AED]",
+      accentBg: "bg-[#7C3AED]/12"
+    };
+  }
+  if (card.color === "orange") {
+    return {
+      textColor: "text-[#EA580C]",
+      accentBg: "bg-[#EA580C]/12"
+    };
+  }
+  if (card.color === "teal") {
+    return {
+      textColor: "text-[#0D9488]",
+      accentBg: "bg-[#0D9488]/12"
+    };
+  }
+  if (card.color === "pink") {
+    return {
+      textColor: "text-[#DB2777]",
+      accentBg: "bg-[#DB2777]/12"
+    };
+  }
   return {
     textColor: "text-[var(--suit-ink)]",
     accentBg: "bg-[var(--suit-ink)]/10"
@@ -115,7 +145,9 @@ export function PlayingCard({
 }: PlayingCardProps) {
   const isJoker =
     card.tags.includes("joker") || card.rank === "BJ" || card.rank === "RJ";
-  const isSuited = card.suit !== null && !isJoker;
+  const isSuited = isStandardSuit(card.suit) && !isJoker;
+  const hasCustomSuit =
+    card.suit !== null && !isStandardSuit(card.suit) && !isJoker;
   const isRoyal =
     card.rank === "J" ||
     card.rank === "Q" ||
@@ -170,6 +202,11 @@ export function PlayingCard({
                   : "mt-0.5 h-3.5 w-3.5"
             }
           />
+        )}
+        {hasCustomSuit && card.suit && (
+          <span className="mt-0.5 text-[8px] font-bold uppercase tracking-wider opacity-80">
+            {card.suit.slice(0, 3)}
+          </span>
         )}
       </div>
 
@@ -227,6 +264,25 @@ export function PlayingCard({
               }
             />
           </div>
+        ) : hasCustomSuit && card.suit ? (
+          <div
+            className={`flex max-w-full flex-col items-center justify-center rounded-lg border border-current/25 px-2 py-1 text-center ${accentBg} ${textColor}`}
+          >
+            <span
+              className={`font-['Space_Grotesk'] font-bold ${
+                size === "sm"
+                  ? "text-xs"
+                  : size === "md"
+                    ? "text-sm"
+                    : "text-lg"
+              }`}
+            >
+              {cornerRank}
+            </span>
+            <span className="max-w-16 truncate text-[8px] font-bold uppercase tracking-wider opacity-85">
+              {card.suit}
+            </span>
+          </div>
         ) : (
           <div
             className={`flex items-center justify-center rounded-lg border border-current/25 px-2 py-1 ${accentBg} ${textColor}`}
@@ -273,6 +329,11 @@ export function PlayingCard({
                   : "mt-0.5 h-3.5 w-3.5"
             }
           />
+        )}
+        {hasCustomSuit && card.suit && (
+          <span className="mt-0.5 text-[8px] font-bold uppercase tracking-wider opacity-80">
+            {card.suit.slice(0, 3)}
+          </span>
         )}
       </div>
     </div>

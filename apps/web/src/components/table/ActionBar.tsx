@@ -32,7 +32,12 @@ export function ActionBar({
   const drawActive = isDrawPileActive(state, definition);
   const canPassInClimb =
     state.activeTrick.combo !== null && !(viewer?.hasPassed ?? false);
-  const canPassInDraw = drawActive && state.hasDrawnThisTurn;
+  const allowPassAfterDraw =
+    definition?.playRules.mode === "match_top"
+      ? definition.playRules.passAfterDraw
+      : true;
+  const canPassInDraw =
+    drawActive && state.hasDrawnThisTurn && allowPassAfterDraw;
   const canPass =
     isViewerTurn &&
     (definition?.playRules.mode === "match_top"

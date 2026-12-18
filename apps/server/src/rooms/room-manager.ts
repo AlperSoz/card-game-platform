@@ -625,18 +625,26 @@ export class RoomManager {
 
     this.reindexLobbySeats(room);
     const matchId = `match_${randomUUID()}`;
-    const created = createMatch(
-      appliedResult.definition,
-      room.players.map((p) => ({
-        playerId: p.playerId,
-        displayName: p.displayName
-      })),
-      {
-        matchId,
-        seed: seed ?? randomUUID(),
-        houseRulesApplied: appliedResult.applied
-      }
-    );
+    let created: ReturnType<typeof createMatch>;
+    try {
+      created = createMatch(
+        appliedResult.definition,
+        room.players.map((p) => ({
+          playerId: p.playerId,
+          displayName: p.displayName
+        })),
+        {
+          matchId,
+          seed: seed ?? randomUUID(),
+          houseRulesApplied: appliedResult.applied
+        }
+      );
+    } catch (error) {
+      return err(
+        "MATCH_START_FAILED",
+        error instanceof Error ? error.message : "Failed to initialize match"
+      );
+    }
 
     room.effectiveDefinition = appliedResult.definition;
     room.houseRulesApplied = appliedResult.applied;

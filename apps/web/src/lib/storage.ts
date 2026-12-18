@@ -82,3 +82,34 @@ export function buildInviteShareUrl(inviteCode: string): string {
   const path = window.location.pathname;
   return `${origin}${path}?invite=${encodeURIComponent(normalized)}`;
 }
+
+export function readPresetCodeFromUrl(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get("preset")?.trim();
+    if (!raw) return null;
+    return raw.slice(0, 64);
+  } catch {
+    return null;
+  }
+}
+
+export function clearPresetCodeFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("preset")) return;
+    url.searchParams.delete("preset");
+    const nextSearch = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ""}${url.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  } catch {
+    // Ignore history errors.
+  }
+}
+
+export function buildPresetShareUrl(shareCodeOrId: string): string {
+  const normalized = shareCodeOrId.trim();
+  const origin = window.location.origin;
+  const path = window.location.pathname;
+  return `${origin}${path}?preset=${encodeURIComponent(normalized)}`;
+}

@@ -1,0 +1,613 @@
+import {
+  applyHouseRules,
+  BUILTIN_PRESETS,
+  COLOR_RUSH_PRESET,
+  MURLAN_PRESET,
+  validateGameDefinition,
+  type CardInstance,
+  type CardTemplate,
+  type GameDefinition,
+  type HouseRuleDefinition,
+  type HouseRuleValue,
+  type PlayRules
+} from "@talo/engine";
+
+export type BuilderTabId =
+  | "basics"
+  | "deck"
+  | "zones"
+  | "play"
+  | "rounds"
+  | "house_rules"
+  | "json";
+
+export interface BuilderDiagnostic {
+  severity: "error" | "warning";
+  tab: BuilderTabId;
+  path: string;
+  message: string;
+}
+
+export interface BuilderDiagnosticsResult {
+  isValid: boolean;
+  errors: BuilderDiagnostic[];
+  warnings: BuilderDiagnostic[];
+  totalCards: number;
+}
+
+export interface HouseRuleSetPathSuggestion {
+  path: string;
+  label: string;
+  mode?: "climb_combo" | "match_top";
+}
+
+export const HOUSE_RULE_SET_PATH_SUGGESTIONS: readonly HouseRuleSetPathSuggestion[] =
+  [
+    { path: "roundRules.totalRounds", label: "Total Rounds" },
+    { path: "deck.decksCount", label: "Deck Count" },
+    {
+      path: "roundRules.betweenRoundsExchange.enabled",
+      label: "Between-Rounds Exchange Enabled"
+    },
+    { path: "deal.cardsPerPlayer", label: "Cards Per Player (Fixed Deal)" },
+    { path: "deal.flipInitialPlayCard", label: "Flip Initial Play Card" },
+    { path: "zones.drawPile.enabled", label: "Draw Pile Enabled" },
+    {
+      path: "zones.drawPile.reshuffleDiscardWhenEmpty",
+      label: "Reshuffle Discard When Empty"
+    },
+    {
+      path: "turnOrder.firstRoundLeader.mustIncludeCard",
+      label: "Must Include Opening Card"
+    },
+    {
+      path: "playRules.passing.lockoutUntilTrickClear",
+      label: "Lock Out on Pass",
+      mode: "climb_combo"
+    },
+    {
+      path: "playRules.passing.drawOnPassCount",
+      label: "Draw Cards on Pass",
+      mode: "climb_combo"
+    },
+    {
+      path: "playRules.straightRules.minLength",
+      label: "Min Straight Length",
+      mode: "climb_combo"
+    },
+    {
+      path: "playRules.drawWhenUnableCount",
+      label: "Draw Count When Unable",
+      mode: "match_top"
+    },
+    {
+      path: "playRules.allowPlayDrawnCard",
+      label: "Allow Playing Drawn Card",
+      mode: "match_top"
+    },
+    {
+      path: "playRules.passAfterDraw",
+      label: "Allow Pass After Draw",
+      mode: "match_top"
+    },
+    {
+      path: "playRules.allowMultiSameRank",
+      label: "Allow Multi Same Rank",
+      mode: "match_top"
+    }
+  ];
+
+export function slugifyPresetId(name: string): string {
+  const cleaned = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 48)
+    .replace(/_+$/g, "");
+  return cleaned.length > 0 ? cleaned : "custom_game";
+}
+
+export function ensureUniquePresetId(
+  baseSlug: string,
+  existingIds: ReadonlySet<string>
+): string {
+  const reserved = new Set<string>([
+    ...Object.keys(BUILTIN_PRESETS),
+    ...existingIds
+  ]);
+  const normalized = slugifyPresetId(baseSlug);
+  if (!reserved.has(normalized)) {
+    return normalized;
+  }
+
+  let suffix = 2;
+  while (reserved.has(`${normalized}_${suffix}`)) {
+    suffix += 1;
+  }
+  return `${normalized}_${suffix}`;
+}
+
+export function generateStandard54Cards(): CardTemplate[] {
+  return structuredClone(MURLAN_PRESET.deck.cards);
+}
+
+export function generateStandard52Cards(): CardTemplate[] {
+  return structuredClone(MURLAN_PRESET.deck.cards).filter(
+    (card) => !card.tags.includes("joker")
+  );
+}
+
+export function generateColorRushCards(): CardTemplate[] {
+  return structuredClone(COLOR_RUSH_PRESET.deck.cards);
+}
+
+export function generateMinimalStarterCards(): CardTemplate[] {
+  const colors = ["red", "blue", "green", "gold"] as const;
+  const cards: CardTemplate[] = [];
+  for (const color of colors) {
+    const cap = color.charAt(0).toUpperCase() + color.slice(1);
+    for (let n = 1; n <= 5; n++) {
+      cards.push({
+        id: `${color}_${n}`,
+        name: `${cap} ${n}`,
+        rank: String(n),
+        rankValue: n,
+        suit: null,
+        color,
+        count: 1,
+        effects: [],
+        tags: ["number"]
+      });
+    }
+  }
+  return cards;
+}
+
+export function createDefaultPlayRules(
+  mode: "climb_combo" | "match_top"
+): PlayRules {
+  if (mode === "match_top") {
+    return {
+      mode: "match_top",
+      matchBy: ["color", "rank"],
+      allowMultiSameRank: false,
+      drawWhenUnableCount: 1,
+      allowPlayDrawnCard: true,
+      passAfterDraw: true,
+      mustDeclareOnWild: "color"
+    };
+  }
+
+  return {
+    mode: "climb_combo",
+    combos: [
+      {
+        id: "single",
+        kind: "single",
+        overrideTier: 0,
+        mustMatchLength: true,
+        overrideComparison: "strict_length_then_high"
+      },
+      {
+        id: "pair",
+        kind: "pair",
+        overrideTier: 0,
+        mustMatchLength: true,
+        overrideComparison: "strict_length_then_high"
+      },
+      {
+        id: "triple",
+        kind: "triple",
+        overrideTier: 0,
+        mustMatchLength: true,
+        overrideComparison: "strict_length_then_high"
+      },
+      {
+        id: "four_of_a_kind",
+        kind: "four_of_a_kind",
+        overrideTier: 1,
+        mustMatchLength: true,
+        overrideComparison: "strict_length_then_high"
+      },
+      {
+        id: "straight",
+        kind: "straight",
+        overrideTier: 0,
+        minLength: 5,
+        mustMatchLength: true,
+        overrideComparison: "strict_length_then_high"
+      },
+      {
+        id: "straight_flush",
+        kind: "straight_flush",
+        overrideTier: 2,
+        minLength: 5,
+        mustMatchLength: false,
+        overrideComparison: "length_then_high"
+      }
+    ],
+    straightRules: {
+      sequenceOrder: [
+        "A",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "J",
+        "Q",
+        "K",
+        "A"
+      ],
+      minLength: 5
+    },
+    passing: {
+      lockoutUntilTrickClear: true,
+      clearTrickWhenAllOthersPass: true,
+      drawOnPassCount: 0
+    }
+  };
+}
+
+export function createScratchGameDefinition(
+  existingIds: ReadonlySet<string>
+): GameDefinition {
+  const name = "My Custom Game";
+  return {
+    meta: {
+      id: ensureUniquePresetId(slugifyPresetId(name), existingIds),
+      name,
+      description:
+        "A custom card game built in Talo Game Studio.",
+      version: "1.0.0",
+      minPlayers: 2,
+      maxPlayers: 6
+    },
+    deck: {
+      decksCount: 1,
+      cards: generateStandard52Cards()
+    },
+    zones: {
+      drawPile: {
+        enabled: false,
+        reshuffleDiscardWhenEmpty: false
+      },
+      playPile: {
+        trackHistory: true
+      },
+      discardPile: {
+        enabled: true
+      }
+    },
+    deal: {
+      mode: "deal_all_evenly",
+      flipInitialPlayCard: false
+    },
+    turnOrder: {
+      initialDirection: 1,
+      firstRoundLeader: {
+        mode: "seat_zero"
+      },
+      subsequentRoundLeader: "previous_loser"
+    },
+    playRules: createDefaultPlayRules("climb_combo"),
+    roundRules: {
+      totalRounds: 3,
+      endCondition: "until_one_remains",
+      betweenRoundsExchange: {
+        enabled: false,
+        tiers: []
+      },
+      scoring: {
+        mode: "placement_points"
+      }
+    },
+    houseRules: []
+  };
+}
+
+export function cloneGameDefinition(
+  source: GameDefinition,
+  existingIds: ReadonlySet<string>
+): GameDefinition {
+  const cloned = structuredClone(source);
+  const nextName = `${source.meta.name} Remix`;
+  cloned.meta.name = nextName;
+  cloned.meta.id = ensureUniquePresetId(slugifyPresetId(nextName), existingIds);
+  cloned.meta.version = "1.0.0";
+  return cloned;
+}
+
+export function createBlankCardTemplate(
+  existingCardIds: ReadonlySet<string>
+): CardTemplate {
+  let index = 1;
+  while (existingCardIds.has(`custom_card_${index}`)) {
+    index += 1;
+  }
+  return {
+    id: `custom_card_${index}`,
+    name: `Custom Card ${index}`,
+    rank: "C",
+    rankValue: 10,
+    suit: null,
+    color: "gold",
+    count: 1,
+    effects: [],
+    tags: ["custom"]
+  };
+}
+
+export function createDefaultHouseRule(
+  existingRuleIds: ReadonlySet<string>,
+  playMode: "climb_combo" | "match_top"
+): HouseRuleDefinition {
+  let index = 1;
+  while (existingRuleIds.has(`custom_rule_${index}`)) {
+    index += 1;
+  }
+  return {
+    id: `custom_rule_${index}`,
+    label: `Quick Match ${index}`,
+    description:
+      playMode === "match_top"
+        ? "Optional house rule toggle for lobby hosts."
+        : "Play a single quick round instead of multiple rounds.",
+    controlType: "boolean",
+    defaultValue: false,
+    applyWhen: true,
+    patches: [
+      {
+        op: "set",
+        path: "roundRules.totalRounds",
+        value: 1
+      }
+    ]
+  };
+}
+
+export function cardTemplateToPreviewInstance(card: CardTemplate): CardInstance {
+  return {
+    instanceId: `${card.id}#preview`,
+    templateId: card.id,
+    name: card.name,
+    rank: card.rank,
+    rankValue: card.rankValue,
+    suit: card.suit,
+    color: card.color,
+    effects: card.effects.map((e) => ({ ...e })),
+    tags: [...card.tags]
+  };
+}
+
+export function countTotalDeckCards(definition: GameDefinition): number {
+  const perDeck = definition.deck.cards.reduce(
+    (sum, card) => sum + (Number.isFinite(card.count) ? Math.max(0, card.count) : 0),
+    0
+  );
+  return perDeck * Math.max(1, definition.deck.decksCount);
+}
+
+function mapPathToTab(pathSegments: readonly (string | number)[]): BuilderTabId {
+  const root = String(pathSegments[0] ?? "");
+  switch (root) {
+    case "meta":
+      return "basics";
+    case "deck":
+      return "deck";
+    case "zones":
+    case "deal":
+    case "turnOrder":
+      return "zones";
+    case "playRules":
+      return "play";
+    case "roundRules":
+      return "rounds";
+    case "houseRules":
+      return "house_rules";
+    default:
+      return "basics";
+  }
+}
+
+function collectRuleTestValues(rule: HouseRuleDefinition): HouseRuleValue[] {
+  const values: HouseRuleValue[] = [rule.defaultValue];
+  if (rule.controlType === "boolean") {
+    values.push(!Boolean(rule.defaultValue));
+  } else if (rule.controlType === "select" && rule.options) {
+    for (const opt of rule.options) {
+      values.push(opt.value);
+    }
+  } else if (rule.controlType === "number") {
+    if (rule.min !== undefined) values.push(rule.min);
+    if (rule.max !== undefined) values.push(rule.max);
+  }
+  return Array.from(new Set(values));
+}
+
+export function diagnoseGameDefinition(
+  draft: GameDefinition,
+  options: {
+    mode: "create" | "edit";
+    existingIds: ReadonlySet<string>;
+  }
+): BuilderDiagnosticsResult {
+  const errors: BuilderDiagnostic[] = [];
+  const warnings: BuilderDiagnostic[] = [];
+  const totalCards = countTotalDeckCards(draft);
+
+  const schemaResult = validateGameDefinition(draft);
+  if (!schemaResult.success) {
+    for (const issue of schemaResult.error.issues) {
+      const pathStr = issue.path.join(".") || "definition";
+      errors.push({
+        severity: "error",
+        tab: mapPathToTab(issue.path),
+        path: pathStr,
+        message: issue.message
+      });
+    }
+  }
+
+  if (options.mode === "create") {
+    if (draft.meta.id in BUILTIN_PRESETS) {
+      errors.push({
+        severity: "error",
+        tab: "basics",
+        path: "meta.id",
+        message: `Preset ID '${draft.meta.id}' is reserved by a built-in game.`
+      });
+    } else if (options.existingIds.has(draft.meta.id)) {
+      errors.push({
+        severity: "error",
+        tab: "basics",
+        path: "meta.id",
+        message: `Preset ID '${draft.meta.id}' already exists.`
+      });
+    }
+  }
+
+  if (schemaResult.success) {
+    try {
+      applyHouseRules(schemaResult.data, {});
+    } catch (error) {
+      errors.push({
+        severity: "error",
+        tab: "house_rules",
+        path: "houseRules",
+        message:
+          error instanceof Error
+            ? error.message
+            : "House rule defaults failed validation."
+      });
+    }
+
+    for (const rule of schemaResult.data.houseRules) {
+      const testValues = collectRuleTestValues(rule);
+      for (const val of testValues) {
+        try {
+          applyHouseRules(schemaResult.data, { [rule.id]: val });
+        } catch (error) {
+          errors.push({
+            severity: "error",
+            tab: "house_rules",
+            path: `houseRules.${rule.id}`,
+            message:
+              error instanceof Error
+                ? `House rule '${rule.label}' (${String(val)}): ${error.message}`
+                : `House rule '${rule.label}' failed dry-run.`
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  if (draft.deal.mode === "fixed_count") {
+    const perPlayer = draft.deal.cardsPerPlayer ?? 0;
+    const minNeeded = perPlayer * draft.meta.minPlayers;
+    const maxNeeded = perPlayer * draft.meta.maxPlayers;
+    if (perPlayer > 0 && minNeeded > totalCards) {
+      errors.push({
+        severity: "error",
+        tab: "zones",
+        path: "deal.cardsPerPlayer",
+        message: `Fixed deal requires at least ${minNeeded} cards for ${draft.meta.minPlayers} players, but deck only has ${totalCards}.`
+      });
+    } else if (perPlayer > 0 && maxNeeded > totalCards) {
+      warnings.push({
+        severity: "warning",
+        tab: "zones",
+        path: "deal.cardsPerPlayer",
+        message: `A full ${draft.meta.maxPlayers}-player table needs ${maxNeeded} cards, but deck only has ${totalCards}.`
+      });
+    }
+  } else if (totalCards < draft.meta.minPlayers) {
+    errors.push({
+      severity: "error",
+      tab: "deck",
+      path: "deck.cards",
+      message: `Deck has ${totalCards} card(s), fewer than minPlayers (${draft.meta.minPlayers}).`
+    });
+  }
+
+  if (draft.turnOrder.firstRoundLeader.mode === "card_holder") {
+    const targetId = draft.turnOrder.firstRoundLeader.cardTemplateId;
+    const exists = draft.deck.cards.some((c) => c.id === targetId);
+    if (!exists) {
+      warnings.push({
+        severity: "warning",
+        tab: "zones",
+        path: "turnOrder.firstRoundLeader.cardTemplateId",
+        message: `Opening card template '${targetId}' is not in the deck; Round 1 will fall back to Seat 1.`
+      });
+    }
+  }
+
+  if (draft.playRules.mode === "match_top" && !draft.zones.drawPile.enabled) {
+    warnings.push({
+      severity: "warning",
+      tab: "zones",
+      path: "zones.drawPile.enabled",
+      message:
+        "Match Top games typically enable the Draw Pile so players can draw when unable to play."
+    });
+  }
+
+  if (
+    draft.roundRules.betweenRoundsExchange.enabled &&
+    draft.roundRules.betweenRoundsExchange.tiers.length === 0
+  ) {
+    warnings.push({
+      severity: "warning",
+      tab: "rounds",
+      path: "roundRules.betweenRoundsExchange.tiers",
+      message:
+        "Card exchange is enabled, but no exchange tiers are configured yet."
+    });
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    warnings,
+    totalCards
+  };
+}
+
+export function serializeGameDefinition(definition: GameDefinition): string {
+  return JSON.stringify(definition, null, 2);
+}
+
+export function parseGameDefinitionJson(
+  rawText: string
+): { ok: true; definition: GameDefinition } | { ok: false; errors: string[] } {
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch (error) {
+    return {
+      ok: false,
+      errors: [
+        error instanceof Error ? `Invalid JSON: ${error.message}` : "Invalid JSON"
+      ]
+    };
+  }
+
+  const result = validateGameDefinition(parsedJson);
+  if (!result.success) {
+    return {
+      ok: false,
+      errors: result.error.issues.map(
+        (issue) => `${issue.path.join(".") || "root"}: ${issue.message}`
+      )
+    };
+  }
+
+  return { ok: true, definition: result.data };
+}

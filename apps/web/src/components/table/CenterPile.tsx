@@ -30,7 +30,11 @@ const COLOR_DOT_CLASSES: Record<string, string> = {
   blue: "bg-[#2563EB]",
   green: "bg-[#059669]",
   gold: "bg-[#E5B869]",
-  black: "bg-[#1B1E26]"
+  black: "bg-[#1B1E26]",
+  purple: "bg-[#7C3AED]",
+  orange: "bg-[#EA580C]",
+  teal: "bg-[#0D9488]",
+  pink: "bg-[#DB2777]"
 };
 
 export function CenterPile({
@@ -80,7 +84,7 @@ export function CenterPile({
       {/* Climb-Combo Active Trick */}
       {latestPlay ? (
         <div className="flex flex-col items-center gap-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             {isBombCombo(latestPlay.combo) && (
               <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow">
                 <Flame className="h-3 w-3" />
@@ -93,6 +97,12 @@ export function CenterPile({
                 {lastPlayerName}
               </span>
             </span>
+            {drawPileActive && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
+                <Layers className="h-3 w-3 text-[var(--accent-primary)]" />
+                Draw ({state.drawPileCount})
+              </span>
+            )}
           </div>
 
           <div className="relative flex min-h-32 items-center justify-center">

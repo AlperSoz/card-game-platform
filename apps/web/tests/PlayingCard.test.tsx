@@ -84,4 +84,23 @@ describe("PlayingCard", () => {
     expect(screen.getByLabelText("Wild Card")).toBeInTheDocument();
     expect(screen.getAllByText("WLD").length).toBeGreaterThanOrEqual(2);
   });
+
+  it("renders custom non-standard suits and colors cleanly", () => {
+    const starCard: CardInstance = {
+      instanceId: "7_stars#1-1",
+      templateId: "7_stars",
+      name: "7 of Stars",
+      rank: "7",
+      rankValue: 7,
+      suit: "stars",
+      color: "purple",
+      effects: [],
+      tags: ["custom"]
+    };
+
+    render(<PlayingCard card={starCard} />);
+    expect(screen.getByLabelText("7 of Stars")).toBeInTheDocument();
+    expect(screen.getByText("stars")).toBeInTheDocument();
+    expect(screen.getAllByText("sta").length).toBeGreaterThanOrEqual(2);
+  });
 });

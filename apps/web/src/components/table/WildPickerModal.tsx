@@ -14,7 +14,11 @@ const COLOR_SWATCHES: Record<string, string> = {
   red: "border-[#D64550] bg-[#D64550]/20 text-[#FCA5A5] hover:bg-[#D64550]/35",
   blue: "border-[#3B82F6] bg-[#3B82F6]/20 text-[#93C5FD] hover:bg-[#3B82F6]/35",
   green: "border-[#10B981] bg-[#10B981]/20 text-[#6EE7B7] hover:bg-[#10B981]/35",
-  gold: "border-[#E5B869] bg-[#E5B869]/20 text-[#FDE68A] hover:bg-[#E5B869]/35"
+  gold: "border-[#E5B869] bg-[#E5B869]/20 text-[#FDE68A] hover:bg-[#E5B869]/35",
+  purple: "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#C4B5FD] hover:bg-[#8B5CF6]/35",
+  orange: "border-[#F97316] bg-[#F97316]/20 text-[#FDBA74] hover:bg-[#F97316]/35",
+  teal: "border-[#14B8A6] bg-[#14B8A6]/20 text-[#5EEAD4] hover:bg-[#14B8A6]/35",
+  pink: "border-[#EC4899] bg-[#EC4899]/20 text-[#F9A8D4] hover:bg-[#EC4899]/35"
 };
 
 export function WildPickerModal({

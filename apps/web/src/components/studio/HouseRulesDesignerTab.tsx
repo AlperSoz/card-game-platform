@@ -1,0 +1,829 @@
+import {
+  applyHouseRules,
+  ComboKindSchema,
+  type ComboKind,
+  type GameDefinition,
+  type HouseRuleDefinition,
+  type HouseRulePatch,
+  type HouseRuleValue
+} from "@talo/engine";
+import { AlertCircle, CheckCircle2, Plus, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  createDefaultHouseRule,
+  HOUSE_RULE_SET_PATH_SUGGESTIONS
+} from "../../lib/builder-utils.js";
+import { HouseRulesPanel } from "../lobby/HouseRulesPanel.js";
+
+interface HouseRulesDesignerTabProps {
+  draft: GameDefinition;
+  onChange: (updater: (prev: GameDefinition) => GameDefinition) => void;
+}
+
+function coerceRuleValue(raw: string): HouseRuleValue {
+  const trimmed = raw.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed !== "" && !Number.isNaN(Number(trimmed))) {
+    return Number(trimmed);
+  }
+  return raw;
+}
+
+export function HouseRulesDesignerTab({
+  draft,
+  onChange
+}: HouseRulesDesignerTabProps) {
+  const [previewOverrides, setPreviewOverrides] = useState<
+    Record<string, HouseRuleValue>
+  >({});
+
+  const uniqueCardTags = useMemo(() => {
+    const tags = new Set<string>();
+    for (const card of draft.deck.cards) {
+      for (const t of card.tags) {
+        tags.add(t);
+      }
+    }
+    return Array.from(tags);
+  }, [draft.deck.cards]);
+
+  const pathSuggestions = useMemo(
+    () =>
+      HOUSE_RULE_SET_PATH_SUGGESTIONS.filter(
+        (s) => !s.mode || s.mode === draft.playRules.mode
+      ),
+    [draft.playRules.mode]
+  );
+
+  const previewResult = useMemo(() => {
+    const validIds = new Set(draft.houseRules.map((r) => r.id));
+    const filteredOverrides: Record<string, HouseRuleValue> = {};
+    for (const [k, v] of Object.entries(previewOverrides)) {
+      if (validIds.has(k)) {
+        filteredOverrides[k] = v;
+      }
+    }
+    try {
+      const applied = applyHouseRules(draft, filteredOverrides);
+      return {
+        ok: true as const,
+        applied: applied.applied,
+        definition: applied.definition
+      };
+    } catch (error) {
+      return {
+        ok: false as const,
+        applied: filteredOverrides,
+        error:
+          error instanceof Error
+            ? error.message
+            : "House rule patch failed to apply."
+      };
+    }
+  }, [draft, previewOverrides]);
+
+  const addRule = () => {
+    const existingIds = new Set(draft.houseRules.map((r) => r.id));
+    const created = createDefaultHouseRule(existingIds, draft.playRules.mode);
+    onChange((prev) => ({
+      ...prev,
+      houseRules: [...prev.houseRules, created]
+    }));
+  };
+
+  const updateRule = (
+    index: number,
+    updater: (rule: HouseRuleDefinition) => HouseRuleDefinition
+  ) => {
+    onChange((prev) => ({
+      ...prev,
+      houseRules: prev.houseRules.map((r, idx) =>
+        idx === index ? updater(r) : r
+      )
+    }));
+  };
+
+  const removeRule = (index: number) => {
+    onChange((prev) => ({
+      ...prev,
+      houseRules: prev.houseRules.filter((_, idx) => idx !== index)
+    }));
+  };
+
+  const changeControlType = (
+    index: number,
+    controlType: "boolean" | "number" | "select"
+  ) => {
+    updateRule(index, (rule) => {
+      const base: HouseRuleDefinition = {
+        id: rule.id,
+        label: rule.label,
+        description: rule.description,
+        controlType,
+        defaultValue:
+          controlType === "boolean"
+            ? false
+            : controlType === "number"
+              ? 3
+              : 1,
+        patches: rule.patches
+      };
+      if (controlType === "select") {
+        base.options = [
+          { label: "Option A", value: 1 },
+          { label: "Option B", value: 3 }
+        ];
+      } else if (controlType === "number") {
+        base.min = 1;
+        base.max = 10;
+      }
+      if (rule.applyWhen !== undefined) {
+        base.applyWhen = controlType === "boolean" ? true : base.defaultValue;
+      }
+      return base;
+    });
+  };
+
+  const addPatch = (ruleIndex: number) => {
+    updateRule(ruleIndex, (rule) => ({
+      ...rule,
+      patches: [
+        ...rule.patches,
+        {
+          op: "set",
+          path: pathSuggestions[0]?.path ?? "roundRules.totalRounds",
+          value: "$value"
+        }
+      ]
+    }));
+  };
+
+  const updatePatch = (
+    ruleIndex: number,
+    patchIndex: number,
+    nextPatch: HouseRulePatch
+  ) => {
+    updateRule(ruleIndex, (rule) => ({
+      ...rule,
+      patches: rule.patches.map((p, idx) =>
+        idx === patchIndex ? nextPatch : p
+      )
+    }));
+  };
+
+  const removePatch = (ruleIndex: number, patchIndex: number) => {
+    updateRule(ruleIndex, (rule) => ({
+      ...rule,
+      patches: rule.patches.filter((_, idx) => idx !== patchIndex)
+    }));
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-12">
+      {/* Rule Definitions Editor */}
+      <div className="space-y-4 lg:col-span-7">
+        <div className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+          <div>
+            <h2 className="font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
+              Lobby House Rules Designer
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Build dynamic toggles, selectors, or steppers that patch the game definition per room.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addRule}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add House Rule</span>
+          </button>
+        </div>
+
+        {draft.houseRules.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 p-10 text-center text-xs text-[var(--text-muted)]">
+            No house rules yet. Click <strong>Add House Rule</strong> to expose lobby options to room hosts.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {draft.houseRules.map((rule, ruleIdx) => (
+              <section
+                key={`${rule.id}-${ruleIdx}`}
+                className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+                  <div>
+                    <span className="font-mono text-xs font-bold text-[var(--accent-primary)]">
+                      {rule.id}
+                    </span>
+                    <h3 className="font-['Space_Grotesk'] text-base font-bold text-[var(--text-primary)]">
+                      {rule.label}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeRule(ruleIdx)}
+                    className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--status-danger)]/15 hover:text-[var(--status-danger)]"
+                    aria-label={`Delete house rule ${rule.label}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--text-muted)]">
+                      Rule ID
+                    </label>
+                    <input
+                      type="text"
+                      value={rule.id}
+                      onChange={(e) =>
+                        updateRule(ruleIdx, (r) => ({ ...r, id: e.target.value }))
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--text-muted)]">
+                      Control Type
+                    </label>
+                    <select
+                      aria-label={`Control type for ${rule.label}`}
+                      value={rule.controlType}
+                      onChange={(e) =>
+                        changeControlType(
+                          ruleIdx,
+                          e.target.value as "boolean" | "number" | "select"
+                        )
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                    >
+                      <option value="boolean">Boolean Switch</option>
+                      <option value="select">Select Options</option>
+                      <option value="number">Number Stepper</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--text-muted)]">
+                      Label
+                    </label>
+                    <input
+                      type="text"
+                      value={rule.label}
+                      onChange={(e) =>
+                        updateRule(ruleIdx, (r) => ({
+                          ...r,
+                          label: e.target.value
+                        }))
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--text-muted)]">
+                      Description
+                    </label>
+                    <input
+                      type="text"
+                      value={rule.description}
+                      onChange={(e) =>
+                        updateRule(ruleIdx, (r) => ({
+                          ...r,
+                          description: e.target.value
+                        }))
+                      }
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+                </div>
+
+                {/* Control-Specific Config */}
+                <div className="grid gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[var(--text-muted)]">
+                      Default Value
+                    </label>
+                    {rule.controlType === "boolean" ? (
+                      <select
+                        value={String(Boolean(rule.defaultValue))}
+                        onChange={(e) =>
+                          updateRule(ruleIdx, (r) => ({
+                            ...r,
+                            defaultValue: e.target.value === "true"
+                          }))
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="true">True (On)</option>
+                        <option value="false">False (Off)</option>
+                      </select>
+                    ) : rule.controlType === "number" ? (
+                      <input
+                        type="number"
+                        value={Number(rule.defaultValue)}
+                        onChange={(e) =>
+                          updateRule(ruleIdx, (r) => ({
+                            ...r,
+                            defaultValue: Number(e.target.value) || 0
+                          }))
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                    ) : (
+                      <select
+                        value={String(rule.defaultValue)}
+                        onChange={(e) => {
+                          const matched = rule.options?.find(
+                            (o) => String(o.value) === e.target.value
+                          );
+                          if (matched) {
+                            updateRule(ruleIdx, (r) => ({
+                              ...r,
+                              defaultValue: matched.value
+                            }));
+                          }
+                        }}
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                      >
+                        {(rule.options ?? []).map((opt, oIdx) => (
+                          <option key={oIdx} value={String(opt.value)}>
+                            {opt.label} ({String(opt.value)})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  {/* Optional applyWhen */}
+                  <div>
+                    <label className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
+                      <input
+                        type="checkbox"
+                        checked={rule.applyWhen !== undefined}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          updateRule(ruleIdx, (r) => {
+                            if (!enabled) {
+                              const { applyWhen: _removed, ...rest } = r;
+                              return rest;
+                            }
+                            return { ...r, applyWhen: r.defaultValue };
+                          });
+                        }}
+                        className="accent-[var(--accent-primary)]"
+                      />
+                      <span>Only apply patches when value equals</span>
+                    </label>
+                    {rule.applyWhen !== undefined && (
+                      <input
+                        type="text"
+                        value={String(rule.applyWhen)}
+                        onChange={(e) =>
+                          updateRule(ruleIdx, (r) => ({
+                            ...r,
+                            applyWhen: coerceRuleValue(e.target.value)
+                          }))
+                        }
+                        className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                      />
+                    )}
+                  </div>
+
+                  {rule.controlType === "number" && (
+                    <>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                          Min Value
+                        </label>
+                        <input
+                          type="number"
+                          value={rule.min ?? 1}
+                          onChange={(e) =>
+                            updateRule(ruleIdx, (r) => ({
+                              ...r,
+                              min: Number(e.target.value)
+                            }))
+                          }
+                          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-[var(--text-muted)]">
+                          Max Value
+                        </label>
+                        <input
+                          type="number"
+                          value={rule.max ?? 10}
+                          onChange={(e) =>
+                            updateRule(ruleIdx, (r) => ({
+                              ...r,
+                              max: Number(e.target.value)
+                            }))
+                          }
+                          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {rule.controlType === "select" && (
+                    <div className="space-y-2 sm:col-span-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+                          Select Options
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateRule(ruleIdx, (r) => ({
+                              ...r,
+                              options: [
+                                ...(r.options ?? []),
+                                {
+                                  label: `Option ${(r.options?.length ?? 0) + 1}`,
+                                  value: (r.options?.length ?? 0) + 1
+                                }
+                              ]
+                            }))
+                          }
+                          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[11px] text-[var(--text-primary)]"
+                        >
+                          + Option
+                        </button>
+                      </div>
+                      {(rule.options ?? []).map((opt, optIdx) => (
+                        <div key={optIdx} className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={opt.label}
+                            placeholder="Label"
+                            onChange={(e) =>
+                              updateRule(ruleIdx, (r) => ({
+                                ...r,
+                                options: (r.options ?? []).map((o, i) =>
+                                  i === optIdx ? { ...o, label: e.target.value } : o
+                                )
+                              }))
+                            }
+                            className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                          />
+                          <input
+                            type="text"
+                            value={String(opt.value)}
+                            placeholder="Value"
+                            onChange={(e) => {
+                              const nextVal = coerceRuleValue(e.target.value);
+                              updateRule(ruleIdx, (r) => ({
+                                ...r,
+                                options: (r.options ?? []).map((o, i) =>
+                                  i === optIdx ? { ...o, value: nextVal } : o
+                                )
+                              }));
+                            }}
+                            className="w-24 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={(rule.options?.length ?? 0) <= 1}
+                            onClick={() =>
+                              updateRule(ruleIdx, (r) => ({
+                                ...r,
+                                options: (r.options ?? []).filter(
+                                  (_, i) => i !== optIdx
+                                )
+                              }))
+                            }
+                            className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-danger)] disabled:opacity-30"
+                            aria-label={`Remove option ${opt.label}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Patches Editor */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Declarative Patches ({rule.patches.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => addPatch(ruleIdx)}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)]/60"
+                    >
+                      + Add Patch
+                    </button>
+                  </div>
+
+                  {rule.patches.map((patch, pIdx) => (
+                    <div
+                      key={pIdx}
+                      className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <select
+                          aria-label={`Patch ${pIdx + 1} operation`}
+                          value={patch.op}
+                          onChange={(e) => {
+                            const op = e.target.value as HouseRulePatch["op"];
+                            if (op === "set") {
+                              updatePatch(ruleIdx, pIdx, {
+                                op: "set",
+                                path:
+                                  pathSuggestions[0]?.path ??
+                                  "roundRules.totalRounds",
+                                value: "$value"
+                              });
+                            } else if (op === "set_combo_tier") {
+                              updatePatch(ruleIdx, pIdx, {
+                                op: "set_combo_tier",
+                                comboKind: "four_of_a_kind",
+                                overrideTier: 0
+                              });
+                            } else if (op === "set_combo_min_length") {
+                              updatePatch(ruleIdx, pIdx, {
+                                op: "set_combo_min_length",
+                                comboKind: "straight",
+                                minLength: "$value"
+                              });
+                            } else {
+                              updatePatch(ruleIdx, pIdx, {
+                                op: "exclude_cards_by_tag",
+                                tag: uniqueCardTags[0] ?? "joker"
+                              });
+                            }
+                          }}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-primary)]"
+                        >
+                          <option value="set">set (dot-path)</option>
+                          <option value="set_combo_tier">set_combo_tier</option>
+                          <option value="set_combo_min_length">
+                            set_combo_min_length
+                          </option>
+                          <option value="exclude_cards_by_tag">
+                            exclude_cards_by_tag
+                          </option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => removePatch(ruleIdx, pIdx)}
+                          className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--status-danger)]"
+                          aria-label={`Remove patch ${pIdx + 1}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {patch.op === "set" && (
+                        <div className="space-y-2">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <select
+                              aria-label="Suggested target path"
+                              value={
+                                pathSuggestions.some((s) => s.path === patch.path)
+                                  ? patch.path
+                                  : "__custom__"
+                              }
+                              onChange={(e) => {
+                                if (e.target.value !== "__custom__") {
+                                  updatePatch(ruleIdx, pIdx, {
+                                    ...patch,
+                                    path: e.target.value
+                                  });
+                                }
+                              }}
+                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                            >
+                              {pathSuggestions.map((s) => (
+                                <option key={s.path} value={s.path}>
+                                  {s.label} ({s.path})
+                                </option>
+                              ))}
+                              <option value="__custom__">Custom dot-path...</option>
+                            </select>
+
+                            <input
+                              type="text"
+                              value={patch.path}
+                              onChange={(e) =>
+                                updatePatch(ruleIdx, pIdx, {
+                                  ...patch,
+                                  path: e.target.value
+                                })
+                              }
+                              placeholder="e.g. roundRules.totalRounds"
+                              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                              <input
+                                type="checkbox"
+                                checked={patch.value === "$value"}
+                                onChange={(e) =>
+                                  updatePatch(ruleIdx, pIdx, {
+                                    ...patch,
+                                    value: e.target.checked
+                                      ? "$value"
+                                      : rule.defaultValue
+                                  })
+                                }
+                                className="accent-[var(--accent-primary)]"
+                              />
+                              <span>Bind to selected rule value ($value)</span>
+                            </label>
+
+                            {patch.value !== "$value" && (
+                              <input
+                                type="text"
+                                value={String(patch.value ?? "")}
+                                onChange={(e) =>
+                                  updatePatch(ruleIdx, pIdx, {
+                                    ...patch,
+                                    value: coerceRuleValue(e.target.value)
+                                  })
+                                }
+                                placeholder="Literal value"
+                                className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)]"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {patch.op === "set_combo_tier" && (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <select
+                            value={patch.comboKind}
+                            onChange={(e) =>
+                              updatePatch(ruleIdx, pIdx, {
+                                ...patch,
+                                comboKind: e.target.value as ComboKind
+                              })
+                            }
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                          >
+                            {ComboKindSchema.options.map((kind) => (
+                              <option key={kind} value={kind}>
+                                {kind}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            max={5}
+                            value={patch.overrideTier}
+                            onChange={(e) =>
+                              updatePatch(ruleIdx, pIdx, {
+                                ...patch,
+                                overrideTier: Math.max(
+                                  0,
+                                  Math.trunc(Number(e.target.value)) || 0
+                                )
+                              })
+                            }
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                          />
+                        </div>
+                      )}
+
+                      {patch.op === "set_combo_min_length" && (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <select
+                            value={patch.comboKind}
+                            onChange={(e) =>
+                              updatePatch(ruleIdx, pIdx, {
+                                ...patch,
+                                comboKind: e.target.value as ComboKind
+                              })
+                            }
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                          >
+                            {ComboKindSchema.options.map((kind) => (
+                              <option key={kind} value={kind}>
+                                {kind}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="flex items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                              <input
+                                type="checkbox"
+                                checked={patch.minLength === "$value"}
+                                onChange={(e) =>
+                                  updatePatch(ruleIdx, pIdx, {
+                                    ...patch,
+                                    minLength: e.target.checked ? "$value" : 3
+                                  })
+                                }
+                                className="accent-[var(--accent-primary)]"
+                              />
+                              <span>$value</span>
+                            </label>
+                            {patch.minLength !== "$value" && (
+                              <input
+                                type="number"
+                                min={2}
+                                max={13}
+                                value={patch.minLength}
+                                onChange={(e) =>
+                                  updatePatch(ruleIdx, pIdx, {
+                                    ...patch,
+                                    minLength: Math.max(
+                                      2,
+                                      Math.trunc(Number(e.target.value)) || 2
+                                    )
+                                  })
+                                }
+                                className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {patch.op === "exclude_cards_by_tag" && (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={patch.tag}
+                            onChange={(e) =>
+                              updatePatch(ruleIdx, pIdx, {
+                                ...patch,
+                                tag: e.target.value
+                              })
+                            }
+                            placeholder="Tag to exclude (e.g. joker)"
+                            className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Interactive Lobby Preview */}
+      <div className="space-y-4 lg:col-span-5">
+        <div className="sticky top-20 space-y-4">
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+              Live Room Lobby Preview
+            </span>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Test your house rules below — patches run through <code className="text-[var(--text-primary)]">applyHouseRules</code> in real time.
+            </p>
+
+            <div className="mt-3">
+              {previewResult.ok ? (
+                <div className="flex items-center gap-2 rounded-xl border border-[var(--status-success)]/40 bg-[var(--status-success)]/10 px-3 py-2 text-xs text-[var(--status-success)]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>
+                    Patches valid · {previewResult.definition.roundRules.totalRounds}{" "}
+                    round(s),{" "}
+                    {previewResult.definition.deck.cards.reduce(
+                      (s, c) => s + c.count,
+                      0
+                    ) * previewResult.definition.deck.decksCount}{" "}
+                    cards
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-3 py-2 text-xs text-[var(--status-danger)]">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{previewResult.error}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <HouseRulesPanel
+            definitions={draft.houseRules}
+            appliedValues={previewResult.applied}
+            isHost={true}
+            onUpdateRule={(ruleId, nextVal) =>
+              setPreviewOverrides((prev) => ({ ...prev, [ruleId]: nextVal }))
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

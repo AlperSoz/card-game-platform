@@ -2,11 +2,15 @@ import { useEffect } from "react";
 import { ConnectionBanner } from "./components/layout/ConnectionBanner.js";
 import { ToastStack } from "./components/layout/ToastStack.js";
 import { TopBar } from "./components/layout/TopBar.js";
+import { CreateRoomModal } from "./components/lobby/CreateRoomModal.js";
+import { PresetPreviewModal } from "./components/studio/PresetPreviewModal.js";
 import { BRAND } from "./config/brand.js";
 import { useAppStore } from "./store/useAppStore.js";
+import { GameBuilderView } from "./views/GameBuilderView.js";
 import { GuestEntryView } from "./views/GuestEntryView.js";
 import { LobbyBrowserView } from "./views/LobbyBrowserView.js";
 import { MatchTableView } from "./views/MatchTableView.js";
+import { PresetLibraryView } from "./views/PresetLibraryView.js";
 import { RoomLobbyView } from "./views/RoomLobbyView.js";
 
 export function App() {
@@ -15,7 +19,17 @@ export function App() {
   const matchState = useAppStore((s) => s.matchState);
   const postMatchResult = useAppStore((s) => s.postMatchResult);
   const isBootstrapping = useAppStore((s) => s.isBootstrapping);
+  const activeMainView = useAppStore((s) => s.activeMainView);
+  const builderSession = useAppStore((s) => s.builderSession);
+  const previewPreset = useAppStore((s) => s.previewPreset);
+  const hostModalPresetId = useAppStore((s) => s.hostModalPresetId);
   const initializeApp = useAppStore((s) => s.initializeApp);
+  const closePresetPreview = useAppStore((s) => s.closePresetPreview);
+  const openHostModalForPreset = useAppStore((s) => s.openHostModalForPreset);
+  const openBuilderClone = useAppStore((s) => s.openBuilderClone);
+  const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
+  const closeHostModal = useAppStore((s) => s.closeHostModal);
+  const pushToast = useAppStore((s) => s.pushToast);
 
   useEffect(() => {
     void initializeApp();
@@ -46,8 +60,34 @@ export function App() {
         <MatchTableView />
       ) : room ? (
         <RoomLobbyView />
+      ) : activeMainView === "studio" ? (
+        builderSession ? (
+          <GameBuilderView />
+        ) : (
+          <PresetLibraryView />
+        )
       ) : (
         <LobbyBrowserView />
+      )}
+
+      {session && !room && !inMatchView && (
+        <>
+          <PresetPreviewModal
+            preset={previewPreset}
+            onClose={closePresetPreview}
+            onHostRoom={(presetId) => openHostModalForPreset(presetId)}
+            onClone={(presetId) => void openBuilderClone(presetId)}
+            onEdit={(presetId) => void openBuilderEdit(presetId)}
+            onNotifyCopy={(title, message) =>
+              pushToast({ tone: "success", title, message })
+            }
+          />
+          <CreateRoomModal
+            isOpen={hostModalPresetId !== null}
+            initialPresetId={hostModalPresetId}
+            onClose={closeHostModal}
+          />
+        </>
       )}
     </div>
   );
