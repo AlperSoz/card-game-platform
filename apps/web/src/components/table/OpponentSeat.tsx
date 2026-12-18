@@ -1,0 +1,82 @@
+import type { PublicPlayerView } from "@talo/engine";
+import { Award, Ban, WifiOff } from "lucide-react";
+
+interface OpponentSeatProps {
+  player: PublicPlayerView;
+  isCurrentTurn: boolean;
+  isConnected: boolean;
+}
+
+export function OpponentSeat({
+  player,
+  isCurrentTurn,
+  isConnected
+}: OpponentSeatProps) {
+  const initials = player.displayName.slice(0, 2).toUpperCase();
+
+  return (
+    <div
+      className={`relative flex min-w-[146px] max-w-[188px] items-center gap-2.5 rounded-2xl border px-3 py-2.5 transition ${
+        isCurrentTurn
+          ? "border-[var(--accent-primary)] bg-[var(--bg-surface)] shadow-[0_0_24px_rgba(229,184,105,0.22)]"
+          : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/92"
+      }`}
+    >
+      {/* Avatar with active turn ring */}
+      <div
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+          isCurrentTurn
+            ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+            : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+        }`}
+      >
+        {initials}
+        {isCurrentTurn && (
+          <span
+            className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)] ring-2 ring-[var(--bg-surface)]"
+            aria-hidden="true"
+          />
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-1">
+          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+            {player.displayName}
+          </span>
+          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+            {player.score}pt
+          </span>
+        </div>
+
+        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          {/* Card count chip */}
+          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
+            <span className="inline-block h-2.5 w-2 rounded-[2px] border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)]" />
+            {player.handCount}
+          </span>
+
+          {player.finishedPlacement !== null && (
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--status-success)]/40 bg-[var(--status-success)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-success)]">
+              <Award className="h-2.5 w-2.5" />#{player.finishedPlacement}
+            </span>
+          )}
+
+          {player.finishedPlacement === null && player.hasPassed && (
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+              <Ban className="h-2.5 w-2.5" />
+              Pass
+            </span>
+          )}
+
+          {!isConnected && (
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
+              <WifiOff className="h-2.5 w-2.5" />
+              Offline
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

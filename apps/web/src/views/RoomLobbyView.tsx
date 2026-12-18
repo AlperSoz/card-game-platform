@@ -1,0 +1,359 @@
+import {
+  Check,
+  Copy,
+  Crown,
+  DoorOpen,
+  Globe,
+  Link2,
+  Lock,
+  Play,
+  Trophy,
+  UserX,
+  WifiOff
+} from "lucide-react";
+import { useState } from "react";
+import type { HouseRuleValue } from "@talo/engine";
+import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
+import { buildInviteShareUrl } from "../lib/storage.js";
+import { useAppStore } from "../store/useAppStore.js";
+
+export function RoomLobbyView() {
+  const session = useAppStore((s) => s.session);
+  const room = useAppStore((s) => s.room);
+  const presets = useAppStore((s) => s.presets);
+  const leaveRoom = useAppStore((s) => s.leaveRoom);
+  const setReady = useAppStore((s) => s.setReady);
+  const updateHouseRules = useAppStore((s) => s.updateHouseRules);
+  const changePreset = useAppStore((s) => s.changePreset);
+  const kickPlayer = useAppStore((s) => s.kickPlayer);
+  const startMatch = useAppStore((s) => s.startMatch);
+  const pushToast = useAppStore((s) => s.pushToast);
+
+  const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
+
+  if (!room || !session) return null;
+
+  const isHost = room.hostPlayerId === session.playerId;
+  const selfPlayer = room.players.find((p) => p.playerId === session.playerId);
+
+  const disconnected = room.players.find((p) => !p.isConnected);
+  const unready = room.players.find((p) => !p.isHost && !p.isReady);
+  const enoughPlayers =
+    room.players.length >= room.minPlayers &&
+    room.players.length <= room.maxPlayers;
+
+  const canStartMatch =
+    isHost && enoughPlayers && !disconnected && !unready;
+
+  let startDisabledReason: string | null = null;
+  if (!enoughPlayers) {
+    startDisabledReason = `Need ${room.minPlayers}–${room.maxPlayers} players to start (${room.players.length} seated)`;
+  } else if (disconnected) {
+    startDisabledReason = `Waiting for ${disconnected.displayName} to reconnect`;
+  } else if (unready) {
+    startDisabledReason = `Waiting for ${unready.displayName} to ready up`;
+  }
+
+  const copyText = async (value: string, type: "code" | "link") => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedType(type);
+      pushToast({
+        tone: "success",
+        title: type === "code" ? "Invite code copied" : "Invite link copied",
+        message:
+          type === "code"
+            ? `Code ${room.inviteCode} copied to clipboard.`
+            : "Shareable room link copied to clipboard."
+      });
+      window.setTimeout(() => setCopiedType(null), 2000);
+    } catch {
+      pushToast({
+        tone: "info",
+        title: "Copy manually",
+        message: value
+      });
+    }
+  };
+
+  const handleUpdateRule = (ruleId: string, nextValue: HouseRuleValue) => {
+    const nextOverrides: Record<string, HouseRuleValue> = {
+      ...room.houseRuleOverrides,
+      [ruleId]: nextValue
+    };
+    void updateHouseRules(nextOverrides);
+  };
+
+  const emptySeatCount = Math.max(0, room.maxPlayers - room.players.length);
+
+  return (
+    <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+      {/* Room Header */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+              {room.visibility === "public" ? (
+                <>
+                  <Globe className="h-3 w-3 text-[var(--accent-primary)]" />
+                  Public Room
+                </>
+              ) : (
+                <>
+                  <Lock className="h-3 w-3 text-[var(--accent-primary)]" />
+                  Private Room
+                </>
+              )}
+            </span>
+            <span className="rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+              {room.presetName} v{room.presetVersion}
+            </span>
+          </div>
+
+          <h1 className="mt-2 font-['Space_Grotesk'] text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+            {room.name}
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void copyText(room.inviteCode, "code")}
+            className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--bg-elevated)] px-3.5 py-2 font-mono text-sm font-bold tracking-widest text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)]"
+            title="Copy invite code"
+          >
+            <span>{room.inviteCode}</span>
+            {copiedType === "code" ? (
+              <Check className="h-4 w-4 text-[var(--status-success)]" />
+            ) : (
+              <Copy className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              void copyText(buildInviteShareUrl(room.inviteCode), "link")
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/50"
+          >
+            {copiedType === "link" ? (
+              <Check className="h-3.5 w-3.5 text-[var(--status-success)]" />
+            ) : (
+              <Link2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            )}
+            <span>Copy Link</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void leaveRoom()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--status-danger)]/50 hover:text-[var(--status-danger)]"
+          >
+            <DoorOpen className="h-3.5 w-3.5" />
+            <span>Leave</span>
+          </button>
+        </div>
+      </div>
+
+      {room.lastMatchResult && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-4 py-2.5 text-xs text-[var(--text-primary)]">
+          <div className="flex items-center gap-2">
+            <Trophy className="h-4 w-4 text-[var(--accent-primary)]" />
+            <span>
+              Last Match Winner:{" "}
+              <strong className="text-[var(--accent-primary)]">
+                {room.lastMatchResult.placements[0]?.displayName ?? "Winner"}
+              </strong>{" "}
+              ({room.lastMatchResult.roundsPlayed} round
+              {room.lastMatchResult.roundsPlayed === 1 ? "" : "s"})
+            </span>
+          </div>
+          <span className="text-[var(--text-muted)]">
+            Toggle ready for a rematch
+          </span>
+        </div>
+      )}
+
+      {/* Two-Column Lobby Grid */}
+      <div className="mt-6 grid gap-6 lg:grid-cols-12">
+        {/* Left: Players & Readiness */}
+        <div className="space-y-5 lg:col-span-5">
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3.5">
+              <h2 className="font-['Space_Grotesk'] text-base font-bold text-[var(--text-primary)]">
+                Seated Players ({room.players.length}/{room.maxPlayers})
+              </h2>
+              <span className="text-xs text-[var(--text-muted)]">
+                Min {room.minPlayers}
+              </span>
+            </div>
+
+            <ul className="mt-4 space-y-2.5">
+              {[...room.players]
+                .sort((a, b) => a.seatIndex - b.seatIndex)
+                .map((player) => {
+                  const isSelf = player.playerId === session.playerId;
+                  return (
+                    <li
+                      key={player.playerId}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${
+                        isSelf
+                          ? "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/8"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70"
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--accent-primary)]">
+                          {player.displayName.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                              {player.displayName}
+                            </span>
+                            {isSelf && (
+                              <span className="text-[11px] text-[var(--text-muted)]">
+                                (You)
+                              </span>
+                            )}
+                            {player.isHost && (
+                              <Crown
+                                className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
+                                aria-label="Room host"
+                              />
+                            )}
+                          </div>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            Seat {player.seatIndex + 1}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {!player.isConnected ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-danger)]">
+                            <WifiOff className="h-3 w-3" />
+                            Offline
+                          </span>
+                        ) : player.isHost ? (
+                          <span className="rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+                            Host
+                          </span>
+                        ) : player.isReady ? (
+                          <span className="rounded-full border border-[var(--status-success)]/40 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--status-success)]">
+                            Ready
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                            Waiting
+                          </span>
+                        )}
+
+                        {isHost && !isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => void kickPlayer(player.playerId)}
+                            className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--status-danger)]/15 hover:text-[var(--status-danger)]"
+                            title={`Kick ${player.displayName}`}
+                            aria-label={`Kick ${player.displayName}`}
+                          >
+                            <UserX className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+
+              {Array.from({ length: emptySeatCount }).map((_, idx) => (
+                <li
+                  key={`empty-${idx}`}
+                  className="flex items-center justify-between rounded-xl border border-dashed border-[var(--border-subtle)]/70 px-3.5 py-3 text-xs text-[var(--text-muted)]/60"
+                >
+                  <span>Open Seat {room.players.length + idx + 1}</span>
+                  <span>Invite with {room.inviteCode}</span>
+                </li>
+              ))}
+            </ul>
+
+            {/* Ready / Start Match Controls */}
+            <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
+              {isHost ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={!canStartMatch}
+                    onClick={() => void startMatch()}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Start Match</span>
+                  </button>
+                  {startDisabledReason && (
+                    <p className="text-center text-xs text-[var(--text-muted)]">
+                      {startDisabledReason}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void setReady(!(selfPlayer?.isReady ?? false))}
+                  className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+                    selfPlayer?.isReady
+                      ? "border border-[var(--status-success)]/50 bg-[var(--status-success)]/15 text-[var(--status-success)] hover:bg-[var(--status-success)]/25"
+                      : "bg-[var(--accent-primary)] text-[#0E0F12] hover:bg-[var(--accent-hover)]"
+                  }`}
+                >
+                  <Check className="h-4 w-4" />
+                  <span>
+                    {selfPlayer?.isReady ? "Ready (Click to Cancel)" : "Ready Up"}
+                  </span>
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* Game Preset Switcher */}
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <label
+              htmlFor="lobby-preset-select"
+              className="block font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]"
+            >
+              Active Game Mode
+            </label>
+            {isHost ? (
+              <select
+                id="lobby-preset-select"
+                value={room.presetId}
+                onChange={(e) => void changePreset(e.target.value)}
+                className="mt-2.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm font-medium text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+              >
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.minPlayers}–{p.maxPlayers} players)
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="mt-1.5 text-sm text-[var(--text-muted)]">
+                {room.presetName} ({room.minPlayers}–{room.maxPlayers} players)
+              </p>
+            )}
+          </section>
+        </div>
+
+        {/* Right: Dynamic House Rules */}
+        <div className="lg:col-span-7">
+          <HouseRulesPanel
+            definitions={room.houseRuleDefinitions}
+            appliedValues={room.houseRulesApplied}
+            isHost={isHost}
+            onUpdateRule={handleUpdateRule}
+          />
+        </div>
+      </div>
+    </main>
+  );
+}

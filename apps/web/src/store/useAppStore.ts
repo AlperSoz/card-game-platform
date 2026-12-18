@@ -1,0 +1,711 @@
+import type {
+  EngineEvent,
+  GameDefinition,
+  HouseRuleValue,
+  MatchResult,
+  PlayerViewState
+} from "@talo/engine";
+import type {
+  ClientGameIntent,
+  GuestSession,
+  PresetSummary,
+  PublicLobbySummary,
+  RoomSnapshot,
+  RoomVisibility
+} from "@talo/protocol";
+import { create } from "zustand";
+import {
+  ApiClientError,
+  createGuestSessionApi,
+  getPresetApi,
+  listLobbiesApi,
+  listPresetsApi
+} from "../lib/api.js";
+import type { HandSortMode } from "../lib/hand-utils.js";
+import {
+  createSocketClient,
+  emitLobbyChangePreset,
+  emitLobbyCreate,
+  emitLobbyJoin,
+  emitLobbyKick,
+  emitLobbyLeave,
+  emitLobbySetReady,
+  emitLobbyStartMatch,
+  emitLobbyUpdateHouseRules,
+  emitMatchIntent,
+  extractErrorMessage,
+  type TaloClientSocket
+} from "../lib/socket.js";
+import {
+  clearInviteCodeFromUrl,
+  clearStoredSession,
+  loadRememberedDisplayName,
+  loadStoredSession,
+  readInviteCodeFromUrl,
+  saveRememberedDisplayName,
+  saveStoredSession
+} from "../lib/storage.js";
+
+export type ConnectionStatus =
+  | "disconnected"
+  | "connecting"
+  | "connected"
+  | "reconnecting";
+
+export type ToastTone = "info" | "success" | "warning" | "error";
+
+export interface ToastItem {
+  id: string;
+  tone: ToastTone;
+  title: string;
+  message?: string;
+}
+
+export interface PostMatchState {
+  matchResult: MatchResult;
+  finalState: PlayerViewState;
+}
+
+interface AppState {
+  session: GuestSession | null;
+  rememberedDisplayName: string;
+  connectionStatus: ConnectionStatus;
+  isBootstrapping: boolean;
+  isAuthenticating: boolean;
+  pendingInviteCode: string | null;
+
+  presets: PresetSummary[];
+  presetDefinitions: Record<string, GameDefinition>;
+  lobbies: PublicLobbySummary[];
+  isLoadingLobbies: boolean;
+  lobbyPresetFilter: string;
+
+  room: RoomSnapshot | null;
+  disconnectedPlayers: Record<string, string>;
+
+  matchState: PlayerViewState | null;
+  activeMatchId: string | null;
+  recentEvents: EngineEvent[];
+  postMatchResult: PostMatchState | null;
+
+  selectedCardIds: string[];
+  handSortMode: HandSortMode;
+  isSubmittingIntent: boolean;
+  toasts: ToastItem[];
+
+  initializeApp: () => Promise<void>;
+  enterAsGuest: (displayName: string) => Promise<boolean>;
+  signOut: () => void;
+
+  refreshCatalog: () => Promise<void>;
+  refreshLobbies: () => Promise<void>;
+  ensurePresetDefinition: (presetId: string) => Promise<GameDefinition | null>;
+  setLobbyPresetFilter: (presetId: string) => void;
+
+  createRoom: (input: {
+    name: string;
+    presetId: string;
+    visibility: RoomVisibility;
+    houseRuleOverrides?: Record<string, HouseRuleValue>;
+  }) => Promise<boolean>;
+  joinRoom: (input: {
+    roomId?: string;
+    inviteCode?: string;
+  }) => Promise<boolean>;
+  leaveRoom: () => Promise<void>;
+  setReady: (isReady: boolean) => Promise<void>;
+  updateHouseRules: (overrides: Record<string, HouseRuleValue>) => Promise<void>;
+  changePreset: (presetId: string) => Promise<void>;
+  kickPlayer: (targetPlayerId: string) => Promise<void>;
+  startMatch: () => Promise<void>;
+
+  toggleCardSelection: (cardId: string) => void;
+  setSelectedCardIds: (cardIds: string[]) => void;
+  clearSelectedCards: () => void;
+  setHandSortMode: (mode: HandSortMode) => void;
+  submitIntent: (intent: ClientGameIntent) => Promise<boolean>;
+  dismissPostMatch: () => void;
+
+  pushToast: (toast: Omit<ToastItem, "id">) => void;
+  dismissToast: (id: string) => void;
+}
+
+let activeSocket: TaloClientSocket | null = null;
+let toastCounter = 0;
+
+function nextToastId(): string {
+  toastCounter += 1;
+  return `toast-${Date.now()}-${toastCounter}`;
+}
+
+function disconnectActiveSocket(): void {
+  if (activeSocket) {
+    activeSocket.removeAllListeners();
+    activeSocket.disconnect();
+    activeSocket = null;
+  }
+}
+
+export const useAppStore = create<AppState>((set, get) => {
+  const pushToast = (toast: Omit<ToastItem, "id">) => {
+    const id = nextToastId();
+    const entry: ToastItem = { ...toast, id };
+    set((state) => ({
+      toasts: [...state.toasts.slice(-4), entry]
+    }));
+
+    const duration =
+      toast.tone === "error" || toast.tone === "warning" ? 6500 : 4200;
+    window.setTimeout(() => {
+      get().dismissToast(id);
+    }, duration);
+  };
+
+  const connectWithToken = (token: string) => {
+    disconnectActiveSocket();
+    set({ connectionStatus: "connecting" });
+
+    const socket = createSocketClient(token);
+    activeSocket = socket;
+
+    socket.on("connect", () => {
+      set({ connectionStatus: "connected" });
+    });
+
+    socket.on("disconnect", (reason) => {
+      if (reason === "io client disconnect") {
+        set({ connectionStatus: "disconnected" });
+      } else {
+        set({ connectionStatus: "reconnecting" });
+      }
+    });
+
+    socket.io.on("reconnect_attempt", () => {
+      set({ connectionStatus: "reconnecting" });
+    });
+
+    socket.on("connect_error", (error) => {
+      if (error.message === "INVALID_TOKEN") {
+        disconnectActiveSocket();
+        clearStoredSession();
+        set({
+          session: null,
+          room: null,
+          matchState: null,
+          activeMatchId: null,
+          postMatchResult: null,
+          selectedCardIds: [],
+          disconnectedPlayers: {},
+          connectionStatus: "disconnected",
+          isBootstrapping: false
+        });
+        pushToast({
+          tone: "warning",
+          title: "Session expired",
+          message: "Enter your display name to start a fresh table session."
+        });
+        return;
+      }
+
+      set({ connectionStatus: "reconnecting" });
+    });
+
+    socket.on("session:ready", (payload) => {
+      saveStoredSession(payload.session);
+      const nextDisconnected: Record<string, string> = {};
+      if (payload.room) {
+        for (const p of payload.room.players) {
+          if (!p.isConnected && p.disconnectedAt) {
+            nextDisconnected[p.playerId] = p.disconnectedAt;
+          }
+        }
+      }
+
+      set({
+        session: payload.session,
+        room: payload.room,
+        matchState: payload.matchState,
+        activeMatchId: payload.room?.activeMatchId ?? null,
+        disconnectedPlayers: nextDisconnected,
+        connectionStatus: "connected",
+        isBootstrapping: false
+      });
+
+      if (payload.room) {
+        void get().ensurePresetDefinition(payload.room.presetId);
+      }
+
+      const pendingInvite = get().pendingInviteCode;
+      if (pendingInvite && !payload.room) {
+        set({ pendingInviteCode: null });
+        clearInviteCodeFromUrl();
+        void get().joinRoom({ inviteCode: pendingInvite });
+      } else if (pendingInvite && payload.room) {
+        set({ pendingInviteCode: null });
+        clearInviteCodeFromUrl();
+      }
+    });
+
+    socket.on("lobby:state", ({ room }) => {
+      set((state) => {
+        const nextDisconnected = { ...state.disconnectedPlayers };
+        const presentIds = new Set(room.players.map((p) => p.playerId));
+        for (const player of room.players) {
+          if (player.isConnected) {
+            delete nextDisconnected[player.playerId];
+          }
+        }
+        for (const existingId of Object.keys(nextDisconnected)) {
+          if (!presentIds.has(existingId)) {
+            delete nextDisconnected[existingId];
+          }
+        }
+        return {
+          room,
+          disconnectedPlayers: nextDisconnected
+        };
+      });
+      void get().ensurePresetDefinition(room.presetId);
+    });
+
+    socket.on("lobby:player_disconnected", ({ playerId, graceExpiresAt }) => {
+      set((state) => ({
+        disconnectedPlayers: {
+          ...state.disconnectedPlayers,
+          [playerId]: graceExpiresAt
+        }
+      }));
+    });
+
+    socket.on("lobby:player_reconnected", ({ playerId }) => {
+      set((state) => {
+        const next = { ...state.disconnectedPlayers };
+        delete next[playerId];
+        return { disconnectedPlayers: next };
+      });
+    });
+
+    socket.on("lobby:kicked", ({ reason }) => {
+      set({
+        room: null,
+        matchState: null,
+        activeMatchId: null,
+        postMatchResult: null,
+        selectedCardIds: [],
+        disconnectedPlayers: {}
+      });
+      pushToast({
+        tone: "warning",
+        title: "Removed from room",
+        message: reason
+      });
+    });
+
+    socket.on("match:started", ({ matchId, state, events }) => {
+      set({
+        matchState: state,
+        activeMatchId: matchId,
+        postMatchResult: null,
+        selectedCardIds: [],
+        recentEvents: events.slice(-15)
+      });
+      void get().ensurePresetDefinition(state.presetId);
+    });
+
+    socket.on("match:state", ({ matchId, state, events }) => {
+      const handIdSet = new Set(state.viewerHand.map((c) => c.instanceId));
+      set((prev) => ({
+        matchState: state,
+        activeMatchId: matchId,
+        selectedCardIds: prev.selectedCardIds.filter((id) => handIdSet.has(id)),
+        recentEvents: [...prev.recentEvents, ...events].slice(-20)
+      }));
+      void get().ensurePresetDefinition(state.presetId);
+    });
+
+    socket.on("match:ended", ({ matchResult, finalState }) => {
+      set({
+        postMatchResult: { matchResult, finalState },
+        matchState: null,
+        activeMatchId: null,
+        selectedCardIds: [],
+        isSubmittingIntent: false
+      });
+    });
+
+    socket.on("match:aborted", ({ reason }) => {
+      set({
+        matchState: null,
+        activeMatchId: null,
+        postMatchResult: null,
+        selectedCardIds: [],
+        isSubmittingIntent: false
+      });
+      pushToast({
+        tone: "error",
+        title: "Match aborted",
+        message: reason
+      });
+    });
+
+    socket.on("error:protocol", (error) => {
+      pushToast({
+        tone: "error",
+        title: "Server notice",
+        message: error.message
+      });
+    });
+  };
+
+  return {
+    session: null,
+    rememberedDisplayName: loadRememberedDisplayName(),
+    connectionStatus: "disconnected",
+    isBootstrapping: true,
+    isAuthenticating: false,
+    pendingInviteCode: readInviteCodeFromUrl(),
+
+    presets: [],
+    presetDefinitions: {},
+    lobbies: [],
+    isLoadingLobbies: false,
+    lobbyPresetFilter: "all",
+
+    room: null,
+    disconnectedPlayers: {},
+
+    matchState: null,
+    activeMatchId: null,
+    recentEvents: [],
+    postMatchResult: null,
+
+    selectedCardIds: [],
+    handSortMode: "rank_asc",
+    isSubmittingIntent: false,
+    toasts: [],
+
+    pushToast,
+
+    dismissToast(id) {
+      set((state) => ({
+        toasts: state.toasts.filter((t) => t.id !== id)
+      }));
+    },
+
+    async initializeApp() {
+      const storedSession = loadStoredSession();
+      void get().refreshCatalog();
+
+      if (!storedSession) {
+        set({ isBootstrapping: false, connectionStatus: "disconnected" });
+        return;
+      }
+
+      set({ session: storedSession });
+      connectWithToken(storedSession.token);
+    },
+
+    async enterAsGuest(displayName) {
+      const trimmed = displayName.trim();
+      if (!trimmed) {
+        pushToast({
+          tone: "warning",
+          title: "Display name required",
+          message: "Enter a name between 1 and 24 characters."
+        });
+        return false;
+      }
+
+      set({ isAuthenticating: true });
+      try {
+        const session = await createGuestSessionApi(trimmed);
+        saveStoredSession(session);
+        saveRememberedDisplayName(session.displayName);
+        set({
+          session,
+          rememberedDisplayName: session.displayName,
+          isAuthenticating: false
+        });
+        await get().refreshCatalog();
+        connectWithToken(session.token);
+        return true;
+      } catch (error) {
+        set({ isAuthenticating: false });
+        const message =
+          error instanceof ApiClientError
+            ? error.message
+            : "Could not reach the Talo server.";
+        pushToast({
+          tone: "error",
+          title: "Unable to enter",
+          message
+        });
+        return false;
+      }
+    },
+
+    signOut() {
+      disconnectActiveSocket();
+      clearStoredSession();
+      set({
+        session: null,
+        connectionStatus: "disconnected",
+        room: null,
+        disconnectedPlayers: {},
+        matchState: null,
+        activeMatchId: null,
+        recentEvents: [],
+        postMatchResult: null,
+        selectedCardIds: []
+      });
+    },
+
+    async refreshCatalog() {
+      try {
+        const [presets, lobbies] = await Promise.all([
+          listPresetsApi(),
+          listLobbiesApi()
+        ]);
+        set({ presets, lobbies });
+      } catch {
+        // Non-fatal during initial offline state; individual views handle retries.
+      }
+    },
+
+    async refreshLobbies() {
+      set({ isLoadingLobbies: true });
+      try {
+        const lobbies = await listLobbiesApi();
+        set({ lobbies, isLoadingLobbies: false });
+      } catch (error) {
+        set({ isLoadingLobbies: false });
+        pushToast({
+          tone: "error",
+          title: "Failed to refresh lobbies",
+          message:
+            error instanceof Error ? error.message : "Server unreachable"
+        });
+      }
+    },
+
+    async ensurePresetDefinition(presetId) {
+      const cached = get().presetDefinitions[presetId];
+      if (cached) return cached;
+
+      try {
+        const record = await getPresetApi(presetId);
+        set((state) => ({
+          presetDefinitions: {
+            ...state.presetDefinitions,
+            [presetId]: record.definition
+          }
+        }));
+        return record.definition;
+      } catch {
+        return null;
+      }
+    },
+
+    setLobbyPresetFilter(presetId) {
+      set({ lobbyPresetFilter: presetId });
+    },
+
+    async createRoom(input) {
+      if (!activeSocket) return false;
+      const payload: {
+        name: string;
+        presetId: string;
+        visibility: RoomVisibility;
+        houseRuleOverrides?: Record<string, HouseRuleValue>;
+      } = {
+        name: input.name,
+        presetId: input.presetId,
+        visibility: input.visibility
+      };
+      if (input.houseRuleOverrides !== undefined) {
+        payload.houseRuleOverrides = input.houseRuleOverrides;
+      }
+
+      const res = await emitLobbyCreate(activeSocket, payload);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not create room",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+
+      set({
+        room: res.room,
+        postMatchResult: null,
+        disconnectedPlayers: {}
+      });
+      void get().ensurePresetDefinition(res.room.presetId);
+      return true;
+    },
+
+    async joinRoom(input) {
+      if (!activeSocket) return false;
+      const payload: { roomId?: string; inviteCode?: string } = {};
+      if (input.roomId !== undefined) payload.roomId = input.roomId;
+      if (input.inviteCode !== undefined) {
+        payload.inviteCode = input.inviteCode.trim().toUpperCase();
+      }
+
+      const res = await emitLobbyJoin(activeSocket, payload);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not join room",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+
+      set({
+        room: res.room,
+        postMatchResult: null,
+        disconnectedPlayers: {}
+      });
+      void get().ensurePresetDefinition(res.room.presetId);
+      return true;
+    },
+
+    async leaveRoom() {
+      if (!activeSocket) return;
+      const res = await emitLobbyLeave(activeSocket);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not leave room",
+          message: extractErrorMessage(res.error)
+        });
+        return;
+      }
+
+      set({
+        room: null,
+        disconnectedPlayers: {},
+        matchState: null,
+        activeMatchId: null,
+        recentEvents: [],
+        postMatchResult: null,
+        selectedCardIds: []
+      });
+      void get().refreshLobbies();
+    },
+
+    async setReady(isReady) {
+      if (!activeSocket) return;
+      const res = await emitLobbySetReady(activeSocket, { isReady });
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Ready update failed",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async updateHouseRules(overrides) {
+      if (!activeSocket) return;
+      const res = await emitLobbyUpdateHouseRules(activeSocket, { overrides });
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "House rule update failed",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async changePreset(presetId) {
+      if (!activeSocket) return;
+      const res = await emitLobbyChangePreset(activeSocket, { presetId });
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not switch game",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async kickPlayer(targetPlayerId) {
+      if (!activeSocket) return;
+      const res = await emitLobbyKick(activeSocket, { targetPlayerId });
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Kick failed",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async startMatch() {
+      if (!activeSocket) return;
+      const res = await emitLobbyStartMatch(activeSocket, {});
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Cannot start match",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    toggleCardSelection(cardId) {
+      set((state) => {
+        const exists = state.selectedCardIds.includes(cardId);
+        return {
+          selectedCardIds: exists
+            ? state.selectedCardIds.filter((id) => id !== cardId)
+            : [...state.selectedCardIds, cardId]
+        };
+      });
+    },
+
+    setSelectedCardIds(cardIds) {
+      set({ selectedCardIds: cardIds });
+    },
+
+    clearSelectedCards() {
+      set({ selectedCardIds: [] });
+    },
+
+    setHandSortMode(mode) {
+      set({ handSortMode: mode });
+    },
+
+    async submitIntent(intent) {
+      if (!activeSocket || get().isSubmittingIntent) return false;
+      set({ isSubmittingIntent: true });
+      const res = await emitMatchIntent(activeSocket, { intent });
+      set({ isSubmittingIntent: false });
+
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Move rejected",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+
+      if (intent.type === "play_cards" || intent.type === "exchange_cards") {
+        set({ selectedCardIds: [] });
+      }
+      return true;
+    },
+
+    dismissPostMatch() {
+      set({
+        postMatchResult: null,
+        selectedCardIds: [],
+        recentEvents: []
+      });
+    }
+  };
+});

@@ -1,0 +1,127 @@
+import type { GameDefinition, PlayerViewState } from "@talo/engine";
+import { Ban, Layers, Send } from "lucide-react";
+import { isDrawPileActive } from "../../lib/hand-utils.js";
+
+interface ActionBarProps {
+  state: PlayerViewState;
+  definition: GameDefinition | null;
+  selectedCount: number;
+  isSubmitting: boolean;
+  onPlay: () => void;
+  onPass: () => void;
+  onDraw: () => void;
+}
+
+export function ActionBar({
+  state,
+  definition,
+  selectedCount,
+  isSubmitting,
+  onPlay,
+  onPass,
+  onDraw
+}: ActionBarProps) {
+  const viewer = state.players.find((p) => p.playerId === state.viewerPlayerId);
+  const isViewerTurn =
+    state.phase === "playing" &&
+    state.currentTurnPlayerId === state.viewerPlayerId;
+  const activePlayer = state.players.find(
+    (p) => p.playerId === state.currentTurnPlayerId
+  );
+
+  const drawActive = isDrawPileActive(state, definition);
+  const canPassInClimb =
+    state.activeTrick.combo !== null && !(viewer?.hasPassed ?? false);
+  const canPassInDraw = drawActive && state.hasDrawnThisTurn;
+  const canPass =
+    isViewerTurn &&
+    (definition?.playRules.mode === "match_top"
+      ? canPassInDraw
+      : canPassInClimb);
+
+  let statusText = "";
+  if (viewer?.finishedPlacement !== null && viewer?.finishedPlacement !== undefined) {
+    statusText = `Finished #${viewer.finishedPlacement} · Watching round`;
+  } else if (viewer?.hasPassed) {
+    statusText = "Passed · Locked until trick clears";
+  } else if (isViewerTurn) {
+    statusText =
+      state.pendingDrawPenalty > 0
+        ? `Your Turn · Draw +${state.pendingDrawPenalty} or stack`
+        : "Your Turn";
+  } else if (activePlayer) {
+    statusText = `Waiting for ${activePlayer.displayName}`;
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl">
+      <div className="flex items-center gap-3">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+            isViewerTurn
+              ? "border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+              : "border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+          }`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              isViewerTurn
+                ? "bg-[var(--accent-primary)] animate-pulse"
+                : "bg-[var(--text-muted)]"
+            }`}
+          />
+          {statusText}
+        </span>
+
+        {viewer && (
+          <span className="hidden text-xs text-[var(--text-muted)] sm:inline">
+            Score:{" "}
+            <strong className="font-mono text-[var(--text-primary)]">
+              {viewer.score}
+            </strong>
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {drawActive && (
+          <button
+            type="button"
+            disabled={!isViewerTurn || isSubmitting}
+            onClick={onDraw}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Layers className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span>
+              {state.pendingDrawPenalty > 0
+                ? `Draw +${state.pendingDrawPenalty}`
+                : "Draw Card"}
+            </span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          disabled={!canPass || isSubmitting}
+          onClick={onPass}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--text-muted)] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Ban className="h-3.5 w-3.5" />
+          <span>Pass</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!isViewerTurn || selectedCount === 0 || isSubmitting}
+          onClick={onPlay}
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Send className="h-3.5 w-3.5" />
+          <span>
+            Play{selectedCount > 0 ? ` (${selectedCount})` : ""}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
