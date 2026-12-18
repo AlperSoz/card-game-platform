@@ -31,12 +31,14 @@ export {
 } from "./presets.js";
 
 export {
+  BotDifficultySchema,
   ListLobbiesResponseSchema,
   LobbyPlayerSchema,
   PublicLobbySummarySchema,
   RoomSnapshotSchema,
   RoomStatusSchema,
   RoomVisibilitySchema,
+  type BotDifficulty,
   type ListLobbiesResponse,
   type LobbyPlayer,
   type PublicLobbySummary,
@@ -51,10 +53,12 @@ export {
 } from "./intents.js";
 
 export {
+  LobbyAddBotPayloadSchema,
   LobbyChangePresetPayloadSchema,
   LobbyCreatePayloadSchema,
   LobbyJoinPayloadSchema,
   LobbyKickPayloadSchema,
+  LobbyRemoveBotPayloadSchema,
   LobbySetReadyPayloadSchema,
   LobbyStartMatchPayloadSchema,
   LobbyUpdateHouseRulesPayloadSchema,
@@ -63,6 +67,7 @@ export {
   SessionIdentifyPayloadSchema,
   type AckResult,
   type ClientToServerEvents,
+  type LobbyAddBotPayload,
   type LobbyChangePresetPayload,
   type LobbyCreatePayload,
   type LobbyJoinPayload,
@@ -70,6 +75,7 @@ export {
   type LobbyKickPayload,
   type LobbyPlayerDisconnectedEvent,
   type LobbyPlayerReconnectedEvent,
+  type LobbyRemoveBotPayload,
   type LobbySetReadyPayload,
   type LobbyStartMatchPayload,
   type LobbyStateEvent,

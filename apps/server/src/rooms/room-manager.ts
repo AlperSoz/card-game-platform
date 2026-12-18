@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   applyHouseRules,
   applyIntent,
+  chooseBotIntent,
   createMatch,
   filterStateForPlayer,
   type EngineEvent,
@@ -13,6 +14,7 @@ import {
   type PlayerViewState
 } from "@talo/engine";
 import type {
+  BotDifficulty,
   ClientGameIntent,
   LobbyPlayer,
   ProtocolError,
@@ -26,6 +28,15 @@ import type { StorageRepository } from "../storage/repository.js";
 
 const INVITE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const INVITE_CODE_LENGTH = 6;
+const BOT_NAMES = [
+  "Bot Nova",
+  "Bot Orion",
+  "Bot Atlas",
+  "Bot Vega",
+  "Bot Echo",
+  "Bot Lyra"
+] as const;
+const MAX_CONSECUTIVE_BOT_ACTIONS = 200;
 
 export interface AuthenticatedPlayer {
   playerId: string;
@@ -82,6 +93,7 @@ export interface RoomManagerCallbacks {
 export interface RoomManagerOptions {
   disconnectGraceMs: number;
   lobbyDisconnectGraceMs: number;
+  botTurnDelayMs?: number | undefined;
   callbacks?: RoomManagerCallbacks;
 }
 
@@ -95,6 +107,8 @@ interface InternalPlayer {
   disconnectedAt: string | null;
   socketId: string | null;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
+  isBot: boolean;
+  botDifficulty: BotDifficulty | null;
 }
 
 interface InternalRoom {
@@ -113,6 +127,8 @@ interface InternalRoom {
   activeMatchId: string | null;
   matchState: MatchState | null;
   lastMatchResult: MatchResult | null;
+  botTurnTimer: ReturnType<typeof setTimeout> | null;
+  consecutiveBotActions: number;
   createdAt: string;
 }
 
@@ -141,6 +157,7 @@ export class RoomManager {
   private readonly rooms = new Map<string, InternalRoom>();
   private readonly inviteIndex = new Map<string, string>();
   private readonly playerRoomIndex = new Map<string, string>();
+  private readonly botTurnDelayMs: number;
   private callbacks: RoomManagerCallbacks;
 
   constructor(
@@ -148,6 +165,7 @@ export class RoomManager {
     private readonly storage: StorageRepository,
     private readonly options: RoomManagerOptions
   ) {
+    this.botTurnDelayMs = options.botTurnDelayMs ?? 650;
     this.callbacks = options.callbacks ?? {};
   }
 
@@ -213,6 +231,8 @@ export class RoomManager {
       presetId: string;
       visibility: RoomVisibility;
       houseRuleOverrides?: Record<string, HouseRuleValue> | undefined;
+      botCount?: number | undefined;
+      botDifficulty?: BotDifficulty | undefined;
     }
   ): ManagerResult<{ room: RoomSnapshot }> {
     if (this.playerRoomIndex.has(player.playerId)) {
@@ -252,7 +272,9 @@ export class RoomManager {
       isConnected: true,
       disconnectedAt: null,
       socketId,
-      disconnectTimer: null
+      disconnectTimer: null,
+      isBot: false,
+      botDifficulty: null
     };
 
     const room: InternalRoom = {
@@ -271,8 +293,22 @@ export class RoomManager {
       activeMatchId: null,
       matchState: null,
       lastMatchResult: null,
+      botTurnTimer: null,
+      consecutiveBotActions: 0,
       createdAt: new Date().toISOString()
     };
+
+    const requestedBots = Math.max(0, input.botCount ?? 0);
+    const maxBotsAllowed = Math.max(
+      0,
+      appliedResult.definition.meta.maxPlayers - 1
+    );
+    const botsToSeat = Math.min(requestedBots, maxBotsAllowed);
+    const botDifficulty = input.botDifficulty ?? "standard";
+    for (let i = 0; i < botsToSeat; i++) {
+      room.players.push(this.createBotPlayer(room, botDifficulty));
+    }
+    this.reindexLobbySeats(room);
 
     this.rooms.set(roomId, room);
     this.inviteIndex.set(inviteCode, roomId);
@@ -343,7 +379,9 @@ export class RoomManager {
       isConnected: true,
       disconnectedAt: null,
       socketId,
-      disconnectTimer: null
+      disconnectTimer: null,
+      isBot: false,
+      botDifficulty: null
     };
 
     room.players.push(newPlayer);
@@ -385,7 +423,7 @@ export class RoomManager {
         );
       }
 
-      if (room.players.length > 0) {
+      if (room.players.some((p) => !p.isBot)) {
         this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
       } else {
         this.deleteRoom(room);
@@ -394,7 +432,7 @@ export class RoomManager {
     }
 
     this.removePlayerFromRoom(room, playerId);
-    if (room.players.length === 0) {
+    if (!room.players.some((p) => !p.isBot)) {
       this.deleteRoom(room);
     } else {
       this.reindexLobbySeats(room);
@@ -460,7 +498,7 @@ export class RoomManager {
     room.houseRulesApplied = appliedResult.applied;
 
     for (const p of room.players) {
-      if (!p.isHost) {
+      if (!p.isHost && !p.isBot) {
         p.isReady = false;
       }
     }
@@ -519,10 +557,72 @@ export class RoomManager {
     room.houseRulesApplied = appliedResult.applied;
 
     for (const p of room.players) {
-      if (!p.isHost) {
+      if (!p.isHost && !p.isBot) {
         p.isReady = false;
       }
     }
+
+    const snapshot = this.toRoomSnapshot(room);
+    this.callbacks.onRoomUpdated?.(snapshot);
+    return { ok: true, room: snapshot };
+  }
+
+  addBot(
+    hostId: string,
+    input: {
+      difficulty?: BotDifficulty | undefined;
+      name?: string | undefined;
+    } = {}
+  ): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.hostPlayerId !== hostId) {
+      return err("HOST_ONLY", "Only the room host can add bots");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot add bots mid-match");
+    }
+    if (room.players.length >= room.effectiveDefinition.meta.maxPlayers) {
+      return err("ROOM_FULL", "This room has reached its player limit");
+    }
+
+    const botPlayer = this.createBotPlayer(
+      room,
+      input.difficulty ?? "standard",
+      input.name
+    );
+    room.players.push(botPlayer);
+    this.reindexLobbySeats(room);
+
+    const snapshot = this.toRoomSnapshot(room);
+    this.callbacks.onRoomUpdated?.(snapshot);
+    return { ok: true, room: snapshot };
+  }
+
+  removeBot(
+    hostId: string,
+    botPlayerId: string
+  ): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.hostPlayerId !== hostId) {
+      return err("HOST_ONLY", "Only the room host can remove bots");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot remove bots mid-match");
+    }
+
+    const target = room.players.find((p) => p.playerId === botPlayerId);
+    if (!target || !target.isBot) {
+      return err("BOT_NOT_FOUND", "Bot player not found in this room");
+    }
+
+    this.removePlayerFromRoom(room, botPlayerId);
+    this.reindexLobbySeats(room);
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
@@ -652,6 +752,7 @@ export class RoomManager {
     room.activeMatchId = matchId;
     room.matchState = created.state;
     room.lastMatchResult = null;
+    room.consecutiveBotActions = 0;
 
     const perPlayerStates = this.buildPerPlayerViews(room, created.state);
     this.callbacks.onMatchStarted?.(
@@ -661,6 +762,7 @@ export class RoomManager {
       created.events
     );
     this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    this.scheduleNextBotAction(room);
     return { ok: true, matchId };
   }
 
@@ -676,7 +778,19 @@ export class RoomManager {
       return err("NO_ACTIVE_MATCH", "No match is currently active in this room");
     }
 
+    room.consecutiveBotActions = 0;
     const engineIntent = toEngineIntent(playerId, clientIntent);
+    return this.applyMatchIntent(room, engineIntent);
+  }
+
+  private applyMatchIntent(
+    room: InternalRoom,
+    engineIntent: PlayerIntent
+  ): ManagerResult<{ events: EngineEvent[]; matchResult?: MatchResult }> {
+    if (room.status !== "in_match" || !room.matchState || !room.activeMatchId) {
+      return err("NO_ACTIVE_MATCH", "No match is currently active in this room");
+    }
+
     const applied = applyIntent(room.matchState, engineIntent);
     if (!applied.ok) {
       return err(applied.code, applied.message);
@@ -694,6 +808,7 @@ export class RoomManager {
     );
 
     if (applied.matchResult) {
+      this.clearBotTimer(room);
       this.storage.saveMatchResult(room.roomId, applied.matchResult);
       const finalStates = perPlayerStates;
 
@@ -702,7 +817,7 @@ export class RoomManager {
       room.matchState = null;
       room.lastMatchResult = applied.matchResult;
       for (const p of room.players) {
-        p.isReady = false;
+        p.isReady = p.isBot;
       }
 
       this.callbacks.onMatchEnded?.(
@@ -720,6 +835,7 @@ export class RoomManager {
       };
     }
 
+    this.scheduleNextBotAction(room);
     return { ok: true, events: applied.events };
   }
 
@@ -805,6 +921,7 @@ export class RoomManager {
 
   dispose(): void {
     for (const room of this.rooms.values()) {
+      this.clearBotTimer(room);
       for (const player of room.players) {
         this.clearPlayerTimer(player);
       }
@@ -812,6 +929,159 @@ export class RoomManager {
     this.rooms.clear();
     this.inviteIndex.clear();
     this.playerRoomIndex.clear();
+  }
+
+  private createBotPlayer(
+    room: InternalRoom,
+    difficulty: BotDifficulty,
+    customName?: string
+  ): InternalPlayer {
+    let displayName = customName?.trim();
+    if (!displayName) {
+      const taken = new Set(room.players.map((p) => p.displayName));
+      displayName =
+        BOT_NAMES.find((candidate) => !taken.has(candidate)) ??
+        `Bot #${room.players.filter((p) => p.isBot).length + 1}`;
+    }
+
+    return {
+      playerId: `bot_${randomUUID().slice(0, 8)}`,
+      displayName,
+      seatIndex: room.players.length,
+      isHost: false,
+      isReady: true,
+      isConnected: true,
+      disconnectedAt: null,
+      socketId: null,
+      disconnectTimer: null,
+      isBot: true,
+      botDifficulty: difficulty
+    };
+  }
+
+  private clearBotTimer(room: InternalRoom): void {
+    if (room.botTurnTimer !== null) {
+      clearTimeout(room.botTurnTimer);
+      room.botTurnTimer = null;
+    }
+  }
+
+  private findNextBotActor(room: InternalRoom): InternalPlayer | null {
+    const state = room.matchState;
+    if (!state || room.status !== "in_match") return null;
+
+    if (state.phase === "playing") {
+      const active = state.players[state.currentTurnIndex];
+      if (!active) return null;
+      const internal = room.players.find((p) => p.playerId === active.playerId);
+      return internal?.isBot ? internal : null;
+    }
+
+    if (state.phase === "card_exchange") {
+      for (const ex of state.pendingExchanges) {
+        if (ex.step === "low_gives_highest") {
+          const low = room.players.find((p) => p.playerId === ex.lowPlayerId);
+          if (low?.isBot) return low;
+        } else if (ex.step === "high_returns_any") {
+          const high = room.players.find((p) => p.playerId === ex.highPlayerId);
+          if (high?.isBot) return high;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private scheduleNextBotAction(room: InternalRoom): void {
+    this.clearBotTimer(room);
+    if (room.status !== "in_match" || !room.matchState || !room.activeMatchId) {
+      return;
+    }
+
+    const botActor = this.findNextBotActor(room);
+    if (!botActor) return;
+
+    const matchId = room.activeMatchId;
+    const difficulty = botActor.botDifficulty ?? "standard";
+    room.botTurnTimer = setTimeout(() => {
+      this.executeScheduledBotAction(
+        room.roomId,
+        matchId,
+        botActor.playerId,
+        difficulty
+      );
+    }, this.botTurnDelayMs);
+  }
+
+  private executeScheduledBotAction(
+    roomId: string,
+    expectedMatchId: string,
+    botPlayerId: string,
+    difficulty: BotDifficulty
+  ): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    room.botTurnTimer = null;
+
+    if (
+      room.status !== "in_match" ||
+      room.activeMatchId !== expectedMatchId ||
+      !room.matchState
+    ) {
+      return;
+    }
+
+    room.consecutiveBotActions += 1;
+    if (room.consecutiveBotActions > MAX_CONSECUTIVE_BOT_ACTIONS) {
+      this.abortMatchFromBotFailure(
+        room,
+        expectedMatchId,
+        "Match aborted after exceeding automated bot turn limit"
+      );
+      return;
+    }
+
+    const intent = chooseBotIntent(room.matchState, botPlayerId, {
+      difficulty
+    });
+    if (!intent) {
+      this.abortMatchFromBotFailure(
+        room,
+        expectedMatchId,
+        "Bot could not find a legal move for the current ruleset"
+      );
+      return;
+    }
+
+    const result = this.applyMatchIntent(room, intent);
+    if (!result.ok) {
+      this.abortMatchFromBotFailure(
+        room,
+        expectedMatchId,
+        `Bot move failed (${result.error.message})`
+      );
+    }
+  }
+
+  private abortMatchFromBotFailure(
+    room: InternalRoom,
+    matchId: string,
+    reason: string
+  ): void {
+    const recipients = room.players
+      .filter((p) => !p.isBot && p.socketId !== null)
+      .map((p) => p.socketId!);
+    this.resetRoomToLobbyAfterAbort(room);
+    if (recipients.length > 0) {
+      this.callbacks.onMatchAborted?.(
+        room.roomId,
+        matchId,
+        reason,
+        null,
+        recipients
+      );
+    }
+    this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
   }
 
   private onGraceExpired(roomId: string, playerId: string): void {
@@ -842,7 +1112,7 @@ export class RoomManager {
         );
       }
 
-      if (room.players.length > 0) {
+      if (room.players.some((p) => !p.isBot)) {
         this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
       } else {
         this.deleteRoom(room);
@@ -851,7 +1121,7 @@ export class RoomManager {
     }
 
     this.removePlayerFromRoom(room, playerId);
-    if (room.players.length === 0) {
+    if (!room.players.some((p) => !p.isBot)) {
       this.deleteRoom(room);
     } else {
       this.reindexLobbySeats(room);
@@ -883,18 +1153,21 @@ export class RoomManager {
     this.playerRoomIndex.delete(playerId);
 
     if (room.hostPlayerId === playerId && room.players.length > 0) {
-      const nextHost = room.players[0]!;
-      nextHost.isHost = true;
-      room.hostPlayerId = nextHost.playerId;
+      const nextHost = room.players.find((p) => !p.isBot);
+      if (nextHost) {
+        nextHost.isHost = true;
+        room.hostPlayerId = nextHost.playerId;
+      }
     }
   }
 
   private resetRoomToLobbyAfterAbort(room: InternalRoom): void {
+    this.clearBotTimer(room);
     room.status = "lobby";
     room.activeMatchId = null;
     room.matchState = null;
     for (const p of room.players) {
-      p.isReady = false;
+      p.isReady = p.isBot;
     }
     this.reindexLobbySeats(room);
   }
@@ -907,6 +1180,7 @@ export class RoomManager {
   }
 
   private deleteRoom(room: InternalRoom): void {
+    this.clearBotTimer(room);
     for (const p of room.players) {
       this.clearPlayerTimer(p);
       this.playerRoomIndex.delete(p.playerId);
@@ -919,11 +1193,13 @@ export class RoomManager {
     room: InternalRoom,
     state: MatchState
   ): PerPlayerViewEntry[] {
-    return room.players.map((p) => ({
-      playerId: p.playerId,
-      socketId: p.socketId,
-      state: filterStateForPlayer(state, p.playerId)
-    }));
+    return room.players
+      .filter((p) => !p.isBot)
+      .map((p) => ({
+        playerId: p.playerId,
+        socketId: p.socketId,
+        state: filterStateForPlayer(state, p.playerId)
+      }));
   }
 
   private toRoomSnapshot(room: InternalRoom): RoomSnapshot {
@@ -934,7 +1210,9 @@ export class RoomManager {
       isHost: p.isHost,
       isReady: p.isReady,
       isConnected: p.isConnected,
-      disconnectedAt: p.disconnectedAt
+      disconnectedAt: p.disconnectedAt,
+      isBot: p.isBot,
+      botDifficulty: p.botDifficulty
     }));
 
     return {

@@ -1,10 +1,12 @@
 import type {
   AckResult,
   ClientToServerEvents,
+  LobbyAddBotPayload,
   LobbyChangePresetPayload,
   LobbyCreatePayload,
   LobbyJoinPayload,
   LobbyKickPayload,
+  LobbyRemoveBotPayload,
   LobbySetReadyPayload,
   LobbyStartMatchPayload,
   LobbyUpdateHouseRulesPayload,
@@ -129,6 +131,28 @@ export function emitLobbyKick(
   return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
     (done) => {
       socket.emit("lobby:kick", payload, done);
+    }
+  );
+}
+
+export function emitLobbyAddBot(
+  socket: TaloClientSocket,
+  payload?: LobbyAddBotPayload
+) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:add_bot", payload ?? {}, done);
+    }
+  );
+}
+
+export function emitLobbyRemoveBot(
+  socket: TaloClientSocket,
+  payload: LobbyRemoveBotPayload
+) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:remove_bot", payload, done);
     }
   );
 }

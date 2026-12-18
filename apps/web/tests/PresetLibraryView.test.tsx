@@ -38,6 +38,7 @@ describe("PresetLibraryView", () => {
     const onImportCode = vi.fn();
     const onPreviewPreset = vi.fn();
     const onHostPreset = vi.fn();
+    const onPlaytestPreset = vi.fn();
     const onClonePreset = vi.fn();
     const onEditPreset = vi.fn();
     const onDeletePreset = vi.fn();
@@ -49,6 +50,7 @@ describe("PresetLibraryView", () => {
         onImportCode={onImportCode}
         onPreviewPreset={onPreviewPreset}
         onHostPreset={onHostPreset}
+        onPlaytestPreset={onPlaytestPreset}
         onClonePreset={onClonePreset}
         onEditPreset={onEditPreset}
         onDeletePreset={onDeletePreset}
@@ -73,7 +75,10 @@ describe("PresetLibraryView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import Code" }));
     expect(onImportCode).toHaveBeenCalledWith("ABCD1234");
 
-    // Host, Preview, Clone, Edit, Delete
+    // Host, Play vs Bots, Preview, Clone, Edit, Delete
+    fireEvent.click(screen.getByRole("button", { name: "Play vs Bots Turbo Custom" }));
+    expect(onPlaytestPreset).toHaveBeenCalledWith("turbo_custom", "Turbo Custom");
+
     fireEvent.click(screen.getByRole("button", { name: "Preview Turbo Custom" }));
     expect(onPreviewPreset).toHaveBeenCalledWith("turbo_custom");
 

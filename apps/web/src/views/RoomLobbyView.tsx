@@ -1,4 +1,5 @@
 import {
+  Bot,
   Check,
   Copy,
   Crown,
@@ -7,12 +8,15 @@ import {
   Link2,
   Lock,
   Play,
+  Plus,
+  Trash2,
   Trophy,
   UserX,
   WifiOff
 } from "lucide-react";
 import { useState } from "react";
 import type { HouseRuleValue } from "@talo/engine";
+import type { BotDifficulty } from "@talo/protocol";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
 import { buildInviteShareUrl } from "../lib/storage.js";
 import { useAppStore } from "../store/useAppStore.js";
@@ -26,10 +30,13 @@ export function RoomLobbyView() {
   const updateHouseRules = useAppStore((s) => s.updateHouseRules);
   const changePreset = useAppStore((s) => s.changePreset);
   const kickPlayer = useAppStore((s) => s.kickPlayer);
+  const addBot = useAppStore((s) => s.addBot);
+  const removeBot = useAppStore((s) => s.removeBot);
   const startMatch = useAppStore((s) => s.startMatch);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("standard");
 
   if (!room || !session) return null;
 
@@ -205,7 +212,11 @@ export function RoomLobbyView() {
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--accent-primary)]">
-                          {player.displayName.slice(0, 2).toUpperCase()}
+                          {player.isBot ? (
+                            <Bot className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            player.displayName.slice(0, 2).toUpperCase()
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -215,6 +226,11 @@ export function RoomLobbyView() {
                             {isSelf && (
                               <span className="text-[11px] text-[var(--text-muted)]">
                                 (You)
+                              </span>
+                            )}
+                            {player.isBot && (
+                              <span className="rounded-full border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+                                Bot · {player.botDifficulty ?? "standard"}
                               </span>
                             )}
                             {player.isHost && (
@@ -250,7 +266,19 @@ export function RoomLobbyView() {
                           </span>
                         )}
 
-                        {isHost && !isSelf && (
+                        {isHost && !isSelf && player.isBot && (
+                          <button
+                            type="button"
+                            onClick={() => void removeBot(player.playerId)}
+                            className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--status-danger)]/15 hover:text-[var(--status-danger)]"
+                            title={`Remove ${player.displayName}`}
+                            aria-label={`Remove ${player.displayName}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+
+                        {isHost && !isSelf && !player.isBot && (
                           <button
                             type="button"
                             onClick={() => void kickPlayer(player.playerId)}
@@ -276,6 +304,37 @@ export function RoomLobbyView() {
                 </li>
               ))}
             </ul>
+
+            {isHost && emptySeatCount > 0 && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3.5 py-2.5">
+                <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+                  {(["casual", "standard"] as const).map((diff) => (
+                    <button
+                      key={diff}
+                      type="button"
+                      onClick={() => setBotDifficulty(diff)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition ${
+                        botDifficulty === diff
+                          ? "bg-[var(--accent-primary)] text-[#0E0F12]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {diff}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void addBot(botDifficulty)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <Bot className="h-3.5 w-3.5" />
+                  <span>Add Bot</span>
+                </button>
+              </div>
+            )}
 
             {/* Ready / Start Match Controls */}
             <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">

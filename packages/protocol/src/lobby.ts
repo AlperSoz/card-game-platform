@@ -12,6 +12,9 @@ export type RoomVisibility = z.infer<typeof RoomVisibilitySchema>;
 export const RoomStatusSchema = z.enum(["lobby", "in_match"]);
 export type RoomStatus = z.infer<typeof RoomStatusSchema>;
 
+export const BotDifficultySchema = z.enum(["casual", "standard"]);
+export type BotDifficulty = z.infer<typeof BotDifficultySchema>;
+
 export const LobbyPlayerSchema = z.object({
   playerId: z.string().min(1),
   displayName: DisplayNameSchema,
@@ -19,7 +22,9 @@ export const LobbyPlayerSchema = z.object({
   isHost: z.boolean(),
   isReady: z.boolean(),
   isConnected: z.boolean(),
-  disconnectedAt: z.string().min(1).nullable()
+  disconnectedAt: z.string().min(1).nullable(),
+  isBot: z.boolean().default(false),
+  botDifficulty: BotDifficultySchema.nullable().default(null)
 });
 export type LobbyPlayer = z.infer<typeof LobbyPlayerSchema>;
 

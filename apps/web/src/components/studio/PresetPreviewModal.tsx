@@ -1,5 +1,6 @@
 import type { PresetRecord } from "@talo/protocol";
 import {
+  Bot,
   Check,
   Copy,
   Edit3,
@@ -25,6 +26,7 @@ interface PresetPreviewModalProps {
   preset: PresetRecord | null;
   onClose: () => void;
   onHostRoom: (presetId: string) => void;
+  onPlaytestWithBots?: (presetId: string) => void;
   onClone: (presetId: string) => void;
   onEdit?: (presetId: string) => void;
   onNotifyCopy?: (label: string, value: string) => void;
@@ -34,6 +36,7 @@ export function PresetPreviewModal({
   preset,
   onClose,
   onHostRoom,
+  onPlaytestWithBots,
   onClone,
   onEdit,
   onNotifyCopy
@@ -279,14 +282,27 @@ export function PresetPreviewModal({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => onHostRoom(preset.id)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            <span>Host Room</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onPlaytestWithBots && (
+              <button
+                type="button"
+                onClick={() => onPlaytestWithBots(preset.id)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-4 py-2.5 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20"
+              >
+                <Bot className="h-4 w-4" />
+                <span>Play vs Bots</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onHostRoom(preset.id)}
+              className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>Host Room</span>
+            </button>
+          </div>
         </div>
       </motion.div>
     </div>

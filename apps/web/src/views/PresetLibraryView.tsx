@@ -1,5 +1,6 @@
 import type { PresetSummary } from "@talo/protocol";
 import {
+  Bot,
   Check,
   Copy,
   Edit3,
@@ -26,6 +27,7 @@ export interface PresetLibraryViewProps {
   onImportCode?: (code: string) => void;
   onPreviewPreset?: (idOrCode: string) => void;
   onHostPreset?: (presetId: string) => void;
+  onPlaytestPreset?: (presetId: string, presetName: string) => void;
   onClonePreset?: (presetId: string) => void;
   onEditPreset?: (presetId: string) => void;
   onDeletePreset?: (presetId: string) => void;
@@ -38,6 +40,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const openBuilderCreate = useAppStore((s) => s.openBuilderCreate);
   const openPresetPreview = useAppStore((s) => s.openPresetPreview);
   const openHostModalForPreset = useAppStore((s) => s.openHostModalForPreset);
+  const playtestPresetWithBots = useAppStore((s) => s.playtestPresetWithBots);
   const openBuilderClone = useAppStore((s) => s.openBuilderClone);
   const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
   const deleteCustomPreset = useAppStore((s) => s.deleteCustomPreset);
@@ -51,6 +54,10 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
     props.onPreviewPreset ?? ((id: string) => void openPresetPreview(id));
   const onHostPreset =
     props.onHostPreset ?? ((id: string) => openHostModalForPreset(id));
+  const onPlaytestPreset =
+    props.onPlaytestPreset ??
+    ((id: string, name: string) =>
+      void playtestPresetWithBots(id, { presetName: name }));
   const onClonePreset =
     props.onClonePreset ?? ((id: string) => void openBuilderClone(id));
   const onEditPreset =
@@ -317,11 +324,11 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
 
                 {/* Actions */}
                 <div className="mt-5 space-y-2 border-t border-[var(--border-subtle)] pt-4">
-                  <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={() => onHostPreset(preset.id)}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       <span>Host Room</span>
@@ -329,8 +336,18 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
 
                     <button
                       type="button"
+                      onClick={() => onPlaytestPreset(preset.id, preset.name)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-3 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20"
+                      aria-label={`Play vs Bots ${preset.name}`}
+                    >
+                      <Bot className="h-3.5 w-3.5" />
+                      <span>Play vs Bots</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onPreviewPreset(preset.id)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60"
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60"
                       aria-label={`Preview ${preset.name}`}
                     >
                       <Eye className="h-3.5 w-3.5" />
@@ -340,7 +357,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                     <button
                       type="button"
                       onClick={() => onClonePreset(preset.id)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60"
+                      className="inline-flex items-center justify-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60"
                       aria-label={`Clone ${preset.name}`}
                     >
                       <GitFork className="h-3.5 w-3.5 text-[var(--accent-primary)]" />

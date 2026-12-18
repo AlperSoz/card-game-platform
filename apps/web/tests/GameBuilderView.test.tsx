@@ -32,6 +32,7 @@ describe("GameBuilderView", () => {
 
     const onSave = vi.fn(async () => savedRecord);
     const onHostRoom = vi.fn();
+    const onPlaytest = vi.fn();
 
     render(
       <GameBuilderView
@@ -44,6 +45,7 @@ describe("GameBuilderView", () => {
         onSaveOverride={onSave}
         onCloseOverride={vi.fn()}
         onHostRoomOverride={onHostRoom}
+        onPlaytestOverride={onPlaytest}
       />
     );
 
@@ -95,6 +97,14 @@ describe("GameBuilderView", () => {
     });
 
     expect(await screen.findByText("TALO9988")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Playtest vs Bots" })[0]!);
+    await waitFor(() => {
+      expect(onPlaytest).toHaveBeenCalledWith(
+        "turbo_murlan_custom",
+        "Turbo Murlan Custom"
+      );
+    });
+
     fireEvent.click(screen.getByRole("button", { name: "Host Room Now" }));
     expect(onHostRoom).toHaveBeenCalledWith("turbo_murlan_custom");
   });

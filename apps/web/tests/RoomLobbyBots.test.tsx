@@ -1,0 +1,128 @@
+import { MURLAN_PRESET } from "@talo/engine";
+import type { GuestSession, RoomSnapshot } from "@talo/protocol";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../src/store/useAppStore.js";
+import { RoomLobbyView } from "../src/views/RoomLobbyView.js";
+
+const HOST_SESSION: GuestSession = {
+  playerId: "p_host",
+  displayName: "Alper",
+  token: "token_host"
+};
+
+const BASE_ROOM: RoomSnapshot = {
+  roomId: "room_1",
+  inviteCode: "BOT123",
+  name: "Bot Arena",
+  visibility: "private",
+  status: "lobby",
+  hostPlayerId: "p_host",
+  presetId: "murlan",
+  presetName: "Murlan",
+  presetVersion: "1.0.0",
+  minPlayers: 2,
+  maxPlayers: 4,
+  houseRuleDefinitions: MURLAN_PRESET.houseRules,
+  houseRuleOverrides: {},
+  houseRulesApplied: { rounds: 3 },
+  players: [
+    {
+      playerId: "p_host",
+      displayName: "Alper",
+      seatIndex: 0,
+      isHost: true,
+      isReady: false,
+      isConnected: true,
+      disconnectedAt: null,
+      isBot: false,
+      botDifficulty: null
+    },
+    {
+      playerId: "bot_1",
+      displayName: "Bot Nova",
+      seatIndex: 1,
+      isHost: false,
+      isReady: true,
+      isConnected: true,
+      disconnectedAt: null,
+      isBot: true,
+      botDifficulty: "standard"
+    }
+  ],
+  activeMatchId: null,
+  lastMatchResult: null,
+  createdAt: "2026-12-18T00:00:00.000Z"
+};
+
+describe("RoomLobbyView AI Bot Controls", () => {
+  const originalAddBot = useAppStore.getState().addBot;
+  const originalRemoveBot = useAppStore.getState().removeBot;
+
+  afterEach(() => {
+    useAppStore.setState({
+      session: null,
+      room: null,
+      addBot: originalAddBot,
+      removeBot: originalRemoveBot
+    });
+  });
+
+  it("renders bot seats and allows the host to add and remove AI bots", () => {
+    const addBotSpy = vi.fn(async () => {});
+    const removeBotSpy = vi.fn(async () => {});
+
+    useAppStore.setState({
+      session: HOST_SESSION,
+      room: BASE_ROOM,
+      presets: [],
+      addBot: addBotSpy,
+      removeBot: removeBotSpy
+    });
+
+    render(<RoomLobbyView />);
+
+    expect(screen.getByText("Bot Nova")).toBeInTheDocument();
+    expect(screen.getByText("Bot · standard")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "casual" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Bot" }));
+    expect(addBotSpy).toHaveBeenCalledWith("casual");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Bot Nova" }));
+    expect(removeBotSpy).toHaveBeenCalledWith("bot_1");
+  });
+
+  it("hides Add/Remove Bot controls when viewer is not host", () => {
+    useAppStore.setState({
+      session: {
+        playerId: "p_guest",
+        displayName: "Guest",
+        token: "token_guest"
+      },
+      room: {
+        ...BASE_ROOM,
+        players: [
+          ...BASE_ROOM.players,
+          {
+            playerId: "p_guest",
+            displayName: "Guest",
+            seatIndex: 2,
+            isHost: false,
+            isReady: false,
+            isConnected: true,
+            disconnectedAt: null,
+            isBot: false,
+            botDifficulty: null
+          }
+        ]
+      }
+    });
+
+    render(<RoomLobbyView />);
+    expect(screen.queryByRole("button", { name: "Add Bot" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove Bot Nova" })
+    ).not.toBeInTheDocument();
+  });
+});

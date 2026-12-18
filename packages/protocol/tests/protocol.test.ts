@@ -1,10 +1,14 @@
 import { MURLAN_PRESET } from "@talo/engine";
 import { describe, expect, it } from "vitest";
 import {
+  BotDifficultySchema,
   ClientGameIntentSchema,
   CreateGuestSessionRequestSchema,
+  LobbyAddBotPayloadSchema,
   LobbyCreatePayloadSchema,
   LobbyJoinPayloadSchema,
+  LobbyPlayerSchema,
+  LobbyRemoveBotPayloadSchema,
   PresetRecordSchema,
   SessionIdentifyPayloadSchema
 } from "../src/index.js";
@@ -97,5 +101,56 @@ describe("@talo/protocol schemas", () => {
       definition: MURLAN_PRESET
     });
     expect(record.id).toBe("murlan");
+  });
+
+  it("validates bot seat fields and lobby:add_bot / lobby:remove_bot payloads", () => {
+    expect(BotDifficultySchema.parse("casual")).toBe("casual");
+    expect(BotDifficultySchema.parse("standard")).toBe("standard");
+
+    const human = LobbyPlayerSchema.parse({
+      playerId: "p1",
+      displayName: "Alper",
+      seatIndex: 0,
+      isHost: true,
+      isReady: false,
+      isConnected: true,
+      disconnectedAt: null
+    });
+    expect(human.isBot).toBe(false);
+    expect(human.botDifficulty).toBeNull();
+
+    const bot = LobbyPlayerSchema.parse({
+      playerId: "bot_1",
+      displayName: "Bot Nova",
+      seatIndex: 1,
+      isHost: false,
+      isReady: true,
+      isConnected: true,
+      disconnectedAt: null,
+      isBot: true,
+      botDifficulty: "standard"
+    });
+    expect(bot.isBot).toBe(true);
+    expect(bot.botDifficulty).toBe("standard");
+
+    const createWithBots = LobbyCreatePayloadSchema.parse({
+      name: "Solo Playtest",
+      presetId: "murlan",
+      visibility: "private",
+      botCount: 2,
+      botDifficulty: "casual"
+    });
+    expect(createWithBots.botCount).toBe(2);
+    expect(createWithBots.botDifficulty).toBe("casual");
+
+    expect(LobbyAddBotPayloadSchema.safeParse({ difficulty: "casual" }).success).toBe(
+      true
+    );
+    expect(LobbyRemoveBotPayloadSchema.safeParse({ botPlayerId: "bot_1" }).success).toBe(
+      true
+    );
+    expect(LobbyRemoveBotPayloadSchema.safeParse({ botPlayerId: "" }).success).toBe(
+      false
+    );
   });
 });

@@ -29,10 +29,10 @@
 - **Package Manager / Runtime:** `pnpm` workspaces (`pnpm@12.16.1`), Node `v26.13.0`, strict TypeScript (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `NodeNext` ESM with `.js` relative imports).
   - **Windows PowerShell Note:** Local execution policy blocks `pnpm.ps1`; always run `pnpm.cmd` in PowerShell.
 - **Monorepo Layout:**
-  - `packages/engine` *(Phase 1 — DONE)*: Pure TS declarative rule engine (`@talo/engine`), Zod schemas, Murlan & Color Rush presets, Vitest suite.
-  - `packages/protocol` *(Phase 2 — DONE)*: Shared typed Socket.IO & REST Zod schemas (`@talo/protocol`).
-  - `apps/server` *(Phase 2 — DONE)*: Fastify + Socket.IO authoritative lobby/match server + `node:sqlite` storage behind `StorageRepository` (presets, match results, HMAC reconnect tokens).
-  - `apps/web` *(Phase 3 & Phase 4 — DONE)*: React + Vite + Tailwind CSS + Motion + Zustand SPA (wrap-ready for Tauri / Capacitor) consuming `@talo/protocol`, including the Game Studio & Custom Card Game Builder.
+  - `packages/engine` *(Phase 1 & Phase 5 — DONE)*: Pure TS declarative rule engine (`@talo/engine`), Zod schemas, Murlan & Color Rush presets, data-driven `chooseBotIntent` AI, Vitest suite.
+  - `packages/protocol` *(Phase 2 & Phase 5 — DONE)*: Shared typed Socket.IO & REST Zod schemas (`@talo/protocol`), including bot seat & lobby bot commands.
+  - `apps/server` *(Phase 2 & Phase 5 — DONE)*: Fastify + Socket.IO authoritative lobby/match server + `node:sqlite` storage behind `StorageRepository` (presets, match results, HMAC reconnect tokens, automated bot seat turn scheduler).
+  - `apps/web` *(Phases 3–5 — DONE)*: React + Vite + Tailwind CSS + Motion + Zustand SPA (wrap-ready for Tauri / Capacitor) consuming `@talo/protocol`, including Game Studio, Custom Card Game Builder, AI Bot Lobby Controls, and "Playtest vs Bots".
 
 ## Murlan Default Ruleset & House Rules
 - **Deck & Rank Order:** 54 cards (`3 < 4 < 5 < 6 < 7 < 8 < 9 < 10 < J < Q < K < A < 2 < Black Joker < Red Joker`), dealt evenly (`2–6` players). Black & Red Jokers cannot pair.
@@ -71,7 +71,14 @@
     - `pnpm.cmd build` — passed (`packages/engine/dist/`, `packages/protocol/dist/`, `apps/server/dist/`, `apps/web/dist/`)
     - `pnpm.cmd test` — passed (`18` test files, `60` tests passing: `25` in `@talo/engine`, `5` in `@talo/protocol`, `9` in `@talo/server`, `21` in `@talo/web`)
   - Live E2E verification: Two-player browser session verified against `@talo/server` (`127.0.0.1:5173` → `127.0.0.1:3001`) covering cloning `Murlan` in Game Studio, auto-slugging `studio_turbo_murlan`, adding a custom house rule with live patch validation, saving to SQLite (`shareCode` `6RZKQC2G`), loading via `?preset=6RZKQC2G` into Preset Preview, hosting a room, toggling the custom house rule in `HouseRulesPanel`, `?invite=CODE` auto-join, ready/start, and live turn sync on the oval felt table.
-- **Phase 5 — Polish, Packaging & Ranked/Profile Extensions: NEXT**
+- **Phase 5 — AI Bot Seats & Game Studio "Playtest vs Bots": COMPLETE**
+  - Scope: `packages/engine` + `packages/protocol` + `apps/server` + `apps/web` (100% data-driven `chooseBotIntent` supporting `casual`/`standard` across `climb_combo`, `match_top`, and `card_exchange` with `validateIntent` verification; `LobbyPlayer.isBot` / `botDifficulty`, `lobby:add_bot` / `lobby:remove_bot`, and `lobby:create` `botCount` schemas; server-authoritative `RoomManager` bot seat management, host-transfer exclusion, humanless-room cleanup, and configurable `BOT_TURN_DELAY_MS` turn scheduler; `CreateRoomModal` AI bot stepper, `RoomLobbyView` Add/Remove Bot controls, `OpponentSeat` `BOT` badge & thinking indicator, and one-click **Play vs Bots** / **Playtest vs Bots** CTAs across `PresetLibraryView`, `PresetPreviewModal`, and `GameBuilderView`).
+  - Verified commands:
+    - `pnpm.cmd build` — passed (`packages/engine/dist/`, `packages/protocol/dist/`, `apps/server/dist/`, `apps/web/dist/`)
+    - `pnpm.cmd typecheck` — passed (`pnpm -r typecheck` across all 4 packages)
+    - `pnpm.cmd test` — passed (`21` test files, `68` tests passing: `29` in `@talo/engine`, `6` in `@talo/protocol`, `10` in `@talo/server`, `23` in `@talo/web`)
+  - Live E2E verification: Single-player browser session verified against `@talo/server` (`127.0.0.1:5173` → `127.0.0.1:3001`) covering one-click **Play vs Bots** on Color Rush with automated `Bot Nova` response, cloning Murlan into `Bot Arena Murlan` and launching **Playtest vs Bots** directly from `GameBuilderView` (auto-saved `shareCode` `3JVSTRS8`), and creating a public room, adding/removing bots in `RoomLobbyView`, and starting a live match against `Bot Nova` with zero console or HTTP `>= 400` errors.
+- **Phase 6 — Match History, UX Polish, Packaging & Ranked/Profile Extensions: NEXT**
 
 ## Non-Negotiable Conventions for Phase 2+
 1. Validate all client Socket.IO intents and REST payloads with shared Zod schemas in `packages/protocol`.

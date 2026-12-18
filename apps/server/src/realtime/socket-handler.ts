@@ -1,8 +1,10 @@
 import {
+  LobbyAddBotPayloadSchema,
   LobbyChangePresetPayloadSchema,
   LobbyCreatePayloadSchema,
   LobbyJoinPayloadSchema,
   LobbyKickPayloadSchema,
+  LobbyRemoveBotPayloadSchema,
   LobbySetReadyPayloadSchema,
   LobbyStartMatchPayloadSchema,
   LobbyUpdateHouseRulesPayloadSchema,
@@ -10,6 +12,7 @@ import {
   SessionIdentifyPayloadSchema,
   SocketAuthHandshakeSchema,
   type AckResult,
+  type BotDifficulty,
   type ClientToServerEvents,
   type GuestSession,
   type ProtocolError,
@@ -293,6 +296,8 @@ export function registerSocketHandlers(
         presetId: string;
         visibility: "public" | "private";
         houseRuleOverrides?: Record<string, boolean | number | string> | undefined;
+        botCount?: number | undefined;
+        botDifficulty?: BotDifficulty | undefined;
       }>(LobbyCreatePayloadSchema, rawPayload, socket, ack);
       if (!payload) return;
 
@@ -433,6 +438,50 @@ export function registerSocketHandlers(
         session.playerId,
         payload.targetPlayerId
       );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:add_bot", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        difficulty?: BotDifficulty | undefined;
+        name?: string | undefined;
+      }>(LobbyAddBotPayloadSchema, rawPayload ?? {}, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.addBot(session.playerId, payload);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:remove_bot", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ botPlayerId: string }>(
+        LobbyRemoveBotPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.removeBot(session.playerId, payload.botPlayerId);
       if (!res.ok) {
         respondError(socket, ack, res.error);
         return;

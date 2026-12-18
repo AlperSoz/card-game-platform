@@ -7,7 +7,11 @@ import { HouseRuleValueSchema } from "@talo/engine";
 import { z } from "zod";
 import { DisplayNameSchema, type GuestSession } from "./auth.js";
 import { ClientGameIntentSchema } from "./intents.js";
-import { RoomVisibilitySchema, type RoomSnapshot } from "./lobby.js";
+import {
+  BotDifficultySchema,
+  RoomVisibilitySchema,
+  type RoomSnapshot
+} from "./lobby.js";
 
 export const ProtocolErrorSchema = z.object({
   code: z.string().min(1),
@@ -38,7 +42,9 @@ export const LobbyCreatePayloadSchema = z.object({
   name: z.string().trim().min(1).max(40),
   presetId: z.string().min(1),
   visibility: RoomVisibilitySchema.default("public"),
-  houseRuleOverrides: z.record(HouseRuleValueSchema).optional()
+  houseRuleOverrides: z.record(HouseRuleValueSchema).optional(),
+  botCount: z.number().int().min(0).max(5).optional(),
+  botDifficulty: BotDifficultySchema.optional()
 });
 export type LobbyCreatePayload = z.infer<typeof LobbyCreatePayloadSchema>;
 
@@ -79,6 +85,17 @@ export const LobbyKickPayloadSchema = z.object({
   targetPlayerId: z.string().min(1)
 });
 export type LobbyKickPayload = z.infer<typeof LobbyKickPayloadSchema>;
+
+export const LobbyAddBotPayloadSchema = z.object({
+  difficulty: BotDifficultySchema.optional(),
+  name: DisplayNameSchema.optional()
+});
+export type LobbyAddBotPayload = z.infer<typeof LobbyAddBotPayloadSchema>;
+
+export const LobbyRemoveBotPayloadSchema = z.object({
+  botPlayerId: z.string().min(1)
+});
+export type LobbyRemoveBotPayload = z.infer<typeof LobbyRemoveBotPayloadSchema>;
 
 export const LobbyStartMatchPayloadSchema = z.object({
   seed: z.union([z.string().min(1), z.number().int()]).optional()
@@ -175,6 +192,14 @@ export interface ClientToServerEvents {
   ) => void;
   "lobby:kick": (
     payload: LobbyKickPayload,
+    ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
+  ) => void;
+  "lobby:add_bot": (
+    payload?: LobbyAddBotPayload,
+    ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
+  ) => void;
+  "lobby:remove_bot": (
+    payload: LobbyRemoveBotPayload,
     ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
   ) => void;
   "lobby:start_match": (

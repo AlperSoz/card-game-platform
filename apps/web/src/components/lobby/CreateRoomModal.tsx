@@ -1,7 +1,7 @@
-import { Globe, Lock, X } from "lucide-react";
+import { Bot, Globe, Lock, Minus, Plus, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
-import type { RoomVisibility } from "@talo/protocol";
+import type { BotDifficulty, RoomVisibility } from "@talo/protocol";
 import { useAppStore } from "../../store/useAppStore.js";
 
 interface CreateRoomModalProps {
@@ -23,11 +23,18 @@ export function CreateRoomModal({
   const [name, setName] = useState(defaultName);
   const [presetId, setPresetId] = useState<string>("murlan");
   const [visibility, setVisibility] = useState<RoomVisibility>("public");
+  const [botCount, setBotCount] = useState(0);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("standard");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const selectedPreset = presets.find((p) => p.id === presetId);
+  const maxBots = Math.max(0, (selectedPreset?.maxPlayers ?? 6) - 1);
 
   useEffect(() => {
     if (!isOpen) return;
     setName(session ? `${session.displayName}'s Table` : "Card Table");
+    setBotCount(0);
+    setBotDifficulty("standard");
     if (initialPresetId && presets.some((p) => p.id === initialPresetId)) {
       setPresetId(initialPresetId);
       return;
@@ -38,6 +45,10 @@ export function CreateRoomModal({
     }
   }, [isOpen, session, presets, presetId, initialPresetId]);
 
+  useEffect(() => {
+    setBotCount((prev) => Math.min(prev, maxBots));
+  }, [maxBots]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: FormEvent) => {
@@ -45,11 +56,21 @@ export function CreateRoomModal({
     const trimmed = name.trim();
     if (!trimmed) return;
     setIsSubmitting(true);
-    const ok = await createRoom({
-      name: trimmed,
-      presetId,
-      visibility
-    });
+    const ok = await createRoom(
+      botCount > 0
+        ? {
+            name: trimmed,
+            presetId,
+            visibility,
+            botCount,
+            botDifficulty
+          }
+        : {
+            name: trimmed,
+            presetId,
+            visibility
+          }
+    );
     setIsSubmitting(false);
     if (ok) {
       onClose();
@@ -174,6 +195,68 @@ export function CreateRoomModal({
                 <span>Private (Code Only)</span>
               </button>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Bot className="h-4 w-4 text-[var(--accent-primary)]" />
+                <div>
+                  <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                    AI Bot Seats
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Fill open seats automatically ({maxBots} max)
+                  </span>
+                </div>
+              </div>
+
+              <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                <button
+                  type="button"
+                  aria-label="Decrease AI bots"
+                  disabled={botCount <= 0}
+                  onClick={() => setBotCount((c) => Math.max(0, c - 1))}
+                  className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-7 text-center font-mono text-xs font-bold text-[var(--text-primary)]">
+                  {botCount}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Increase AI bots"
+                  disabled={botCount >= maxBots}
+                  onClick={() => setBotCount((c) => Math.min(maxBots, c + 1))}
+                  className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {botCount > 0 && (
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
+                <span className="text-[var(--text-muted)]">Bot Difficulty</span>
+                <div className="inline-flex gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+                  {(["casual", "standard"] as const).map((diff) => (
+                    <button
+                      key={diff}
+                      type="button"
+                      onClick={() => setBotDifficulty(diff)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition ${
+                        botDifficulty === diff
+                          ? "bg-[var(--accent-primary)] text-[#0E0F12]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {diff}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2">

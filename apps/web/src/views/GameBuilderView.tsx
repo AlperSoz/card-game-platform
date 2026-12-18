@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -45,6 +46,7 @@ export interface GameBuilderViewProps {
   ) => Promise<PresetRecord | null>;
   onCloseOverride?: () => void;
   onHostRoomOverride?: (presetId: string) => void;
+  onPlaytestOverride?: (presetId: string, presetName: string) => void;
 }
 
 export function GameBuilderView(props: GameBuilderViewProps = {}) {
@@ -53,12 +55,17 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
   const storeCloseBuilder = useAppStore((s) => s.closeBuilder);
   const storeSaveCustomPreset = useAppStore((s) => s.saveCustomPreset);
   const storeOpenHostModal = useAppStore((s) => s.openHostModalForPreset);
+  const storePlaytestWithBots = useAppStore((s) => s.playtestPresetWithBots);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const session = props.sessionOverride ?? storeSession;
   const onClose = props.onCloseOverride ?? storeCloseBuilder;
   const onSave = props.onSaveOverride ?? storeSaveCustomPreset;
   const onHostRoom = props.onHostRoomOverride ?? storeOpenHostModal;
+  const onPlaytest =
+    props.onPlaytestOverride ??
+    ((presetId: string, presetName: string) =>
+      void storePlaytestWithBots(presetId, { presetName }));
 
   const [draft, setDraft] = useState<GameDefinition>(() =>
     session ? structuredClone(session.initialDefinition) : ({} as GameDefinition)
@@ -66,7 +73,9 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
   const [activeTab, setActiveTab] = useState<BuilderTabId>("basics");
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [customIdTouched, setCustomIdTouched] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isPlaytesting, setIsPlaytesting] = useState(false);
   const [savedRecord, setSavedRecord] = useState<PresetRecord | null>(null);
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
 
@@ -93,14 +102,44 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
 
   const activeShareCode = savedRecord?.shareCode ?? session.shareCode;
 
-  const handleSave = async () => {
-    if (!diagnostics.isValid || isSaving) return;
+  const updateDraft = (updater: (prev: GameDefinition) => GameDefinition) => {
+    setIsDirty(true);
+    setDraft(updater);
+  };
+
+  const handleSave = async (): Promise<PresetRecord | null> => {
+    if (!diagnostics.isValid || isSaving) return null;
     setIsSaving(true);
     const result = await onSave(mode, draft);
     setIsSaving(false);
     if (result) {
       setSavedRecord(result);
       setDraft(structuredClone(result.definition));
+      setIsDirty(false);
+    }
+    return result;
+  };
+
+  const handlePlaytest = async () => {
+    if (!diagnostics.isValid || isSaving || isPlaytesting) return;
+    setIsPlaytesting(true);
+    try {
+      let targetId = savedRecord?.id ?? draft.meta.id;
+      let targetName = savedRecord?.name ?? draft.meta.name;
+
+      if (mode === "create" || isDirty) {
+        const saved = await handleSave();
+        if (!saved) {
+          setIsPlaytesting(false);
+          return;
+        }
+        targetId = saved.id;
+        targetName = saved.name;
+      }
+
+      onPlaytest(targetId, targetName);
+    } finally {
+      setIsPlaytesting(false);
     }
   };
 
@@ -191,7 +230,17 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
 
           <button
             type="button"
-            disabled={!diagnostics.isValid || isSaving}
+            disabled={!diagnostics.isValid || isSaving || isPlaytesting}
+            onClick={() => void handlePlaytest()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-4 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Bot className="h-3.5 w-3.5" />
+            <span>{isPlaytesting ? "Launching..." : "Playtest vs Bots"}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!diagnostics.isValid || isSaving || isPlaytesting}
             onClick={() => void handleSave()}
             className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
           >
@@ -249,14 +298,25 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onHostRoom(savedRecord?.id ?? draft.meta.id)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            <span>Host Room Now</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!diagnostics.isValid || isSaving || isPlaytesting}
+              onClick={() => void handlePlaytest()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)] disabled:opacity-45"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span>Playtest vs Bots</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onHostRoom(savedRecord?.id ?? draft.meta.id)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>Host Room Now</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -357,43 +417,28 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
             existingIds={existingIds}
             customIdTouched={customIdTouched}
             onCustomIdTouched={() => setCustomIdTouched(true)}
-            onChange={(updater) => setDraft(updater)}
+            onChange={updateDraft}
           />
         )}
 
         {activeTab === "deck" && (
-          <DeckDesignerTab
-            draft={draft}
-            onChange={(updater) => setDraft(updater)}
-          />
+          <DeckDesignerTab draft={draft} onChange={updateDraft} />
         )}
 
         {activeTab === "zones" && (
-          <ZonesAndTurnTab
-            draft={draft}
-            onChange={(updater) => setDraft(updater)}
-          />
+          <ZonesAndTurnTab draft={draft} onChange={updateDraft} />
         )}
 
         {activeTab === "play" && (
-          <PlayRulesTab
-            draft={draft}
-            onChange={(updater) => setDraft(updater)}
-          />
+          <PlayRulesTab draft={draft} onChange={updateDraft} />
         )}
 
         {activeTab === "rounds" && (
-          <RoundsAndScoringTab
-            draft={draft}
-            onChange={(updater) => setDraft(updater)}
-          />
+          <RoundsAndScoringTab draft={draft} onChange={updateDraft} />
         )}
 
         {activeTab === "house_rules" && (
-          <HouseRulesDesignerTab
-            draft={draft}
-            onChange={(updater) => setDraft(updater)}
-          />
+          <HouseRulesDesignerTab draft={draft} onChange={updateDraft} />
         )}
 
         {activeTab === "json" && (
@@ -401,6 +446,7 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
             draft={draft}
             mode={mode}
             onApplyDefinition={(nextDef) => {
+              setIsDirty(true);
               setDraft(structuredClone(nextDef));
               pushToast({
                 tone: "success",

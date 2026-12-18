@@ -223,14 +223,20 @@ export function MatchTableView() {
       <div className="mx-auto my-3 flex w-full max-w-6xl flex-1 flex-col justify-center">
         {/* Top Row Opponents (works seamlessly for 1–5 opponents) */}
         <div className="mb-3 flex flex-wrap items-center justify-center gap-3">
-          {opponents.map((opp) => (
-            <OpponentSeat
-              key={opp.playerId}
-              player={opp}
-              isCurrentTurn={displayState.currentTurnPlayerId === opp.playerId}
-              isConnected={isPlayerConnected(opp.playerId)}
-            />
-          ))}
+          {opponents.map((opp) => {
+            const lobbyPlayer = room?.players.find(
+              (p) => p.playerId === opp.playerId
+            );
+            return (
+              <OpponentSeat
+                key={opp.playerId}
+                player={opp}
+                isCurrentTurn={displayState.currentTurnPlayerId === opp.playerId}
+                isConnected={isPlayerConnected(opp.playerId)}
+                isBot={lobbyPlayer?.isBot ?? false}
+              />
+            );
+          })}
         </div>
 
         {/* Felt Table */}

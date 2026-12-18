@@ -6,6 +6,7 @@ import type {
   PlayerViewState
 } from "@talo/engine";
 import type {
+  BotDifficulty,
   ClientGameIntent,
   GuestSession,
   PresetRecord,
@@ -32,11 +33,13 @@ import {
 import type { HandSortMode } from "../lib/hand-utils.js";
 import {
   createSocketClient,
+  emitLobbyAddBot,
   emitLobbyChangePreset,
   emitLobbyCreate,
   emitLobbyJoin,
   emitLobbyKick,
   emitLobbyLeave,
+  emitLobbyRemoveBot,
   emitLobbySetReady,
   emitLobbyStartMatch,
   emitLobbyUpdateHouseRules,
@@ -146,6 +149,8 @@ interface AppState {
     presetId: string;
     visibility: RoomVisibility;
     houseRuleOverrides?: Record<string, HouseRuleValue>;
+    botCount?: number;
+    botDifficulty?: BotDifficulty;
   }) => Promise<boolean>;
   joinRoom: (input: {
     roomId?: string;
@@ -156,7 +161,17 @@ interface AppState {
   updateHouseRules: (overrides: Record<string, HouseRuleValue>) => Promise<void>;
   changePreset: (presetId: string) => Promise<void>;
   kickPlayer: (targetPlayerId: string) => Promise<void>;
-  startMatch: () => Promise<void>;
+  addBot: (difficulty?: BotDifficulty) => Promise<void>;
+  removeBot: (botPlayerId: string) => Promise<void>;
+  startMatch: () => Promise<boolean>;
+  playtestPresetWithBots: (
+    presetId: string,
+    options?: {
+      presetName?: string | undefined;
+      botCount?: number | undefined;
+      difficulty?: BotDifficulty | undefined;
+    }
+  ) => Promise<boolean>;
 
   toggleCardSelection: (cardId: string) => void;
   setSelectedCardIds: (cardIds: string[]) => void;
@@ -809,6 +824,8 @@ export const useAppStore = create<AppState>((set, get) => {
         presetId: string;
         visibility: RoomVisibility;
         houseRuleOverrides?: Record<string, HouseRuleValue>;
+        botCount?: number;
+        botDifficulty?: BotDifficulty;
       } = {
         name: input.name,
         presetId: input.presetId,
@@ -816,6 +833,12 @@ export const useAppStore = create<AppState>((set, get) => {
       };
       if (input.houseRuleOverrides !== undefined) {
         payload.houseRuleOverrides = input.houseRuleOverrides;
+      }
+      if (input.botCount !== undefined) {
+        payload.botCount = input.botCount;
+      }
+      if (input.botDifficulty !== undefined) {
+        payload.botDifficulty = input.botDifficulty;
       }
 
       const res = await emitLobbyCreate(activeSocket, payload);
@@ -940,8 +963,32 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    async startMatch() {
+    async addBot(difficulty = "standard") {
       if (!activeSocket) return;
+      const res = await emitLobbyAddBot(activeSocket, { difficulty });
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not add bot",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async removeBot(botPlayerId) {
+      if (!activeSocket) return;
+      const res = await emitLobbyRemoveBot(activeSocket, { botPlayerId });
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not remove bot",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async startMatch() {
+      if (!activeSocket) return false;
       const res = await emitLobbyStartMatch(activeSocket, {});
       if (!res.ok) {
         pushToast({
@@ -949,7 +996,33 @@ export const useAppStore = create<AppState>((set, get) => {
           title: "Cannot start match",
           message: extractErrorMessage(res.error)
         });
+        return false;
       }
+      return true;
+    },
+
+    async playtestPresetWithBots(presetId, options) {
+      const summary = get().presets.find((p) => p.id === presetId);
+      const definition =
+        get().presetDefinitions[presetId] ??
+        (await get().ensurePresetDefinition(presetId));
+      const minPlayers =
+        definition?.meta.minPlayers ?? summary?.minPlayers ?? 2;
+      const botCount = options?.botCount ?? Math.max(1, minPlayers - 1);
+      const baseName =
+        options?.presetName ?? definition?.meta.name ?? summary?.name ?? "Custom";
+      const roomName = `${baseName} Playtest`.slice(0, 40);
+
+      const created = await get().createRoom({
+        name: roomName,
+        presetId,
+        visibility: "private",
+        botCount,
+        botDifficulty: options?.difficulty ?? "standard"
+      });
+      if (!created) return false;
+
+      return await get().startMatch();
     },
 
     toggleCardSelection(cardId) {

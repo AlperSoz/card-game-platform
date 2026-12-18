@@ -72,6 +72,11 @@ export {
   validateIntent,
   type CreateMatchOptions
 } from "./reducer.js";
+export {
+  chooseBotIntent,
+  type BotDifficulty,
+  type ChooseBotIntentOptions
+} from "./bot.js";
 export { MURLAN_PRESET } from "./presets/murlan.js";
 export { COLOR_RUSH_PRESET } from "./presets/color-rush.js";
 

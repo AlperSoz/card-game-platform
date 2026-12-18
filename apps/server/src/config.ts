@@ -7,6 +7,7 @@ export interface ServerConfig {
   tokenSecret: string;
   disconnectGraceMs: number;
   lobbyDisconnectGraceMs: number;
+  botTurnDelayMs: number;
   corsOrigin: boolean | string | string[];
 }
 
@@ -44,6 +45,9 @@ export function resolveServerConfig(
     lobbyDisconnectGraceMs:
       overrides.lobbyDisconnectGraceMs ??
       parseIntegerEnv(process.env.LOBBY_DISCONNECT_GRACE_MS, 30_000),
+    botTurnDelayMs:
+      overrides.botTurnDelayMs ??
+      parseIntegerEnv(process.env.BOT_TURN_DELAY_MS, 650),
     corsOrigin: overrides.corsOrigin ?? corsOrigin
   };
 }

@@ -1,16 +1,18 @@
 import type { PublicPlayerView } from "@talo/engine";
-import { Award, Ban, WifiOff } from "lucide-react";
+import { Award, Ban, Bot, WifiOff } from "lucide-react";
 
 interface OpponentSeatProps {
   player: PublicPlayerView;
   isCurrentTurn: boolean;
   isConnected: boolean;
+  isBot?: boolean | undefined;
 }
 
 export function OpponentSeat({
   player,
   isCurrentTurn,
-  isConnected
+  isConnected,
+  isBot = false
 }: OpponentSeatProps) {
   const initials = player.displayName.slice(0, 2).toUpperCase();
 
@@ -31,6 +33,14 @@ export function OpponentSeat({
         }`}
       >
         {initials}
+        {isBot && (
+          <span
+            className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)] text-[var(--accent-primary)]"
+            title="AI Bot"
+          >
+            <Bot className="h-2.5 w-2.5" aria-hidden="true" />
+          </span>
+        )}
         {isCurrentTurn && (
           <span
             className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)] ring-2 ring-[var(--bg-surface)]"
@@ -66,6 +76,18 @@ export function OpponentSeat({
             <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
               <Ban className="h-2.5 w-2.5" />
               Pass
+            </span>
+          )}
+
+          {isBot && (
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+              Bot
+            </span>
+          )}
+
+          {isBot && isCurrentTurn && (
+            <span className="animate-pulse text-[10px] font-medium text-[var(--accent-hover)]">
+              Thinking…
             </span>
           )}
 

@@ -26,6 +26,7 @@ export function App() {
   const initializeApp = useAppStore((s) => s.initializeApp);
   const closePresetPreview = useAppStore((s) => s.closePresetPreview);
   const openHostModalForPreset = useAppStore((s) => s.openHostModalForPreset);
+  const playtestPresetWithBots = useAppStore((s) => s.playtestPresetWithBots);
   const openBuilderClone = useAppStore((s) => s.openBuilderClone);
   const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
   const closeHostModal = useAppStore((s) => s.closeHostModal);
@@ -76,6 +77,11 @@ export function App() {
             preset={previewPreset}
             onClose={closePresetPreview}
             onHostRoom={(presetId) => openHostModalForPreset(presetId)}
+            onPlaytestWithBots={(presetId) =>
+              void playtestPresetWithBots(presetId, {
+                presetName: previewPreset?.name
+              })
+            }
             onClone={(presetId) => void openBuilderClone(presetId)}
             onEdit={(presetId) => void openBuilderEdit(presetId)}
             onNotifyCopy={(title, message) =>
