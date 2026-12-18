@@ -1,0 +1,156 @@
+import {
+  GameDefinitionSchema,
+  type GameDefinition,
+  type HouseRuleDefinition,
+  type HouseRuleValue
+} from "./schema.js";
+
+function validateOverrideValue(
+  rule: HouseRuleDefinition,
+  value: HouseRuleValue
+): void {
+  if (rule.controlType === "boolean" && typeof value !== "boolean") {
+    throw new Error(
+      `House rule '${rule.id}' expects a boolean value, received ${typeof value}`
+    );
+  }
+  if (rule.controlType === "number") {
+    if (typeof value !== "number" || Number.isNaN(value)) {
+      throw new Error(
+        `House rule '${rule.id}' expects a number value, received ${typeof value}`
+      );
+    }
+    if (rule.min !== undefined && value < rule.min) {
+      throw new Error(
+        `House rule '${rule.id}' value ${value} is below minimum ${rule.min}`
+      );
+    }
+    if (rule.max !== undefined && value > rule.max) {
+      throw new Error(
+        `House rule '${rule.id}' value ${value} exceeds maximum ${rule.max}`
+      );
+    }
+  }
+  if (rule.controlType === "select" && rule.options) {
+    const allowed = rule.options.some((opt) => opt.value === value);
+    if (!allowed) {
+      throw new Error(
+        `House rule '${rule.id}' received unsupported option value '${String(value)}'`
+      );
+    }
+  }
+}
+
+function setByDotPath(
+  target: Record<string, unknown>,
+  dotPath: string,
+  value: unknown
+): void {
+  const segments = dotPath.split(".");
+  if (segments.length === 0) {
+    throw new Error(`Invalid empty patch path`);
+  }
+
+  let cursor: Record<string, unknown> = target;
+  for (let i = 0; i < segments.length - 1; i++) {
+    const key = segments[i]!;
+    const next = cursor[key];
+    if (typeof next !== "object" || next === null || Array.isArray(next)) {
+      throw new Error(
+        `House rule patch path '${dotPath}' cannot traverse '${key}'`
+      );
+    }
+    cursor = next as Record<string, unknown>;
+  }
+
+  const finalKey = segments[segments.length - 1]!;
+  cursor[finalKey] = value;
+}
+
+export function applyHouseRules(
+  baseDefinition: GameDefinition,
+  overrides: Record<string, HouseRuleValue> = {}
+): { definition: GameDefinition; applied: Record<string, HouseRuleValue> } {
+  const ruleMap = new Map<string, HouseRuleDefinition>();
+  for (const rule of baseDefinition.houseRules) {
+    ruleMap.set(rule.id, rule);
+  }
+
+  for (const key of Object.keys(overrides)) {
+    if (!ruleMap.has(key)) {
+      throw new Error(
+        `Unknown house rule '${key}' for preset '${baseDefinition.meta.id}'`
+      );
+    }
+  }
+
+  const cloned = structuredClone(baseDefinition);
+  const applied: Record<string, HouseRuleValue> = {};
+
+  for (const rule of baseDefinition.houseRules) {
+    const resolvedValue = overrides[rule.id] ?? rule.defaultValue;
+    validateOverrideValue(rule, resolvedValue);
+    applied[rule.id] = resolvedValue;
+
+    if (rule.applyWhen !== undefined && resolvedValue !== rule.applyWhen) {
+      continue;
+    }
+
+    for (const patch of rule.patches) {
+      switch (patch.op) {
+        case "set": {
+          const finalValue =
+            patch.value === "$value" ? resolvedValue : patch.value;
+          setByDotPath(
+            cloned as unknown as Record<string, unknown>,
+            patch.path,
+            finalValue
+          );
+          break;
+        }
+        case "set_combo_tier": {
+          if (cloned.playRules.mode !== "climb_combo") {
+            throw new Error(
+              `Cannot apply 'set_combo_tier' to playRules mode '${cloned.playRules.mode}'`
+            );
+          }
+          for (const combo of cloned.playRules.combos) {
+            if (combo.kind === patch.comboKind) {
+              combo.overrideTier = patch.overrideTier;
+            }
+          }
+          break;
+        }
+        case "set_combo_min_length": {
+          if (cloned.playRules.mode !== "climb_combo") {
+            throw new Error(
+              `Cannot apply 'set_combo_min_length' to playRules mode '${cloned.playRules.mode}'`
+            );
+          }
+          const resolvedLength =
+            patch.minLength === "$value" ? resolvedValue : patch.minLength;
+          if (typeof resolvedLength !== "number") {
+            throw new Error(
+              `House rule '${rule.id}' expected numeric minLength, got '${String(resolvedLength)}'`
+            );
+          }
+          for (const combo of cloned.playRules.combos) {
+            if (combo.kind === patch.comboKind) {
+              combo.minLength = resolvedLength;
+            }
+          }
+          break;
+        }
+        case "exclude_cards_by_tag": {
+          cloned.deck.cards = cloned.deck.cards.filter(
+            (card) => !card.tags.includes(patch.tag)
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  const validated = GameDefinitionSchema.parse(cloned);
+  return { definition: validated, applied };
+}
