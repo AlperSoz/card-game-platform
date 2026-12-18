@@ -1,0 +1,59 @@
+import {
+  GameDefinitionSchema,
+  HouseRuleDefinitionSchema,
+  MatchResultSchema
+} from "@talo/engine";
+import { z } from "zod";
+
+export const PresetSourceSchema = z.enum(["builtin", "custom"]);
+export type PresetSource = z.infer<typeof PresetSourceSchema>;
+
+export const PresetSummarySchema = z.object({
+  id: z.string().min(1),
+  shareCode: z.string().min(1).nullable(),
+  source: PresetSourceSchema,
+  name: z.string().min(1),
+  description: z.string().min(1),
+  version: z.string().min(1),
+  minPlayers: z.number().int().min(2),
+  maxPlayers: z.number().int().min(2),
+  houseRules: HouseRuleDefinitionSchema.array(),
+  createdAt: z.string().min(1).nullable(),
+  updatedAt: z.string().min(1).nullable()
+});
+export type PresetSummary = z.infer<typeof PresetSummarySchema>;
+
+export const PresetRecordSchema = PresetSummarySchema.extend({
+  definition: GameDefinitionSchema
+});
+export type PresetRecord = z.infer<typeof PresetRecordSchema>;
+
+export const CreatePresetRequestSchema = z.object({
+  definition: GameDefinitionSchema
+});
+export type CreatePresetRequest = z.infer<typeof CreatePresetRequestSchema>;
+
+export const UpdatePresetRequestSchema = z.object({
+  definition: GameDefinitionSchema
+});
+export type UpdatePresetRequest = z.infer<typeof UpdatePresetRequestSchema>;
+
+export const ListPresetsResponseSchema = z.object({
+  presets: PresetSummarySchema.array()
+});
+export type ListPresetsResponse = z.infer<typeof ListPresetsResponseSchema>;
+
+export const MatchResultRecordSchema = z.object({
+  matchId: z.string().min(1),
+  roomId: z.string().min(1),
+  recordedAt: z.string().min(1),
+  matchResult: MatchResultSchema
+});
+export type MatchResultRecord = z.infer<typeof MatchResultRecordSchema>;
+
+export const ListMatchResultsResponseSchema = z.object({
+  results: MatchResultRecordSchema.array()
+});
+export type ListMatchResultsResponse = z.infer<
+  typeof ListMatchResultsResponseSchema
+>;

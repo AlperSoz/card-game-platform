@@ -30,8 +30,8 @@
   - **Windows PowerShell Note:** Local execution policy blocks `pnpm.ps1`; always run `pnpm.cmd` in PowerShell.
 - **Monorepo Layout:**
   - `packages/engine` *(Phase 1 — DONE)*: Pure TS declarative rule engine (`@talo/engine`), Zod schemas, Murlan & Color Rush presets, Vitest suite.
-  - `packages/protocol` *(Phase 2)*: Shared typed Socket.IO & REST Zod schemas (`@talo/protocol`).
-  - `apps/server` *(Phase 2)*: Fastify + Socket.IO authoritative lobby/match server + SQLite storage (presets, match results, reconnect tokens).
+  - `packages/protocol` *(Phase 2 — DONE)*: Shared typed Socket.IO & REST Zod schemas (`@talo/protocol`).
+  - `apps/server` *(Phase 2 — DONE)*: Fastify + Socket.IO authoritative lobby/match server + `node:sqlite` storage behind `StorageRepository` (presets, match results, HMAC reconnect tokens).
   - `apps/web` *(Phase 3–4)*: React + Vite + Tailwind CSS + Motion + Zustand SPA (wrap-ready for Tauri / Capacitor).
 
 ## Murlan Default Ruleset & House Rules
@@ -49,9 +49,14 @@
     - `pnpm.cmd typecheck` — passed (`tsc -p tsconfig.json --noEmit`)
     - `pnpm.cmd test` — passed (`6` test files, `25` tests passing in Vitest)
     - `pnpm.cmd build` — passed (`packages/engine/dist/` ESM + `.d.ts`)
-- **Phase 2 — Authoritative Server, Lobbies & SQLite: NEXT**
-  - Scope: `packages/protocol` + `apps/server` (Fastify, Socket.IO rooms, public/private invite codes, ready/host controls, declarative house-rule editing, guest identity + reconnect grace recovery, SQLite persistence for custom presets & `MatchResult`, integration tests).
-- **Phase 3 — Web Client & Playable Murlan Table: PENDING**
+- **Phase 2 — Authoritative Server, Lobbies & SQLite: COMPLETE**
+  - Scope: `packages/protocol` + `apps/server` (Fastify REST + Socket.IO rooms, public/private invite codes, ready/host controls, dynamic `applyHouseRules` editing, guest identity + HMAC reconnect grace recovery, `node:sqlite` persistence behind `StorageRepository` for custom presets & `MatchResult`, Vitest integration suite).
+  - Verified commands:
+    - `pnpm.cmd install` — passed
+    - `pnpm.cmd build` — passed (`packages/engine/dist/`, `packages/protocol/dist/`, `apps/server/dist/` ESM + `.d.ts`)
+    - `pnpm.cmd typecheck` — passed (`pnpm -r typecheck`)
+    - `pnpm.cmd test` — passed (`11` test files, `38` tests passing: `25` in `@talo/engine`, `5` in `@talo/protocol`, `8` in `@talo/server`)
+- **Phase 3 — Web Client & Playable Murlan Table: NEXT**
 - **Phase 4 — Custom Card Game Builder & Sharing: PENDING**
 
 ## Non-Negotiable Conventions for Phase 2+

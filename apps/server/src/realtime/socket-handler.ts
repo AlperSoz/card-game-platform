@@ -1,0 +1,522 @@
+import {
+  LobbyChangePresetPayloadSchema,
+  LobbyCreatePayloadSchema,
+  LobbyJoinPayloadSchema,
+  LobbyKickPayloadSchema,
+  LobbySetReadyPayloadSchema,
+  LobbyStartMatchPayloadSchema,
+  LobbyUpdateHouseRulesPayloadSchema,
+  MatchIntentPayloadSchema,
+  SessionIdentifyPayloadSchema,
+  SocketAuthHandshakeSchema,
+  type AckResult,
+  type ClientToServerEvents,
+  type GuestSession,
+  type ProtocolError,
+  type ServerToClientEvents,
+  type SessionReadyEvent
+} from "@talo/protocol";
+import type { DefaultEventsMap, Server, Socket } from "socket.io";
+import { ZodError, type ZodTypeAny } from "zod";
+import { createGuestSession, verifySessionToken } from "../auth/tokens.js";
+import type { ServerConfig } from "../config.js";
+import type { RoomManager } from "../rooms/room-manager.js";
+
+export interface SocketData {
+  session?: GuestSession;
+}
+
+type TaloServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  DefaultEventsMap,
+  SocketData
+>;
+
+type TaloSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  DefaultEventsMap,
+  SocketData
+>;
+
+function roomChannel(roomId: string): string {
+  return `room:${roomId}`;
+}
+
+function respondError<T>(
+  socket: TaloSocket,
+  ack: ((res: AckResult<T>) => void) | undefined,
+  error: ProtocolError
+): void {
+  if (typeof ack === "function") {
+    ack({ ok: false, error });
+  } else {
+    socket.emit("error:protocol", error);
+  }
+}
+
+function parsePayload<T>(
+  schema: ZodTypeAny,
+  raw: unknown,
+  socket: TaloSocket,
+  ack?: ((res: { ok: false; error: ProtocolError }) => void) | undefined
+): T | null {
+  const result = schema.safeParse(raw);
+  if (result.success) {
+    return result.data as T;
+  }
+
+  const zodErr: ZodError = result.error;
+  respondError(socket, ack, {
+    code: "VALIDATION_ERROR",
+    message: zodErr.issues
+      .map((i) => `${i.path.join(".") || "payload"}: ${i.message}`)
+      .join("; ")
+  });
+  return null;
+}
+
+function requireSession(
+  socket: TaloSocket,
+  ack?: ((res: { ok: false; error: ProtocolError }) => void) | undefined
+): GuestSession | null {
+  const session = socket.data.session;
+  if (!session) {
+    respondError(socket, ack, {
+      code: "UNAUTHENTICATED",
+      message: "Identify your guest session before performing this action"
+    });
+    return null;
+  }
+  return session;
+}
+
+export function registerSocketHandlers(
+  io: TaloServer,
+  roomManager: RoomManager,
+  config: ServerConfig
+): void {
+  roomManager.setCallbacks({
+    onRoomUpdated(room) {
+      io.to(roomChannel(room.roomId)).emit("lobby:state", { room });
+    },
+    onPlayerKicked(roomId, _targetPlayerId, targetSocketId, reason) {
+      if (targetSocketId) {
+        const targetSocket = io.sockets.sockets.get(targetSocketId);
+        if (targetSocket) {
+          targetSocket.emit("lobby:kicked", { roomId, reason });
+          void targetSocket.leave(roomChannel(roomId));
+        }
+      }
+    },
+    onPlayerDisconnected(roomId, playerId, graceExpiresAt) {
+      io.to(roomChannel(roomId)).emit("lobby:player_disconnected", {
+        roomId,
+        playerId,
+        graceExpiresAt
+      });
+    },
+    onPlayerReconnected(roomId, playerId) {
+      io.to(roomChannel(roomId)).emit("lobby:player_reconnected", {
+        roomId,
+        playerId
+      });
+    },
+    onMatchStarted(roomId, matchId, perPlayerStates, events) {
+      // Never broadcast raw MatchState: send filtered state individually per player socket.
+      for (const entry of perPlayerStates) {
+        if (entry.socketId) {
+          io.to(entry.socketId).emit("match:started", {
+            roomId,
+            matchId,
+            state: entry.state,
+            events
+          });
+        }
+      }
+    },
+    onMatchStateUpdated(roomId, matchId, perPlayerStates, events) {
+      // Never broadcast raw MatchState: send filtered state individually per player socket.
+      for (const entry of perPlayerStates) {
+        if (entry.socketId) {
+          io.to(entry.socketId).emit("match:state", {
+            roomId,
+            matchId,
+            state: entry.state,
+            events
+          });
+        }
+      }
+    },
+    onMatchEnded(roomId, matchId, matchResult, perPlayerFinalStates) {
+      // Never broadcast raw MatchState: send filtered final state individually per player socket.
+      for (const entry of perPlayerFinalStates) {
+        if (entry.socketId) {
+          io.to(entry.socketId).emit("match:ended", {
+            roomId,
+            matchId,
+            matchResult,
+            finalState: entry.state
+          });
+        }
+      }
+    },
+    onMatchAborted(
+      roomId,
+      matchId,
+      reason,
+      disconnectedPlayerId,
+      recipientSocketIds
+    ) {
+      for (const socketId of recipientSocketIds) {
+        io.to(socketId).emit("match:aborted", {
+          roomId,
+          matchId,
+          reason,
+          disconnectedPlayerId
+        });
+      }
+    }
+  });
+
+  io.use((socket, next) => {
+    const parsedAuth = SocketAuthHandshakeSchema.safeParse(
+      socket.handshake.auth ?? {}
+    );
+    if (!parsedAuth.success) {
+      next(new Error("INVALID_AUTH_HANDSHAKE"));
+      return;
+    }
+
+    const { token, displayName } = parsedAuth.data;
+    if (token !== undefined) {
+      const payload = verifySessionToken(token, config.tokenSecret);
+      if (!payload) {
+        next(new Error("INVALID_TOKEN"));
+        return;
+      }
+      socket.data.session = {
+        playerId: payload.playerId,
+        displayName: payload.displayName,
+        token
+      };
+    } else if (displayName !== undefined) {
+      socket.data.session = createGuestSession(displayName, config.tokenSecret);
+    }
+
+    next();
+  });
+
+  const bindSessionAndSync = (
+    socket: TaloSocket,
+    session: GuestSession
+  ): SessionReadyEvent => {
+    socket.data.session = session;
+    const restored = roomManager.handleReconnect(
+      session.playerId,
+      socket.id,
+      session.displayName
+    );
+    if (restored.roomId) {
+      void socket.join(roomChannel(restored.roomId));
+    }
+
+    const readyPayload: SessionReadyEvent = {
+      session,
+      activeRoomId: restored.roomId,
+      room: restored.room,
+      matchState: restored.matchState
+    };
+
+    socket.emit("session:ready", readyPayload);
+
+    if (
+      restored.roomId &&
+      restored.room?.activeMatchId &&
+      restored.matchState
+    ) {
+      socket.emit("match:state", {
+        roomId: restored.roomId,
+        matchId: restored.room.activeMatchId,
+        state: restored.matchState,
+        events: []
+      });
+    }
+
+    return readyPayload;
+  };
+
+  io.on("connection", (socket) => {
+    if (socket.data.session) {
+      bindSessionAndSync(socket, socket.data.session);
+    }
+
+    socket.on("session:identify", (rawPayload, ack) => {
+      const payload = parsePayload<{
+        token?: string | undefined;
+        displayName?: string | undefined;
+      }>(SessionIdentifyPayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      let session: GuestSession;
+      if (payload.token !== undefined) {
+        const verified = verifySessionToken(payload.token, config.tokenSecret);
+        if (!verified) {
+          respondError(socket, ack, {
+            code: "INVALID_TOKEN",
+            message: "Reconnect token is invalid or tampered"
+          });
+          return;
+        }
+        session = {
+          playerId: verified.playerId,
+          displayName: verified.displayName,
+          token: payload.token
+        };
+      } else {
+        session = createGuestSession(payload.displayName!, config.tokenSecret);
+      }
+
+      const readyPayload = bindSessionAndSync(socket, session);
+      if (typeof ack === "function") {
+        ack({ ok: true, ...readyPayload });
+      }
+    });
+
+    socket.on("lobby:create", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        name: string;
+        presetId: string;
+        visibility: "public" | "private";
+        houseRuleOverrides?: Record<string, boolean | number | string> | undefined;
+      }>(LobbyCreatePayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.createRoom(session, socket.id, payload);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      void socket.join(roomChannel(res.room.roomId));
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:join", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        roomId?: string | undefined;
+        inviteCode?: string | undefined;
+      }>(LobbyJoinPayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.joinRoom(session, socket.id, payload);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      void socket.join(roomChannel(res.room.roomId));
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:leave", (ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const res = roomManager.leaveRoom(session.playerId);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      void socket.leave(roomChannel(res.leftRoomId));
+      if (typeof ack === "function") {
+        ack({ ok: true });
+      }
+    });
+
+    socket.on("lobby:set_ready", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ isReady: boolean }>(
+        LobbySetReadyPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.setReady(session.playerId, payload.isReady);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:update_house_rules", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        overrides: Record<string, boolean | number | string>;
+      }>(LobbyUpdateHouseRulesPayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.updateHouseRules(
+        session.playerId,
+        payload.overrides
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:change_preset", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        presetId: string;
+        houseRuleOverrides?: Record<string, boolean | number | string> | undefined;
+      }>(LobbyChangePresetPayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.changePreset(
+        session.playerId,
+        payload.presetId,
+        payload.houseRuleOverrides
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:kick", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ targetPlayerId: string }>(
+        LobbyKickPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.kickPlayer(
+        session.playerId,
+        payload.targetPlayerId
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:start_match", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ seed?: string | number | undefined }>(
+        LobbyStartMatchPayloadSchema,
+        rawPayload ?? {},
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.startMatch(session.playerId, payload.seed);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, matchId: res.matchId });
+      }
+    });
+
+    socket.on("match:intent", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        intent: Parameters<RoomManager["submitIntent"]>[1];
+      }>(MatchIntentPayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.submitIntent(session.playerId, payload.intent);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        if (res.matchResult) {
+          ack({
+            ok: true,
+            events: res.events,
+            matchResult: res.matchResult
+          });
+        } else {
+          ack({ ok: true, events: res.events });
+        }
+      }
+    });
+
+    socket.on("match:request_state", (ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const viewState = roomManager.getPlayerViewState(session.playerId);
+      if (!viewState) {
+        respondError(socket, ack, {
+          code: "NO_ACTIVE_MATCH",
+          message: "No active match state found for player"
+        });
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, state: viewState });
+      }
+    });
+
+    socket.on("disconnect", () => {
+      const session = socket.data.session;
+      if (session) {
+        roomManager.handleSocketDisconnect(session.playerId, socket.id);
+      }
+    });
+  });
+}
