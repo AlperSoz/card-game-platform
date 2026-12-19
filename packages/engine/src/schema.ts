@@ -95,9 +95,62 @@ export const MatchTopPlayRulesSchema = z.object({
 
 export type MatchTopPlayRules = z.infer<typeof MatchTopPlayRulesSchema>;
 
+export const PresetCategorySchema = z.enum(["classic", "casino"]);
+export type PresetCategory = z.infer<typeof PresetCategorySchema>;
+
+export const BlackjackTablePlayRulesSchema = z.object({
+  mode: z.literal("blackjack_table"),
+  startingChips: z.number().int().min(10).default(1000),
+  minBet: z.number().int().min(1).default(20),
+  maxBet: z.number().int().min(1).default(500),
+  blackjackPayoutRatio: z.number().positive().default(1.5),
+  dealerHitsSoft17: z.boolean().default(false),
+  allowDoubleDown: z.boolean().default(true),
+  allowDoubleAfterSplit: z.boolean().default(true),
+  allowSplit: z.boolean().default(true),
+  maxHandsPerSeat: z.number().int().min(1).max(4).default(2),
+  splitMatchingRule: z.enum(["same_value", "same_rank"]).default("same_value"),
+  dealerPeeksForBlackjack: z.boolean().default(true),
+  reshuffleThresholdRatio: z.number().min(0.05).max(0.75).default(0.25)
+});
+
+export type BlackjackTablePlayRules = z.infer<
+  typeof BlackjackTablePlayRulesSchema
+>;
+
+export const BettingShowdownStreetSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  dealCommunityCount: z.number().int().min(0).max(5)
+});
+
+export type BettingShowdownStreet = z.infer<
+  typeof BettingShowdownStreetSchema
+>;
+
+export const BettingShowdownPlayRulesSchema = z.object({
+  mode: z.literal("betting_showdown"),
+  startingChips: z.number().int().min(10).default(1000),
+  smallBlind: z.number().int().min(1).default(10),
+  bigBlind: z.number().int().min(2).default(20),
+  ante: z.number().int().min(0).default(0),
+  holeCardsCount: z.number().int().min(1).max(5).default(2),
+  streets: BettingShowdownStreetSchema.array().min(1),
+  bettingStructure: z.enum(["no_limit"]).default("no_limit"),
+  handEvaluator: z.enum(["poker_best_five"]).default("poker_best_five"),
+  minRaiseMode: z.enum(["last_raise_or_bb"]).default("last_raise_or_bb"),
+  headsUpDealerPostsSmallBlind: z.boolean().default(true)
+});
+
+export type BettingShowdownPlayRules = z.infer<
+  typeof BettingShowdownPlayRulesSchema
+>;
+
 export const PlayRulesSchema = z.discriminatedUnion("mode", [
   ClimbComboPlayRulesSchema,
-  MatchTopPlayRulesSchema
+  MatchTopPlayRulesSchema,
+  BlackjackTablePlayRulesSchema,
+  BettingShowdownPlayRulesSchema
 ]);
 
 export type PlayRules = z.infer<typeof PlayRulesSchema>;
@@ -132,21 +185,25 @@ export const HouseRulePatchSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("set"),
     path: z.string().min(1),
-    value: z.unknown()
+    value: z.unknown(),
+    whenValue: HouseRuleValueSchema.optional()
   }),
   z.object({
     op: z.literal("set_combo_tier"),
     comboKind: ComboKindSchema,
-    overrideTier: z.number().int().min(0)
+    overrideTier: z.number().int().min(0),
+    whenValue: HouseRuleValueSchema.optional()
   }),
   z.object({
     op: z.literal("set_combo_min_length"),
     comboKind: ComboKindSchema,
-    minLength: z.union([z.number().int().min(2), z.literal("$value")])
+    minLength: z.union([z.number().int().min(2), z.literal("$value")]),
+    whenValue: HouseRuleValueSchema.optional()
   }),
   z.object({
     op: z.literal("exclude_cards_by_tag"),
-    tag: z.string().min(1)
+    tag: z.string().min(1),
+    whenValue: HouseRuleValueSchema.optional()
   })
 ]);
 
@@ -181,11 +238,12 @@ export const GameDefinitionSchema = z
       name: z.string().min(1),
       description: z.string().min(1),
       version: z.string().min(1),
-      minPlayers: z.number().int().min(2),
-      maxPlayers: z.number().int().min(2)
+      category: PresetCategorySchema.default("classic"),
+      minPlayers: z.number().int().min(1),
+      maxPlayers: z.number().int().min(1)
     }),
     deck: z.object({
-      decksCount: z.number().int().min(1).max(4),
+      decksCount: z.number().int().min(1).max(8),
       cards: CardTemplateSchema.array().min(1)
     }),
     zones: z.object({
@@ -198,7 +256,18 @@ export const GameDefinitionSchema = z
       }),
       discardPile: z.object({
         enabled: z.boolean()
-      })
+      }),
+      communityBoard: z
+        .object({
+          enabled: z.boolean(),
+          maxCards: z.number().int().min(0).max(10)
+        })
+        .default({ enabled: false, maxCards: 0 }),
+      dealerHand: z
+        .object({
+          enabled: z.boolean()
+        })
+        .default({ enabled: false })
     }),
     deal: z.object({
       mode: z.enum(["deal_all_evenly", "fixed_count"]),
@@ -212,19 +281,29 @@ export const GameDefinitionSchema = z
         "previous_loser",
         "previous_winner",
         "card_holder",
-        "seat_zero"
+        "seat_zero",
+        "rotate_button"
       ])
     }),
     playRules: PlayRulesSchema,
     roundRules: z.object({
       totalRounds: z.number().int().min(1),
-      endCondition: z.enum(["until_one_remains", "single_winner"]),
+      endCondition: z.enum([
+        "until_one_remains",
+        "single_winner",
+        "hand_settlement"
+      ]),
       betweenRoundsExchange: z.object({
         enabled: z.boolean(),
         tiers: ExchangeTierSchema.array()
       }),
       scoring: z.object({
-        mode: z.enum(["placement_points", "hand_penalty_sum", "wins_only"])
+        mode: z.enum([
+          "placement_points",
+          "hand_penalty_sum",
+          "wins_only",
+          "chip_stack"
+        ])
       })
     }),
     houseRules: HouseRuleDefinitionSchema.array().default([])
@@ -235,6 +314,39 @@ export const GameDefinitionSchema = z
         code: z.ZodIssueCode.custom,
         path: ["meta", "maxPlayers"],
         message: "meta.maxPlayers must be >= meta.minPlayers"
+      });
+    }
+
+    if (
+      def.playRules.mode !== "blackjack_table" &&
+      def.meta.minPlayers < 2
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["meta", "minPlayers"],
+        message: "meta.minPlayers must be >= 2 for non-house-banked game modes"
+      });
+    }
+
+    if (
+      def.playRules.mode === "blackjack_table" &&
+      def.playRules.maxBet < def.playRules.minBet
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["playRules", "maxBet"],
+        message: "playRules.maxBet must be >= playRules.minBet"
+      });
+    }
+
+    if (
+      def.playRules.mode === "betting_showdown" &&
+      def.playRules.bigBlind < def.playRules.smallBlind
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["playRules", "bigBlind"],
+        message: "playRules.bigBlind must be >= playRules.smallBlind"
       });
     }
 

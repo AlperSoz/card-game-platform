@@ -37,7 +37,9 @@ const SEQUENCE_PRESETS: Array<{ label: string; tokens: string[] }> = [
 ];
 
 export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
-  const switchMode = (mode: "climb_combo" | "match_top") => {
+  const switchMode = (
+    mode: "climb_combo" | "match_top" | "blackjack_table" | "betting_showdown"
+  ) => {
     if (draft.playRules.mode === mode) return;
     onChange((prev) => ({
       ...prev,
@@ -114,7 +116,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
         <span className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           Core Play Engine Mode
         </span>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <button
             type="button"
             onClick={() => switchMode("climb_combo")}
@@ -128,7 +130,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               Climb & Combo
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Murlan / President / Big Two style — beat the active combo or drop a higher-tier bomb.
+              Beat the active combo or drop a higher-tier bomb.
             </p>
           </button>
 
@@ -145,7 +147,41 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               Match Top Card
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Color Rush / Uno / Crazy Eights style — match top color, suit, or rank and trigger wild/action effects.
+              Match top color, suit, or rank with wild & action cards.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchMode("blackjack_table")}
+            className={`rounded-xl border p-4 text-left transition ${
+              draft.playRules.mode === "blackjack_table"
+                ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/12"
+                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/40"
+            }`}
+          >
+            <p className="font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+              Blackjack Table
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              House-banked 21 with chips, splits, doubles, and Dealer rules.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchMode("betting_showdown")}
+            className={`rounded-xl border p-4 text-left transition ${
+              draft.playRules.mode === "betting_showdown"
+                ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/12"
+                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-primary)]/40"
+            }`}
+          >
+            <p className="font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+              Poker Showdown
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Blinds, community board streets, side pots, and 7-card ranking.
             </p>
           </button>
         </div>
@@ -159,7 +195,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               Allowed Combos & Bomb Tiers
             </h2>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Higher <code className="text-[var(--accent-primary)]">overrideTier</code> plays beat any lower-tier play at any time.
+              Higher bomb tiers beat any lower-tier combination at any time.
             </p>
 
             <div className="mt-4 space-y-3">
@@ -481,7 +517,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
             </section>
           </div>
         </div>
-      ) : (
+      ) : draft.playRules.mode === "match_top" ? (
         /* Match Top Editor */
         <section className="space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
           <div>
@@ -610,7 +646,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
                   Must Declare on Wild Play
                 </span>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Prompts the player with WildPickerModal when playing a wild card
+                  Prompts the player with a color or suit picker when playing a wild card
                 </p>
               </div>
               <select
@@ -630,6 +666,145 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               </select>
             </div>
           </div>
+        </section>
+      ) : draft.playRules.mode === "blackjack_table" ? (
+        <section className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+          <h2 className="font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
+            Blackjack Table Rules
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Starting Chips</span>
+              <input
+                type="number"
+                min={10}
+                value={draft.playRules.startingChips}
+                onChange={(e) => {
+                  const val = Math.max(10, Math.trunc(Number(e.target.value)) || 100);
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, startingChips: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Minimum Bet</span>
+              <input
+                type="number"
+                min={1}
+                value={draft.playRules.minBet}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.trunc(Number(e.target.value)) || 10);
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, minBet: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Maximum Bet</span>
+              <input
+                type="number"
+                min={1}
+                value={draft.playRules.maxBet}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.trunc(Number(e.target.value)) || 500);
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, maxBet: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+            <span className="font-semibold text-[var(--text-primary)]">
+              Dealer Hits Soft 17
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.playRules.dealerHitsSoft17}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                onChange((prev) =>
+                  prev.playRules.mode === "blackjack_table"
+                    ? { ...prev, playRules: { ...prev.playRules, dealerHitsSoft17: checked } }
+                    : prev
+                );
+              }}
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
+        </section>
+      ) : (
+        <section className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
+          <h2 className="font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
+            No-Limit Poker Rules
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Starting Chips</span>
+              <input
+                type="number"
+                min={10}
+                value={draft.playRules.startingChips}
+                onChange={(e) => {
+                  const val = Math.max(10, Math.trunc(Number(e.target.value)) || 100);
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, startingChips: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Small Blind</span>
+              <input
+                type="number"
+                min={1}
+                value={draft.playRules.smallBlind}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.trunc(Number(e.target.value)) || 5);
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, smallBlind: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Big Blind</span>
+              <input
+                type="number"
+                min={2}
+                value={draft.playRules.bigBlind}
+                onChange={(e) => {
+                  const val = Math.max(2, Math.trunc(Number(e.target.value)) || 10);
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, bigBlind: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
+          <p className="text-xs text-[var(--text-muted)]">
+            Customize street structure, blinds, or starting stacks further in the JSON tab or House Rules designer.
+          </p>
         </section>
       )}
     </div>

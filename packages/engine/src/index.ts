@@ -1,4 +1,7 @@
 export {
+  BettingShowdownPlayRulesSchema,
+  BettingShowdownStreetSchema,
+  BlackjackTablePlayRulesSchema,
   CardEffectSchema,
   CardTemplateSchema,
   ClimbComboPlayRulesSchema,
@@ -12,8 +15,12 @@ export {
   HouseRuleValueSchema,
   MatchTopPlayRulesSchema,
   PlayRulesSchema,
+  PresetCategorySchema,
   StraightRulesSchema,
   validateGameDefinition,
+  type BettingShowdownPlayRules,
+  type BettingShowdownStreet,
+  type BlackjackTablePlayRules,
   type CardEffect,
   type CardTemplate,
   type ClimbComboPlayRules,
@@ -27,24 +34,40 @@ export {
   type HouseRuleValue,
   type MatchTopPlayRules,
   type PlayRules,
+  type PresetCategory,
   type StraightRules
 } from "./schema.js";
 
 export type {
   ActiveTrick,
   ApplyIntentResult,
+  BlackjackHandValue,
+  BlackjackMatchState,
+  BlackjackSeatHand,
+  BlackjackViewState,
   CardInstance,
+  CasinoMatchState,
+  CasinoSeatState,
+  CasinoViewState,
   EngineEvent,
   EvaluatedCombo,
+  HandSettlementSummary,
   MatchPhase,
   MatchState,
   MoveValidationResult,
   PendingExchange,
   PlayerInput,
   PlayerIntent,
+  PlayerSettlementEntry,
   PlayerState,
   PlayerViewState,
+  PokerHandEvaluation,
+  PokerMatchState,
+  PokerViewState,
+  PotBreakdownEntry,
+  PotSlice,
   PublicPlayerView,
+  RevealedPokerHand,
   TrickPlay,
   VisibleExchangeView
 } from "./types.js";
@@ -77,14 +100,30 @@ export {
   type BotDifficulty,
   type ChooseBotIntentOptions
 } from "./bot.js";
+export {
+  evaluateBlackjackHand,
+  getBlackjackCardPoints
+} from "./blackjack-engine.js";
+export {
+  comparePokerHands,
+  evaluateBestPokerHand,
+  getPokerRankValue
+} from "./poker-evaluator.js";
+export { calculateSidePots, distributeSidePots } from "./side-pots.js";
 export { MURLAN_PRESET } from "./presets/murlan.js";
 export { COLOR_RUSH_PRESET } from "./presets/color-rush.js";
+export { BLACKJACK_PRESET } from "./presets/blackjack.js";
+export { TEXAS_HOLDEM_PRESET } from "./presets/texas-holdem.js";
 
 import { MURLAN_PRESET } from "./presets/murlan.js";
 import { COLOR_RUSH_PRESET } from "./presets/color-rush.js";
+import { BLACKJACK_PRESET } from "./presets/blackjack.js";
+import { TEXAS_HOLDEM_PRESET } from "./presets/texas-holdem.js";
 import type { GameDefinition } from "./schema.js";
 
 export const BUILTIN_PRESETS: Record<string, GameDefinition> = {
   [MURLAN_PRESET.meta.id]: MURLAN_PRESET,
-  [COLOR_RUSH_PRESET.meta.id]: COLOR_RUSH_PRESET
+  [COLOR_RUSH_PRESET.meta.id]: COLOR_RUSH_PRESET,
+  [BLACKJACK_PRESET.meta.id]: BLACKJACK_PRESET,
+  [TEXAS_HOLDEM_PRESET.meta.id]: TEXAS_HOLDEM_PRESET
 };

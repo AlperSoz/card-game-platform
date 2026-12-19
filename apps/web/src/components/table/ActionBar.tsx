@@ -43,6 +43,11 @@ export function ActionBar({
     (definition?.playRules.mode === "match_top"
       ? canPassInDraw
       : canPassInClimb);
+  const drawDisabled =
+    !isViewerTurn ||
+    isSubmitting ||
+    (state.hasDrawnThisTurn && state.pendingDrawPenalty === 0);
+  const highlightPass = canPass && definition?.playRules.mode === "match_top" && state.hasDrawnThisTurn;
 
   let statusText = "";
   if (viewer?.finishedPlacement !== null && viewer?.finishedPlacement !== undefined) {
@@ -92,7 +97,7 @@ export function ActionBar({
         {drawActive && (
           <button
             type="button"
-            disabled={!isViewerTurn || isSubmitting}
+            disabled={drawDisabled}
             onClick={onDraw}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -100,7 +105,9 @@ export function ActionBar({
             <span>
               {state.pendingDrawPenalty > 0
                 ? `Draw +${state.pendingDrawPenalty}`
-                : "Draw Card"}
+                : state.hasDrawnThisTurn
+                  ? "Drew Card"
+                  : "Draw Card"}
             </span>
           </button>
         )}
@@ -109,7 +116,11 @@ export function ActionBar({
           type="button"
           disabled={!canPass || isSubmitting}
           onClick={onPass}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--text-muted)] disabled:cursor-not-allowed disabled:opacity-40"
+          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            highlightPass
+              ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)] shadow-[0_0_16px_rgba(229,184,105,0.25)] hover:bg-[var(--accent-primary)]/28"
+              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--text-muted)]"
+          }`}
         >
           <Ban className="h-3.5 w-3.5" />
           <span>Pass</span>
@@ -119,7 +130,7 @@ export function ActionBar({
           type="button"
           disabled={!isViewerTurn || selectedCount === 0 || isSubmitting}
           onClick={onPlay}
-          className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Send className="h-3.5 w-3.5" />
           <span>

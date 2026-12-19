@@ -69,7 +69,7 @@ export function GuestEntryView() {
             Welcome to {BRAND.name}
           </h1>
           <p className="mt-1.5 text-sm text-[var(--text-muted)]">
-            Pick a display name to host a table, join a room, or play Murlan.
+            Pick a display name to join classic tables, hit the Casino floor, or craft custom card games.
           </p>
         </div>
 
@@ -123,7 +123,7 @@ export function GuestEntryView() {
           <button
             type="submit"
             disabled={isAuthenticating || displayName.trim().length === 0}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span>{isAuthenticating ? "Joining..." : "Enter Table"}</span>
             <ArrowRight className="h-4 w-4" />

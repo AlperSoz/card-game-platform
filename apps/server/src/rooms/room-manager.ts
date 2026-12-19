@@ -209,6 +209,7 @@ export class RoomManager {
           name: room.name,
           presetId: room.presetId,
           presetName: room.effectiveDefinition.meta.name,
+          category: room.effectiveDefinition.meta.category ?? "classic",
           visibility: room.visibility,
           status: room.status,
           playerCount: room.players.length,
@@ -970,6 +971,26 @@ export class RoomManager {
     const state = room.matchState;
     if (!state || room.status !== "in_match") return null;
 
+    if (state.phase === "betting" && state.casino) {
+      for (const seat of state.casino.seats) {
+        if (!seat.isEliminated && seat.currentBet === 0) {
+          const internal = room.players.find((p) => p.playerId === seat.playerId);
+          if (internal?.isBot) return internal;
+        }
+      }
+      return null;
+    }
+
+    if (state.phase === "hand_settlement" && state.casino) {
+      for (const seat of state.casino.seats) {
+        if (!seat.isEliminated && !seat.hasConfirmedNextHand) {
+          const internal = room.players.find((p) => p.playerId === seat.playerId);
+          if (internal?.isBot) return internal;
+        }
+      }
+      return null;
+    }
+
     if (state.phase === "playing") {
       const active = state.players[state.currentTurnIndex];
       if (!active) return null;
@@ -1225,6 +1246,7 @@ export class RoomManager {
       presetId: room.presetId,
       presetName: room.effectiveDefinition.meta.name,
       presetVersion: room.effectiveDefinition.meta.version,
+      category: room.effectiveDefinition.meta.category ?? "classic",
       minPlayers: room.effectiveDefinition.meta.minPlayers,
       maxPlayers: room.effectiveDefinition.meta.maxPlayers,
       houseRuleDefinitions: room.baseDefinition.houseRules,
@@ -1266,6 +1288,34 @@ function toEngineIntent(
         type: "exchange_cards",
         playerId,
         cardIds: intent.cardIds
+      };
+    case "place_bet":
+      return {
+        type: "place_bet",
+        playerId,
+        amount: intent.amount
+      };
+    case "blackjack_action":
+      return {
+        type: "blackjack_action",
+        playerId,
+        action: intent.action
+      };
+    case "poker_action": {
+      const result: Extract<PlayerIntent, { type: "poker_action" }> = {
+        type: "poker_action",
+        playerId,
+        action: intent.action
+      };
+      if (intent.amount !== undefined) {
+        result.amount = intent.amount;
+      }
+      return result;
+    }
+    case "next_hand":
+      return {
+        type: "next_hand",
+        playerId
       };
   }
 }

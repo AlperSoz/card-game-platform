@@ -170,7 +170,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
           <button
             type="button"
             onClick={onCreateScratch}
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-4 w-4" />
             <span>Create from Scratch</span>
@@ -229,7 +229,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
           <button
             type="button"
             onClick={onCreateScratch}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-4 w-4" />
             <span>Create Custom Game</span>
@@ -266,9 +266,10 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                         <Users className="h-3.5 w-3.5" />
                         {preset.minPlayers}–{preset.maxPlayers}
                       </span>
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1 whitespace-nowrap">
                         <SlidersHorizontal className="h-3.5 w-3.5" />
-                        {preset.houseRules.length}
+                        {preset.houseRules.length}{" "}
+                        {preset.houseRules.length === 1 ? "rule" : "rules"}
                       </span>
                     </div>
                   </div>
@@ -328,7 +329,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                     <button
                       type="button"
                       onClick={() => onHostPreset(preset.id)}
-                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+                      className="flex items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       <span>Host Room</span>

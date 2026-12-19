@@ -1,7 +1,8 @@
 import {
   GameDefinitionSchema,
   HouseRuleDefinitionSchema,
-  MatchResultSchema
+  MatchResultSchema,
+  PresetCategorySchema
 } from "@talo/engine";
 import { z } from "zod";
 
@@ -15,8 +16,9 @@ export const PresetSummarySchema = z.object({
   name: z.string().min(1),
   description: z.string().min(1),
   version: z.string().min(1),
-  minPlayers: z.number().int().min(2),
-  maxPlayers: z.number().int().min(2),
+  category: PresetCategorySchema.default("classic"),
+  minPlayers: z.number().int().min(1),
+  maxPlayers: z.number().int().min(1),
   houseRules: HouseRuleDefinitionSchema.array(),
   createdAt: z.string().min(1).nullable(),
   updatedAt: z.string().min(1).nullable()

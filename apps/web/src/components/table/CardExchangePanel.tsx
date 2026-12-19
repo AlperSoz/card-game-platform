@@ -109,7 +109,7 @@ export function CardExchangePanel({
                 selectedCardIds.length !== activeForViewer.count || isSubmitting
               }
               onClick={onConfirmExchange}
-              className="rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+              className="rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               Confirm Exchange ({selectedCardIds.length}/
               {activeForViewer.count})

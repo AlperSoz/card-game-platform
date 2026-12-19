@@ -94,6 +94,7 @@ describe("chooseBotIntent (100% data-driven AI bot engine)", () => {
         name: "Starlight Custom",
         description: "Custom suit match_top game with clear_pile & choose_suit",
         version: "1.0.0",
+        category: "classic",
         minPlayers: 2,
         maxPlayers: 4
       },
@@ -132,7 +133,9 @@ describe("chooseBotIntent (100% data-driven AI bot engine)", () => {
       zones: {
         drawPile: { enabled: true, reshuffleDiscardWhenEmpty: true },
         playPile: { trackHistory: true },
-        discardPile: { enabled: true }
+        discardPile: { enabled: true },
+        communityBoard: { enabled: false, maxCards: 0 },
+        dealerHand: { enabled: false }
       },
       deal: {
         mode: "fixed_count",

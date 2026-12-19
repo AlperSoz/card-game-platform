@@ -1,8 +1,16 @@
 import { GuestSessionSchema, type GuestSession } from "@talo/protocol";
 import { BRAND } from "../config/brand.js";
+import {
+  DEFAULT_THEME_PREFERENCES,
+  isCardBackId,
+  isCardFaceId,
+  isTableFeltId,
+  type ThemePreferences
+} from "../config/themes.js";
 
 const SESSION_KEY = `${BRAND.storagePrefix}:session`;
 const DISPLAY_NAME_KEY = `${BRAND.storagePrefix}:displayName`;
+const THEME_KEY = `${BRAND.storagePrefix}:theme`;
 
 export function loadStoredSession(): GuestSession | null {
   try {
@@ -49,6 +57,39 @@ export function saveRememberedDisplayName(displayName: string): void {
     window.localStorage.setItem(DISPLAY_NAME_KEY, displayName);
   } catch {
     // Ignore storage access errors.
+  }
+}
+
+export function loadStoredThemePreferences(): ThemePreferences {
+  try {
+    const raw = window.localStorage.getItem(THEME_KEY);
+    if (!raw) return { ...DEFAULT_THEME_PREFERENCES };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return { ...DEFAULT_THEME_PREFERENCES };
+    }
+    const candidate = parsed as Record<string, unknown>;
+    return {
+      feltId: isTableFeltId(candidate.feltId)
+        ? candidate.feltId
+        : DEFAULT_THEME_PREFERENCES.feltId,
+      cardBackId: isCardBackId(candidate.cardBackId)
+        ? candidate.cardBackId
+        : DEFAULT_THEME_PREFERENCES.cardBackId,
+      cardFaceId: isCardFaceId(candidate.cardFaceId)
+        ? candidate.cardFaceId
+        : DEFAULT_THEME_PREFERENCES.cardFaceId
+    };
+  } catch {
+    return { ...DEFAULT_THEME_PREFERENCES };
+  }
+}
+
+export function saveStoredThemePreferences(prefs: ThemePreferences): void {
+  try {
+    window.localStorage.setItem(THEME_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage access errors in restricted webviews.
   }
 }
 

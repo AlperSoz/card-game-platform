@@ -242,7 +242,7 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
             type="button"
             disabled={!diagnostics.isValid || isSaving || isPlaytesting}
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <Save className="h-3.5 w-3.5" />
             <span>
@@ -301,17 +301,8 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!diagnostics.isValid || isSaving || isPlaytesting}
-              onClick={() => void handlePlaytest()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:border-[var(--accent-primary)] disabled:opacity-45"
-            >
-              <Bot className="h-3.5 w-3.5" />
-              <span>Playtest vs Bots</span>
-            </button>
-            <button
-              type="button"
               onClick={() => onHostRoom(savedRecord?.id ?? draft.meta.id)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
             >
               <Play className="h-3.5 w-3.5 fill-current" />
               <span>Host Room Now</span>
@@ -390,7 +381,7 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
               onClick={() => setActiveTab(tab.id)}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 active
-                  ? "bg-[var(--accent-primary)] text-[#0E0F12]"
+                  ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
                   : "text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               }`}
             >
@@ -398,7 +389,7 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
               {tabHasError && (
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    active ? "bg-[#0E0F12]" : "bg-[var(--status-danger)]"
+                    active ? "bg-[var(--accent-contrast)]" : "bg-[var(--status-danger)]"
                   }`}
                   aria-label="Has errors"
                 />

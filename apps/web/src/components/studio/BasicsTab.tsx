@@ -44,8 +44,9 @@ export function BasicsTab({
     });
   };
 
+  const minAllowed = draft.playRules.mode === "blackjack_table" ? 1 : 2;
   const handleMinPlayersChange = (val: number) => {
-    const clamped = Math.max(2, Math.min(6, Math.trunc(val) || 2));
+    const clamped = Math.max(minAllowed, Math.min(6, Math.trunc(val) || minAllowed));
     onChange((prev) => ({
       ...prev,
       meta: {
@@ -57,7 +58,7 @@ export function BasicsTab({
   };
 
   const handleMaxPlayersChange = (val: number) => {
-    const clamped = Math.max(2, Math.min(6, Math.trunc(val) || 2));
+    const clamped = Math.max(minAllowed, Math.min(6, Math.trunc(val) || minAllowed));
     onChange((prev) => ({
       ...prev,
       meta: {
@@ -154,7 +155,7 @@ export function BasicsTab({
             <input
               id="builder-min-players"
               type="number"
-              min={2}
+              min={minAllowed}
               max={6}
               value={draft.meta.minPlayers}
               onChange={(e) => handleMinPlayersChange(Number(e.target.value))}
@@ -179,6 +180,31 @@ export function BasicsTab({
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
           </div>
+        </div>
+        <div>
+          <label
+            htmlFor="builder-game-category"
+            className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
+          >
+            Section
+          </label>
+          <select
+            id="builder-game-category"
+            value={draft.meta.category ?? "classic"}
+            onChange={(e) =>
+              onChange((prev) => ({
+                ...prev,
+                meta: {
+                  ...prev.meta,
+                  category: e.target.value as "classic" | "casino"
+                }
+              }))
+            }
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+          >
+            <option value="classic">Classic Tables</option>
+            <option value="casino">Casino Floor</option>
+          </select>
         </div>
       </div>
 

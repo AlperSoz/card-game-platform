@@ -21,6 +21,7 @@ const BASE_ROOM: RoomSnapshot = {
   presetId: "murlan",
   presetName: "Murlan",
   presetVersion: "1.0.0",
+  category: "classic",
   minPlayers: 2,
   maxPlayers: 4,
   houseRuleDefinitions: MURLAN_PRESET.houseRules,

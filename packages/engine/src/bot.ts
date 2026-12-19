@@ -1,5 +1,7 @@
+import { getBlackjackCardPoints } from "./blackjack-engine.js";
 import { evaluateCombo } from "./combos.js";
 import { cardHasEffect } from "./effects.js";
+import { evaluateBestPokerHand, getPokerRankValue } from "./poker-evaluator.js";
 import { validateIntent } from "./reducer.js";
 import type { ClimbComboPlayRules, GameDefinition } from "./schema.js";
 import type {
@@ -581,6 +583,223 @@ function chooseMatchTopIntent(
   return null;
 }
 
+function chooseBlackjackBotIntent(
+  state: MatchState,
+  botPlayerId: string,
+  difficulty: BotDifficulty
+): PlayerIntent | null {
+  const casino = state.casino;
+  const bj = casino?.blackjack;
+  if (!casino || !bj || state.definition.playRules.mode !== "blackjack_table") {
+    return null;
+  }
+  const rules = state.definition.playRules;
+  const seat = casino.seats.find((s) => s.playerId === botPlayerId);
+  if (!seat || seat.isEliminated) return null;
+
+  if (state.phase === "betting") {
+    const maxBet = Math.min(rules.maxBet, seat.chips);
+    if (maxBet < rules.minBet) return null;
+    const multiplier =
+      difficulty === "standard"
+        ? seat.chips >= rules.minBet * 15
+          ? 2
+          : 1
+        : 1 + ((state.roundNumber + seat.chips) % 3);
+    const desired = Math.min(maxBet, Math.max(rules.minBet, rules.minBet * multiplier));
+    const intent: PlayerIntent = {
+      type: "place_bet",
+      playerId: botPlayerId,
+      amount: desired
+    };
+    return validateIntent(state, intent).valid ? intent : {
+      type: "place_bet",
+      playerId: botPlayerId,
+      amount: rules.minBet
+    };
+  }
+
+  const activePlayer = state.players[state.currentTurnIndex];
+  if (!activePlayer || activePlayer.playerId !== botPlayerId) {
+    return null;
+  }
+  const hands = bj.seatHands[botPlayerId] ?? [];
+  const activeIdx = bj.activeHandIndexByPlayer[botPlayerId] ?? 0;
+  const hand = hands[activeIdx];
+  if (!hand || hand.status !== "playing") return null;
+
+  const upcard = bj.dealerHand[0];
+  const dealerUp = upcard ? getBlackjackCardPoints(upcard) : 10;
+  const { total, isSoft } = hand.value;
+
+  const tryAction = (
+    action: "hit" | "stand" | "double_down" | "split"
+  ): PlayerIntent | null => {
+    const candidate: PlayerIntent = {
+      type: "blackjack_action",
+      playerId: botPlayerId,
+      action
+    };
+    return validateIntent(state, candidate).valid ? candidate : null;
+  };
+
+  if (difficulty === "standard") {
+    // Split Aces or 8s
+    if (hand.cards.length === 2) {
+      const r0 = hand.cards[0]!.rank.toUpperCase();
+      const r1 = hand.cards[1]!.rank.toUpperCase();
+      if ((r0 === "A" && r1 === "A") || (r0 === "8" && r1 === "8")) {
+        const split = tryAction("split");
+        if (split) return split;
+      }
+      if (total === 11 && dealerUp <= 10) {
+        const dbl = tryAction("double_down");
+        if (dbl) return dbl;
+      }
+      if (total === 10 && dealerUp <= 9) {
+        const dbl = tryAction("double_down");
+        if (dbl) return dbl;
+      }
+      if (total === 9 && dealerUp >= 3 && dealerUp <= 6) {
+        const dbl = tryAction("double_down");
+        if (dbl) return dbl;
+      }
+    }
+
+    if (isSoft) {
+      if (total >= 19) return tryAction("stand");
+      if (total === 18 && dealerUp <= 8) return tryAction("stand");
+      return tryAction("hit");
+    }
+
+    if (total >= 17) return tryAction("stand");
+    if (total >= 13 && dealerUp <= 6) return tryAction("stand");
+    if (total === 12 && dealerUp >= 4 && dealerUp <= 6) return tryAction("stand");
+    return tryAction("hit");
+  }
+
+  // Casual policy
+  if (total === 11 && hand.cards.length === 2 && state.roundNumber % 2 === 0) {
+    const dbl = tryAction("double_down");
+    if (dbl) return dbl;
+  }
+  if (total >= 16) return tryAction("stand");
+  return tryAction("hit");
+}
+
+function estimatePokerStrength(
+  holeCards: readonly CardInstance[],
+  communityCards: readonly CardInstance[]
+): number {
+  if (holeCards.length < 2) return 0.3;
+  const all = [...holeCards, ...communityCards];
+  if (all.length >= 5) {
+    const ev = evaluateBestPokerHand(all);
+    // Normalize category 0..9 + top tiebreaker to 0..1
+    const topRank = ev.tiebreakers[0] ?? 2;
+    return Math.min(1, ev.category / 7.5 + (topRank - 2) / 100);
+  }
+
+  // Pre-flop heuristic
+  const r0 = getPokerRankValue(holeCards[0]!);
+  const r1 = getPokerRankValue(holeCards[1]!);
+  const hi = Math.max(r0, r1);
+  const lo = Math.min(r0, r1);
+  const isPair = r0 === r1;
+  const isSuited =
+    holeCards[0]!.suit !== null && holeCards[0]!.suit === holeCards[1]!.suit;
+  const gap = hi - lo;
+
+  if (isPair) {
+    return 0.55 + (hi / 14) * 0.42;
+  }
+  let score = (hi + lo) / 28 * 0.58;
+  if (isSuited) score += 0.08;
+  if (gap <= 2) score += 0.06;
+  if (hi === 14 && lo >= 10) score += 0.14;
+  return Math.min(0.95, Math.max(0.08, score));
+}
+
+function choosePokerBotIntent(
+  state: MatchState,
+  botPlayerId: string,
+  difficulty: BotDifficulty
+): PlayerIntent | null {
+  const casino = state.casino;
+  const poker = casino?.poker;
+  if (!casino || !poker || state.definition.playRules.mode !== "betting_showdown") {
+    return null;
+  }
+
+  const activePlayer = state.players[state.currentTurnIndex];
+  if (!activePlayer || activePlayer.playerId !== botPlayerId) return null;
+  const seat = casino.seats.find((s) => s.playerId === botPlayerId);
+  if (!seat || seat.isEliminated) return null;
+
+  const rules = state.definition.playRules;
+  const toCall = Math.max(0, poker.currentBetToMatch - seat.currentBet);
+  const potOdds = toCall > 0 ? toCall / (poker.potTotal + toCall) : 0;
+  const strength = estimatePokerStrength(activePlayer.hand, poker.communityCards);
+  const minRaiseTarget =
+    poker.currentBetToMatch + Math.max(rules.bigBlind, poker.minRaiseDelta);
+  const maxTotalBet = seat.currentBet + seat.chips;
+
+  const tryPoker = (
+    action: "fold" | "check" | "call" | "bet" | "raise" | "all_in",
+    amount?: number
+  ): PlayerIntent | null => {
+    const candidate: PlayerIntent =
+      amount !== undefined
+        ? { type: "poker_action", playerId: botPlayerId, action, amount }
+        : { type: "poker_action", playerId: botPlayerId, action };
+    return validateIntent(state, candidate).valid ? candidate : null;
+  };
+
+  if (difficulty === "standard") {
+    if (toCall === 0) {
+      if (strength >= 0.72) {
+        const size = Math.min(
+          maxTotalBet,
+          Math.max(rules.bigBlind, Math.round(poker.potTotal * 0.65))
+        );
+        const bet = tryPoker("bet", size);
+        if (bet) return bet;
+      }
+      return tryPoker("check");
+    }
+
+    // Facing a bet/raise
+    if (strength >= 0.8 && maxTotalBet >= minRaiseTarget) {
+      const target = Math.min(
+        maxTotalBet,
+        Math.max(minRaiseTarget, poker.currentBetToMatch + rules.bigBlind * 2)
+      );
+      const raise = tryPoker("raise", target);
+      if (raise) return raise;
+    }
+
+    const callThreshold = Math.max(0.26, potOdds + 0.08);
+    if (strength >= callThreshold || toCall <= rules.bigBlind) {
+      return tryPoker("call") ?? tryPoker("all_in");
+    }
+
+    return tryPoker("fold") ?? tryPoker("check");
+  }
+
+  // Casual policy: looser, calls more often
+  if (toCall === 0) {
+    if (strength >= 0.82) {
+      const bet = tryPoker("bet", Math.min(maxTotalBet, rules.bigBlind));
+      if (bet) return bet;
+    }
+    return tryPoker("check");
+  }
+  if (strength >= 0.28 || toCall <= rules.bigBlind * 2) {
+    return tryPoker("call") ?? tryPoker("all_in");
+  }
+  return tryPoker("fold") ?? tryPoker("call");
+}
+
 export function chooseBotIntent(
   state: MatchState,
   botPlayerId: string,
@@ -596,6 +815,23 @@ export function chooseBotIntent(
   }
 
   const difficulty: BotDifficulty = options.difficulty ?? "standard";
+
+  if (state.phase === "hand_settlement") {
+    const seat = state.casino?.seats.find((s) => s.playerId === botPlayerId);
+    if (seat && !seat.isEliminated && !seat.hasConfirmedNextHand) {
+      const intent: PlayerIntent = { type: "next_hand", playerId: botPlayerId };
+      return validateIntent(state, intent).valid ? intent : null;
+    }
+    return null;
+  }
+
+  if (state.definition.playRules.mode === "blackjack_table") {
+    return chooseBlackjackBotIntent(state, botPlayerId, difficulty);
+  }
+
+  if (state.definition.playRules.mode === "betting_showdown") {
+    return choosePokerBotIntent(state, botPlayerId, difficulty);
+  }
 
   if (state.phase === "card_exchange") {
     return chooseExchangeIntent(state, botPlayerId, botPlayer.hand, difficulty);

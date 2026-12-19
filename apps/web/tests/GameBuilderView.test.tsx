@@ -15,6 +15,7 @@ describe("GameBuilderView", () => {
       name: "Turbo Murlan Custom",
       description: cloned.meta.description,
       version: "1.0.0",
+      category: "classic",
       minPlayers: 2,
       maxPlayers: 6,
       houseRules: cloned.houseRules,

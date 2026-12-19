@@ -97,6 +97,10 @@ export function applyHouseRules(
     }
 
     for (const patch of rule.patches) {
+      if (patch.whenValue !== undefined && resolvedValue !== patch.whenValue) {
+        continue;
+      }
+
       switch (patch.op) {
         case "set": {
           const finalValue =

@@ -8,7 +8,7 @@ import {
   type HouseRuleValue
 } from "@talo/engine";
 import { AlertCircle, CheckCircle2, Plus, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   createDefaultHouseRule,
   HOUSE_RULE_SET_PATH_SUGGESTIONS
@@ -37,6 +37,17 @@ export function HouseRulesDesignerTab({
   const [previewOverrides, setPreviewOverrides] = useState<
     Record<string, HouseRuleValue>
   >({});
+  const keyCounterRef = useRef(0);
+  const ruleKeysRef = useRef<string[]>([]);
+
+  // Maintain stable React keys aligned by rule array slot so editing rule.id never unmounts inputs or drops focus.
+  while (ruleKeysRef.current.length < draft.houseRules.length) {
+    keyCounterRef.current += 1;
+    ruleKeysRef.current.push(`hr-slot-${keyCounterRef.current}`);
+  }
+  if (ruleKeysRef.current.length > draft.houseRules.length) {
+    ruleKeysRef.current = ruleKeysRef.current.slice(0, draft.houseRules.length);
+  }
 
   const uniqueCardTags = useMemo(() => {
     const tags = new Set<string>();
@@ -105,6 +116,7 @@ export function HouseRulesDesignerTab({
   };
 
   const removeRule = (index: number) => {
+    ruleKeysRef.current.splice(index, 1);
     onChange((prev) => ({
       ...prev,
       houseRules: prev.houseRules.filter((_, idx) => idx !== index)
@@ -195,7 +207,7 @@ export function HouseRulesDesignerTab({
           <button
             type="button"
             onClick={addRule}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add House Rule</span>
@@ -210,7 +222,7 @@ export function HouseRulesDesignerTab({
           <div className="space-y-4">
             {draft.houseRules.map((rule, ruleIdx) => (
               <section
-                key={`${rule.id}-${ruleIdx}`}
+                key={ruleKeysRef.current[ruleIdx] ?? `hr-${ruleIdx}`}
                 className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
               >
                 <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
@@ -514,7 +526,7 @@ export function HouseRulesDesignerTab({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      Declarative Patches ({rule.patches.length})
+                      Rule Changes ({rule.patches.length})
                     </span>
                     <button
                       type="button"
@@ -565,13 +577,13 @@ export function HouseRulesDesignerTab({
                           }}
                           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-primary)]"
                         >
-                          <option value="set">set (dot-path)</option>
-                          <option value="set_combo_tier">set_combo_tier</option>
+                          <option value="set">Set game property</option>
+                          <option value="set_combo_tier">Change bomb tier</option>
                           <option value="set_combo_min_length">
-                            set_combo_min_length
+                            Change min combo length
                           </option>
                           <option value="exclude_cards_by_tag">
-                            exclude_cards_by_tag
+                            Exclude cards by tag
                           </option>
                         </select>
 
@@ -642,7 +654,7 @@ export function HouseRulesDesignerTab({
                                 }
                                 className="accent-[var(--accent-primary)]"
                               />
-                              <span>Bind to selected rule value ($value)</span>
+                              <span>Use selected lobby value</span>
                             </label>
 
                             {patch.value !== "$value" && (
@@ -788,7 +800,7 @@ export function HouseRulesDesignerTab({
               Live Room Lobby Preview
             </span>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              Test your house rules below — patches run through <code className="text-[var(--text-primary)]">applyHouseRules</code> in real time.
+              Test your house rules below — changes are previewed and validated in real time.
             </p>
 
             <div className="mt-3">

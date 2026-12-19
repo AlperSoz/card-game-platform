@@ -38,7 +38,7 @@ export interface BuilderDiagnosticsResult {
 export interface HouseRuleSetPathSuggestion {
   path: string;
   label: string;
-  mode?: "climb_combo" | "match_top";
+  mode?: "climb_combo" | "match_top" | "blackjack_table" | "betting_showdown";
 }
 
 export const HOUSE_RULE_SET_PATH_SUGGESTIONS: readonly HouseRuleSetPathSuggestion[] =
@@ -94,6 +94,41 @@ export const HOUSE_RULE_SET_PATH_SUGGESTIONS: readonly HouseRuleSetPathSuggestio
       path: "playRules.allowMultiSameRank",
       label: "Allow Multi Same Rank",
       mode: "match_top"
+    },
+    {
+      path: "playRules.startingChips",
+      label: "Starting Chips",
+      mode: "blackjack_table"
+    },
+    {
+      path: "playRules.minBet",
+      label: "Minimum Bet",
+      mode: "blackjack_table"
+    },
+    {
+      path: "playRules.maxBet",
+      label: "Maximum Bet",
+      mode: "blackjack_table"
+    },
+    {
+      path: "playRules.dealerHitsSoft17",
+      label: "Dealer Hits Soft 17",
+      mode: "blackjack_table"
+    },
+    {
+      path: "playRules.startingChips",
+      label: "Starting Chips",
+      mode: "betting_showdown"
+    },
+    {
+      path: "playRules.smallBlind",
+      label: "Small Blind",
+      mode: "betting_showdown"
+    },
+    {
+      path: "playRules.bigBlind",
+      label: "Big Blind",
+      mode: "betting_showdown"
     }
   ];
 
@@ -165,8 +200,47 @@ export function generateMinimalStarterCards(): CardTemplate[] {
 }
 
 export function createDefaultPlayRules(
-  mode: "climb_combo" | "match_top"
+  mode: "climb_combo" | "match_top" | "blackjack_table" | "betting_showdown"
 ): PlayRules {
+  if (mode === "blackjack_table") {
+    return {
+      mode: "blackjack_table",
+      startingChips: 1000,
+      minBet: 20,
+      maxBet: 500,
+      blackjackPayoutRatio: 1.5,
+      dealerHitsSoft17: false,
+      allowDoubleDown: true,
+      allowDoubleAfterSplit: true,
+      allowSplit: true,
+      maxHandsPerSeat: 2,
+      splitMatchingRule: "same_value",
+      dealerPeeksForBlackjack: true,
+      reshuffleThresholdRatio: 0.25
+    };
+  }
+
+  if (mode === "betting_showdown") {
+    return {
+      mode: "betting_showdown",
+      startingChips: 1000,
+      smallBlind: 10,
+      bigBlind: 20,
+      ante: 0,
+      holeCardsCount: 2,
+      streets: [
+        { id: "preflop", name: "Pre-Flop", dealCommunityCount: 0 },
+        { id: "flop", name: "Flop", dealCommunityCount: 3 },
+        { id: "turn", name: "Turn", dealCommunityCount: 1 },
+        { id: "river", name: "River", dealCommunityCount: 1 }
+      ],
+      bettingStructure: "no_limit",
+      handEvaluator: "poker_best_five",
+      minRaiseMode: "last_raise_or_bb",
+      headsUpDealerPostsSmallBlind: true
+    };
+  }
+
   if (mode === "match_top") {
     return {
       mode: "match_top",
@@ -265,6 +339,7 @@ export function createScratchGameDefinition(
       description:
         "A custom card game built in Talo Game Studio.",
       version: "1.0.0",
+      category: "classic",
       minPlayers: 2,
       maxPlayers: 6
     },
@@ -282,6 +357,13 @@ export function createScratchGameDefinition(
       },
       discardPile: {
         enabled: true
+      },
+      communityBoard: {
+        enabled: false,
+        maxCards: 0
+      },
+      dealerHand: {
+        enabled: false
       }
     },
     deal: {
@@ -345,7 +427,7 @@ export function createBlankCardTemplate(
 
 export function createDefaultHouseRule(
   existingRuleIds: ReadonlySet<string>,
-  playMode: "climb_combo" | "match_top"
+  playMode: "climb_combo" | "match_top" | "blackjack_table" | "betting_showdown"
 ): HouseRuleDefinition {
   let index = 1;
   while (existingRuleIds.has(`custom_rule_${index}`)) {

@@ -36,6 +36,7 @@ function mapPresetRow(row: PresetRow): PresetRecord {
     name: definition.meta.name,
     description: definition.meta.description,
     version: definition.meta.version,
+    category: definition.meta.category ?? "classic",
     minPlayers: definition.meta.minPlayers,
     maxPlayers: definition.meta.maxPlayers,
     houseRules: definition.houseRules,

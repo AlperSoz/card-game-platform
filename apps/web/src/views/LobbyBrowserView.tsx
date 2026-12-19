@@ -2,7 +2,6 @@ import {
   ArrowRight,
   Plus,
   RefreshCw,
-  Sparkles,
   Ticket,
   Users
 } from "lucide-react";
@@ -16,7 +15,6 @@ export function LobbyBrowserView() {
   const isLoadingLobbies = useAppStore((s) => s.isLoadingLobbies);
   const lobbyPresetFilter = useAppStore((s) => s.lobbyPresetFilter);
   const setLobbyPresetFilter = useAppStore((s) => s.setLobbyPresetFilter);
-  const setActiveMainView = useAppStore((s) => s.setActiveMainView);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
   const joinRoom = useAppStore((s) => s.joinRoom);
 
@@ -31,10 +29,12 @@ export function LobbyBrowserView() {
     return () => window.clearInterval(timer);
   }, [refreshLobbies]);
 
+  const classicPresets = presets.filter((p) => p.category !== "casino");
+  const classicLobbies = lobbies.filter((lobby) => lobby.category !== "casino");
   const filteredLobbies =
     lobbyPresetFilter === "all"
-      ? lobbies
-      : lobbies.filter((lobby) => lobby.presetId === lobbyPresetFilter);
+      ? classicLobbies
+      : classicLobbies.filter((lobby) => lobby.presetId === lobbyPresetFilter);
 
   const handleJoinCode = async (e: FormEvent) => {
     e.preventDefault();
@@ -80,17 +80,8 @@ export function LobbyBrowserView() {
 
           <button
             type="button"
-            onClick={() => setActiveMainView("studio")}
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 hover:text-[var(--accent-primary)]"
-          >
-            <Sparkles className="h-4 w-4 text-[var(--accent-primary)]" />
-            <span>Game Studio</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setIsCreateOpen(true)}
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-4 w-4" />
             <span>Create Room</span>
@@ -110,11 +101,11 @@ export function LobbyBrowserView() {
                 : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             }`}
           >
-            All Games ({lobbies.length})
+            All Games ({classicLobbies.length})
           </button>
-          {presets.map((preset) => {
+          {classicPresets.map((preset) => {
             const active = lobbyPresetFilter === preset.id;
-            const count = lobbies.filter((l) => l.presetId === preset.id).length;
+            const count = classicLobbies.filter((l) => l.presetId === preset.id).length;
             return (
               <button
                 key={preset.id}
@@ -158,7 +149,7 @@ export function LobbyBrowserView() {
           <button
             type="button"
             onClick={() => setIsCreateOpen(true)}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
           >
             <Plus className="h-4 w-4" />
             <span>Host a Table</span>
@@ -199,7 +190,7 @@ export function LobbyBrowserView() {
                   type="button"
                   disabled={isFull}
                   onClick={() => void joinRoom({ roomId: lobby.roomId })}
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[#0E0F12] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <span>{isFull ? "Table Full" : "Join Table"}</span>
                   {!isFull && <ArrowRight className="h-4 w-4" />}

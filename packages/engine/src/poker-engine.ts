@@ -1,0 +1,1013 @@
+import { buildMatchResult } from "./match-result.js";
+import { evaluateBestPokerHand } from "./poker-evaluator.js";
+import { normalizeSeed, shuffleCards } from "./rng.js";
+import type {
+  BettingShowdownPlayRules,
+  GameDefinition,
+  HouseRuleValue
+} from "./schema.js";
+import { calculateSidePots, distributeSidePots } from "./side-pots.js";
+import type {
+  ApplyIntentResult,
+  CardInstance,
+  CasinoSeatState,
+  EngineEvent,
+  MatchState,
+  MoveValidationResult,
+  PlayerInput,
+  PlayerIntent,
+  PlayerSettlementEntry,
+  PlayerState,
+  PokerHandEvaluation,
+  RevealedPokerHand
+} from "./types.js";
+
+function buildDeck(definition: GameDefinition): CardInstance[] {
+  const deck: CardInstance[] = [];
+  for (let d = 1; d <= definition.deck.decksCount; d++) {
+    for (const template of definition.deck.cards) {
+      for (let copy = 1; copy <= template.count; copy++) {
+        deck.push({
+          instanceId: `${template.id}#${d}-${copy}`,
+          templateId: template.id,
+          name: template.name,
+          rank: template.rank,
+          rankValue: template.rankValue,
+          suit: template.suit,
+          color: template.color,
+          effects: template.effects.map((e) => ({ ...e })),
+          tags: [...template.tags]
+        });
+      }
+    }
+  }
+  return deck;
+}
+
+function getRules(state: MatchState): BettingShowdownPlayRules {
+  if (state.definition.playRules.mode !== "betting_showdown") {
+    throw new Error("Expected betting_showdown playRules");
+  }
+  return state.definition.playRules;
+}
+
+function getSeat(state: MatchState, playerId: string): CasinoSeatState {
+  return state.casino!.seats.find((s) => s.playerId === playerId)!;
+}
+
+function findNextSeatIndex(
+  players: readonly PlayerState[],
+  fromIndex: number,
+  predicate: (player: PlayerState, idx: number) => boolean
+): number {
+  const total = players.length;
+  for (let step = 1; step <= total; step++) {
+    const idx = (fromIndex + step) % total;
+    if (predicate(players[idx]!, idx)) {
+      return idx;
+    }
+  }
+  return fromIndex;
+}
+
+function buildContributionsMap(state: MatchState): Record<string, number> {
+  const contributions: Record<string, number> = {};
+  for (const seat of state.casino!.seats) {
+    if (seat.totalHandContribution > 0) {
+      contributions[seat.playerId] = seat.totalHandContribution;
+    }
+  }
+  return contributions;
+}
+
+function refreshPots(state: MatchState): void {
+  const poker = state.casino!.poker!;
+  const foldedSet = new Set(poker.foldedPlayerIds);
+  const pots = calculateSidePots(buildContributionsMap(state), foldedSet);
+  poker.pots = pots;
+  poker.potTotal = pots.reduce((sum, p) => sum + p.amount, 0);
+}
+
+function buildOddChipOrder(state: MatchState): string[] {
+  const poker = state.casino!.poker!;
+  const order: string[] = [];
+  const total = state.players.length;
+  for (let step = 1; step <= total; step++) {
+    const idx = (poker.dealerButtonIndex + step) % total;
+    order.push(state.players[idx]!.playerId);
+  }
+  return order;
+}
+
+function getContenders(state: MatchState): PlayerState[] {
+  const poker = state.casino!.poker!;
+  const foldedSet = new Set(poker.foldedPlayerIds);
+  return state.players.filter((p) => {
+    const seat = getSeat(state, p.playerId);
+    return !seat.isEliminated && p.hand.length > 0 && !foldedSet.has(p.playerId);
+  });
+}
+
+function getActionablePlayers(state: MatchState): PlayerState[] {
+  const poker = state.casino!.poker!;
+  const foldedSet = new Set(poker.foldedPlayerIds);
+  const allInSet = new Set(poker.allInPlayerIds);
+  return state.players.filter((p) => {
+    const seat = getSeat(state, p.playerId);
+    return (
+      !seat.isEliminated &&
+      p.hand.length > 0 &&
+      !foldedSet.has(p.playerId) &&
+      !allInSet.has(p.playerId) &&
+      seat.chips > 0
+    );
+  });
+}
+
+function finalizePokerHand(
+  state: MatchState,
+  events: EngineEvent[],
+  nowIso: string,
+  options: { earlyFoldWin: boolean }
+): { finished: boolean } {
+  const casino = state.casino!;
+  const poker = casino.poker!;
+  refreshPots(state);
+
+  const contenders = getContenders(state);
+  const entries: PlayerSettlementEntry[] = [];
+  const payouts: Record<string, number> = {};
+  let headline = "";
+  let potBreakdown: Array<{
+    potIndex: number;
+    amount: number;
+    winnerIds: string[];
+    handLabel: string;
+  }> = [];
+
+  if (options.earlyFoldWin && contenders.length === 1) {
+    const winner = contenders[0]!;
+    payouts[winner.playerId] = poker.potTotal;
+    poker.revealedHands = {};
+    headline = `${winner.displayName} wins ${poker.potTotal} chips (all folded)`;
+    potBreakdown = [
+      {
+        potIndex: 0,
+        amount: poker.potTotal,
+        winnerIds: [winner.playerId],
+        handLabel: "Uncontested"
+      }
+    ];
+  } else {
+    const evaluations: Record<string, PokerHandEvaluation> = {};
+    const revealed: Record<string, RevealedPokerHand> = {};
+
+    for (const player of contenders) {
+      const fullCards = [...player.hand, ...poker.communityCards];
+      const evaluation = evaluateBestPokerHand(fullCards);
+      evaluations[player.playerId] = evaluation;
+      revealed[player.playerId] = {
+        cards: player.hand.map((c) => ({ ...c })),
+        evaluation
+      };
+    }
+
+    poker.revealedHands = revealed;
+    const result = distributeSidePots(
+      poker.pots,
+      evaluations,
+      buildOddChipOrder(state)
+    );
+    Object.assign(payouts, result.payouts);
+    potBreakdown = result.potBreakdown;
+
+    const mainPot = potBreakdown[0];
+    if (mainPot) {
+      const winnerNames = mainPot.winnerIds
+        .map((id) => state.players.find((p) => p.playerId === id)?.displayName ?? "Player")
+        .join(" & ");
+      headline =
+        mainPot.winnerIds.length > 1
+          ? `Split pot (${winnerNames}) · ${mainPot.handLabel}`
+          : `${winnerNames} wins with ${mainPot.handLabel}`;
+    } else {
+      headline = "Hand complete";
+    }
+  }
+
+  for (const player of state.players) {
+    const seat = getSeat(state, player.playerId);
+    const won = payouts[player.playerId] ?? 0;
+    seat.chips += won;
+    seat.hasConfirmedNextHand = false;
+    player.score = seat.chips;
+
+    const netDelta = won - seat.totalHandContribution;
+    const placement = won > 0 ? 1 : 2;
+    player.roundPlacements.push(placement);
+
+    const revealed = poker.revealedHands[player.playerId];
+    const isFolded = poker.foldedPlayerIds.includes(player.playerId);
+    const entry: PlayerSettlementEntry = {
+      playerId: player.playerId,
+      displayName: player.displayName,
+      netDelta,
+      chipsAfter: seat.chips,
+      outcomeLabel: seat.isEliminated
+        ? "Sitting Out"
+        : won > 0
+          ? `Won +${won}`
+          : isFolded
+            ? "Folded"
+            : "Lost",
+      wonAmount: won
+    };
+    if (revealed) {
+      entry.handLabel = revealed.evaluation.label;
+    }
+    entries.push(entry);
+  }
+
+  // Eliminate busted players (0 chips)
+  for (const seat of casino.seats) {
+    seat.isEliminated = seat.chips <= 0;
+  }
+
+  casino.settlement = {
+    handNumber: state.roundNumber,
+    headline,
+    potBreakdown,
+    entries
+  };
+
+  events.push({
+    type: "hand_settled",
+    handNumber: state.roundNumber,
+    headline
+  });
+
+  const activeRemaining = casino.seats.filter((s) => !s.isEliminated).length;
+  if (
+    state.roundNumber >= state.definition.roundRules.totalRounds ||
+    activeRemaining <= 1
+  ) {
+    state.phase = "finished";
+    state.finishedAt = nowIso;
+    return { finished: true };
+  }
+
+  state.phase = "hand_settlement";
+  return { finished: false };
+}
+
+function dealStreetCards(
+  state: MatchState,
+  streetIndex: number,
+  events: EngineEvent[]
+): void {
+  const rules = getRules(state);
+  const poker = state.casino!.poker!;
+  const street = rules.streets[streetIndex]!;
+
+  poker.streetIndex = streetIndex;
+  poker.streetId = street.id;
+  poker.streetName = street.name;
+
+  const dealt: CardInstance[] = [];
+  for (let i = 0; i < street.dealCommunityCount; i++) {
+    const card = state.drawPile.shift();
+    if (card) {
+      poker.communityCards.push(card);
+      dealt.push(card);
+    }
+  }
+
+  if (dealt.length > 0) {
+    events.push({
+      type: "poker_street_dealt",
+      streetId: street.id,
+      streetName: street.name,
+      cards: dealt
+    });
+  }
+}
+
+function runOutToShowdown(
+  state: MatchState,
+  events: EngineEvent[],
+  nowIso: string
+): { finished: boolean } {
+  const rules = getRules(state);
+  const poker = state.casino!.poker!;
+  while (poker.streetIndex < rules.streets.length - 1) {
+    dealStreetCards(state, poker.streetIndex + 1, events);
+  }
+  return finalizePokerHand(state, events, nowIso, { earlyFoldWin: false });
+}
+
+function startPokerHand(
+  state: MatchState,
+  events: EngineEvent[],
+  nowIso: string,
+  options: { rotateDealer: boolean }
+): { finished: boolean } {
+  const rules = getRules(state);
+  const casino = state.casino!;
+  const poker = casino.poker!;
+
+  const shuffled = shuffleCards(buildDeck(state.definition), state.rngState);
+  state.drawPile = shuffled.items;
+  state.rngState = shuffled.nextState;
+
+  casino.settlement = null;
+  poker.communityCards = [];
+  poker.revealedHands = {};
+  poker.foldedPlayerIds = [];
+  poker.allInPlayerIds = [];
+  poker.actedPlayerIdsThisStreet = [];
+  poker.lastAggressorPlayerId = null;
+  poker.pots = [];
+  poker.potTotal = 0;
+  poker.currentBetToMatch = 0;
+  poker.minRaiseDelta = rules.bigBlind;
+  poker.lastFullBetToMatch = 0;
+  poker.streetIndex = 0;
+  poker.streetId = rules.streets[0]!.id;
+  poker.streetName = rules.streets[0]!.name;
+
+  for (const seat of casino.seats) {
+    seat.currentBet = 0;
+    seat.totalHandContribution = 0;
+    seat.hasConfirmedNextHand = false;
+    seat.lastAction = null;
+    seat.isEliminated = seat.chips <= 0;
+  }
+  for (const p of state.players) {
+    p.hand = [];
+  }
+
+  const activeIndices: number[] = [];
+  state.players.forEach((p, idx) => {
+    if (!getSeat(state, p.playerId).isEliminated) {
+      activeIndices.push(idx);
+    }
+  });
+
+  if (activeIndices.length <= 1) {
+    state.phase = "finished";
+    state.finishedAt = nowIso;
+    return { finished: true };
+  }
+
+  if (options.rotateDealer) {
+    poker.dealerButtonIndex = findNextSeatIndex(
+      state.players,
+      poker.dealerButtonIndex,
+      (p) => !getSeat(state, p.playerId).isEliminated
+    );
+  } else if (getSeat(state, state.players[poker.dealerButtonIndex]!.playerId).isEliminated) {
+    poker.dealerButtonIndex = activeIndices[0]!;
+  }
+
+  const isHeadsUp = activeIndices.length === 2;
+  const sbIndex =
+    isHeadsUp && rules.headsUpDealerPostsSmallBlind
+      ? poker.dealerButtonIndex
+      : findNextSeatIndex(
+          state.players,
+          poker.dealerButtonIndex,
+          (p) => !getSeat(state, p.playerId).isEliminated
+        );
+  const bbIndex = findNextSeatIndex(
+    state.players,
+    sbIndex,
+    (p) => !getSeat(state, p.playerId).isEliminated
+  );
+
+  const sbPlayer = state.players[sbIndex]!;
+  const bbPlayer = state.players[bbIndex]!;
+  const sbSeat = getSeat(state, sbPlayer.playerId);
+  const bbSeat = getSeat(state, bbPlayer.playerId);
+
+  poker.smallBlindPlayerId = sbPlayer.playerId;
+  poker.bigBlindPlayerId = bbPlayer.playerId;
+
+  const postedSb = Math.min(sbSeat.chips, rules.smallBlind);
+  sbSeat.chips -= postedSb;
+  sbSeat.currentBet = postedSb;
+  sbSeat.totalHandContribution = postedSb;
+  sbSeat.lastAction = `SB ${postedSb}`;
+  if (sbSeat.chips === 0) {
+    poker.allInPlayerIds.push(sbPlayer.playerId);
+  }
+
+  const postedBb = Math.min(bbSeat.chips, rules.bigBlind);
+  bbSeat.chips -= postedBb;
+  bbSeat.currentBet = postedBb;
+  bbSeat.totalHandContribution = postedBb;
+  bbSeat.lastAction = `BB ${postedBb}`;
+  if (bbSeat.chips === 0) {
+    poker.allInPlayerIds.push(bbPlayer.playerId);
+  }
+
+  // Deal hole cards clockwise starting at SB
+  for (let c = 0; c < rules.holeCardsCount; c++) {
+    for (let offset = 0; offset < state.players.length; offset++) {
+      const idx = (sbIndex + offset) % state.players.length;
+      const player = state.players[idx]!;
+      const seat = getSeat(state, player.playerId);
+      if (seat.isEliminated) continue;
+      const card = state.drawPile.shift();
+      if (card) {
+        player.hand.push(card);
+      }
+    }
+  }
+
+  poker.currentBetToMatch = Math.max(postedSb, postedBb);
+  poker.lastFullBetToMatch = poker.currentBetToMatch;
+  poker.minRaiseDelta = rules.bigBlind;
+  refreshPots(state);
+
+  events.push({
+    type: "poker_blinds_posted",
+    handNumber: state.roundNumber,
+    smallBlindPlayerId: sbPlayer.playerId,
+    bigBlindPlayerId: bbPlayer.playerId,
+    smallBlindAmount: postedSb,
+    bigBlindAmount: postedBb
+  });
+
+  state.phase = "playing";
+
+  // Pre-flop action starts left of BB (in heads-up, that's SB/Dealer)
+  const firstToAct = findNextSeatIndex(
+    state.players,
+    bbIndex,
+    (p) => {
+      const seat = getSeat(state, p.playerId);
+      return (
+        !seat.isEliminated &&
+        p.hand.length > 0 &&
+        !poker.allInPlayerIds.includes(p.playerId)
+      );
+    }
+  );
+  state.currentTurnIndex = firstToAct;
+
+  events.push({
+    type: "round_started",
+    roundNumber: state.roundNumber,
+    leaderPlayerId: state.players[firstToAct]!.playerId
+  });
+
+  if (getActionablePlayers(state).length <= 1) {
+    const firstActionable = getActionablePlayers(state)[0];
+    if (
+      !firstActionable ||
+      getSeat(state, firstActionable.playerId).currentBet >= poker.currentBetToMatch
+    ) {
+      return runOutToShowdown(state, events, nowIso);
+    }
+  }
+
+  return { finished: false };
+}
+
+export function createPokerMatchState(
+  definition: GameDefinition,
+  playersInput: readonly PlayerInput[],
+  options: {
+    matchId: string;
+    seed: number | string;
+    startedAt?: string;
+    houseRulesApplied?: Record<string, HouseRuleValue>;
+  }
+): { state: MatchState; events: EngineEvent[] } {
+  const rules = definition.playRules as BettingShowdownPlayRules;
+  const players: PlayerState[] = playersInput.map((input, seatIndex) => ({
+    playerId: input.playerId,
+    displayName: input.displayName,
+    seatIndex,
+    hand: [],
+    hasPassed: false,
+    finishedPlacement: null,
+    score: rules.startingChips,
+    roundPlacements: []
+  }));
+
+  const seats: CasinoSeatState[] = players.map((p) => ({
+    playerId: p.playerId,
+    chips: rules.startingChips,
+    startingChips: rules.startingChips,
+    currentBet: 0,
+    totalHandContribution: 0,
+    isEliminated: false,
+    hasConfirmedNextHand: false,
+    lastAction: null
+  }));
+
+  const state: MatchState = {
+    matchId: options.matchId,
+    presetId: definition.meta.id,
+    presetName: definition.meta.name,
+    presetVersion: definition.meta.version,
+    definition,
+    houseRulesApplied: options.houseRulesApplied
+      ? { ...options.houseRulesApplied }
+      : {},
+    startedAt: options.startedAt ?? new Date().toISOString(),
+    finishedAt: null,
+    phase: "playing",
+    roundNumber: 1,
+    turnNumber: 0,
+    roundTurnNumber: 0,
+    players,
+    currentTurnIndex: 0,
+    direction: 1,
+    drawPile: [],
+    playPile: [],
+    discardPile: [],
+    activeTrick: {
+      combo: null,
+      lastPlayedBy: null,
+      passedPlayerIds: [],
+      plays: []
+    },
+    activeSuit: null,
+    activeColor: null,
+    pendingDrawPenalty: 0,
+    hasDrawnThisTurn: false,
+    roundFinishedOrder: [],
+    previousRoundFinishedOrder: [],
+    pendingExchanges: [],
+    casino: {
+      mode: "betting_showdown",
+      seats,
+      settlement: null,
+      poker: {
+        dealerButtonIndex: 0,
+        smallBlindPlayerId: null,
+        bigBlindPlayerId: null,
+        streetIndex: 0,
+        streetId: rules.streets[0]!.id,
+        streetName: rules.streets[0]!.name,
+        communityCards: [],
+        potTotal: 0,
+        pots: [],
+        currentBetToMatch: 0,
+        minRaiseDelta: rules.bigBlind,
+        lastFullBetToMatch: 0,
+        lastAggressorPlayerId: null,
+        actedPlayerIdsThisStreet: [],
+        foldedPlayerIds: [],
+        allInPlayerIds: [],
+        revealedHands: {}
+      }
+    },
+    rngState: normalizeSeed(options.seed)
+  };
+
+  const events: EngineEvent[] = [
+    {
+      type: "match_started",
+      matchId: state.matchId,
+      presetId: state.presetId,
+      playerIds: players.map((p) => p.playerId)
+    }
+  ];
+
+  startPokerHand(state, events, state.startedAt, { rotateDealer: false });
+  return { state, events };
+}
+
+export function validatePokerIntent(
+  state: MatchState,
+  intent: PlayerIntent
+): MoveValidationResult {
+  if (state.phase === "finished") {
+    return {
+      valid: false,
+      code: "MATCH_FINISHED",
+      message: "Match has already finished"
+    };
+  }
+
+  const rules = getRules(state);
+  const casino = state.casino!;
+  const poker = casino.poker!;
+  const seat = casino.seats.find((s) => s.playerId === intent.playerId);
+  if (!seat) {
+    return {
+      valid: false,
+      code: "UNKNOWN_PLAYER",
+      message: "Player is not seated at this table"
+    };
+  }
+
+  if (state.phase === "hand_settlement") {
+    if (intent.type !== "next_hand") {
+      return {
+        valid: false,
+        code: "SETTLEMENT_IN_PROGRESS",
+        message: "Confirm Next Hand to continue"
+      };
+    }
+    if (seat.isEliminated) {
+      return {
+        valid: false,
+        code: "PLAYER_ELIMINATED",
+        message: "Player has been eliminated"
+      };
+    }
+    if (seat.hasConfirmedNextHand) {
+      return {
+        valid: false,
+        code: "ALREADY_CONFIRMED",
+        message: "Already ready for the next hand"
+      };
+    }
+    return { valid: true };
+  }
+
+  if (intent.type !== "poker_action") {
+    return {
+      valid: false,
+      code: "INVALID_INTENT_FOR_PHASE",
+      message: "Choose Fold, Check, Call, Bet, Raise, or All-In"
+    };
+  }
+
+  const currentPlayer = state.players[state.currentTurnIndex];
+  if (!currentPlayer || currentPlayer.playerId !== intent.playerId) {
+    return {
+      valid: false,
+      code: "NOT_YOUR_TURN",
+      message: "It is not your turn"
+    };
+  }
+
+  if (
+    seat.isEliminated ||
+    poker.foldedPlayerIds.includes(intent.playerId) ||
+    poker.allInPlayerIds.includes(intent.playerId)
+  ) {
+    return {
+      valid: false,
+      code: "PLAYER_CANNOT_ACT",
+      message: "This player cannot act in the current street"
+    };
+  }
+
+  const toCall = Math.max(0, poker.currentBetToMatch - seat.currentBet);
+  const maxTotalBet = seat.currentBet + seat.chips;
+  const alreadyActedOnFullBet =
+    poker.actedPlayerIdsThisStreet.includes(intent.playerId) &&
+    poker.currentBetToMatch > poker.lastFullBetToMatch;
+  const minRaiseTarget =
+    poker.currentBetToMatch + Math.max(rules.bigBlind, poker.minRaiseDelta);
+
+  switch (intent.action) {
+    case "fold":
+      return { valid: true };
+    case "check":
+      if (toCall > 0) {
+        return {
+          valid: false,
+          code: "CANNOT_CHECK",
+          message: `Cannot check; call ${toCall} chips or fold`
+        };
+      }
+      return { valid: true };
+    case "call":
+      if (toCall === 0) {
+        return {
+          valid: false,
+          code: "NOTHING_TO_CALL",
+          message: "Nothing to call — check or bet instead"
+        };
+      }
+      return { valid: true };
+    case "bet": {
+      if (poker.currentBetToMatch > 0) {
+        return {
+          valid: false,
+          code: "BET_ALREADY_FACING",
+          message: "A bet is already active — call or raise instead"
+        };
+      }
+      const amount = intent.amount;
+      if (amount === undefined || !Number.isInteger(amount) || amount <= 0) {
+        return {
+          valid: false,
+          code: "INVALID_BET_AMOUNT",
+          message: "Bet amount must be a positive whole number"
+        };
+      }
+      if (amount > maxTotalBet) {
+        return {
+          valid: false,
+          code: "INSUFFICIENT_CHIPS",
+          message: `Maximum bet is ${maxTotalBet} chips`
+        };
+      }
+      const minBet = Math.min(rules.bigBlind, maxTotalBet);
+      if (amount < minBet) {
+        return {
+          valid: false,
+          code: "BET_TOO_SMALL",
+          message: `Minimum bet is ${minBet} chips`
+        };
+      }
+      return { valid: true };
+    }
+    case "raise": {
+      if (poker.currentBetToMatch === 0) {
+        return {
+          valid: false,
+          code: "NO_BET_TO_RAISE",
+          message: "No bet to raise — bet instead"
+        };
+      }
+      if (seat.chips <= toCall) {
+        return {
+          valid: false,
+          code: "INSUFFICIENT_CHIPS_TO_RAISE",
+          message: "Not enough chips to raise — call or go all-in"
+        };
+      }
+      if (alreadyActedOnFullBet) {
+        return {
+          valid: false,
+          code: "RAISE_NOT_REOPENED",
+          message: "Short all-in does not reopen raising for players who already acted"
+        };
+      }
+      const amount = intent.amount;
+      if (amount === undefined || !Number.isInteger(amount) || amount <= 0) {
+        return {
+          valid: false,
+          code: "INVALID_RAISE_AMOUNT",
+          message: "Raise amount must be a positive whole number"
+        };
+      }
+      if (amount > maxTotalBet) {
+        return {
+          valid: false,
+          code: "INSUFFICIENT_CHIPS",
+          message: `Maximum raise is ${maxTotalBet} chips`
+        };
+      }
+      if (amount < minRaiseTarget && amount !== maxTotalBet) {
+        return {
+          valid: false,
+          code: "RAISE_TOO_SMALL",
+          message: `Minimum raise is to ${minRaiseTarget} chips`
+        };
+      }
+      return { valid: true };
+    }
+    case "all_in": {
+      if (seat.chips <= 0) {
+        return {
+          valid: false,
+          code: "NO_CHIPS",
+          message: "No chips remaining"
+        };
+      }
+      if (alreadyActedOnFullBet && maxTotalBet > poker.currentBetToMatch) {
+        return {
+          valid: false,
+          code: "RAISE_NOT_REOPENED",
+          message: "Short all-in does not reopen raising; call or fold"
+        };
+      }
+      return { valid: true };
+    }
+  }
+}
+
+export function applyPokerIntent(
+  state: MatchState,
+  intent: PlayerIntent,
+  options: { now?: string } = {}
+): ApplyIntentResult {
+  const validation = validatePokerIntent(state, intent);
+  if (!validation.valid) {
+    return { ok: false, code: validation.code, message: validation.message };
+  }
+
+  const next = structuredClone(state);
+  const events: EngineEvent[] = [];
+  const nowIso = options.now ?? new Date().toISOString();
+  const rules = getRules(next);
+  const casino = next.casino!;
+  const poker = casino.poker!;
+  const seat = getSeat(next, intent.playerId);
+
+  next.turnNumber += 1;
+
+  if (intent.type === "next_hand") {
+    seat.hasConfirmedNextHand = true;
+    const allConfirmed = casino.seats.every(
+      (s) => s.isEliminated || s.hasConfirmedNextHand
+    );
+    if (allConfirmed) {
+      next.roundNumber += 1;
+      next.roundTurnNumber = 0;
+      const started = startPokerHand(next, events, nowIso, {
+        rotateDealer: true
+      });
+      if (started.finished) {
+        const matchResult = buildMatchResult(next);
+        events.push({ type: "match_ended", matchResult });
+        return { ok: true, state: next, events, matchResult };
+      }
+    }
+    return { ok: true, state: next, events };
+  }
+
+  const pkIntent = intent as Extract<PlayerIntent, { type: "poker_action" }>;
+  next.roundTurnNumber += 1;
+  const oldBetToMatch = poker.currentBetToMatch;
+  const toCall = Math.max(0, oldBetToMatch - seat.currentBet);
+  const requiredMinRaise = Math.max(rules.bigBlind, poker.minRaiseDelta);
+  let committedAmount = 0;
+
+  if (pkIntent.action === "fold") {
+    poker.foldedPlayerIds.push(pkIntent.playerId);
+    seat.lastAction = "Fold";
+    if (!poker.actedPlayerIdsThisStreet.includes(pkIntent.playerId)) {
+      poker.actedPlayerIdsThisStreet.push(pkIntent.playerId);
+    }
+  } else if (pkIntent.action === "check") {
+    seat.lastAction = "Check";
+    if (!poker.actedPlayerIdsThisStreet.includes(pkIntent.playerId)) {
+      poker.actedPlayerIdsThisStreet.push(pkIntent.playerId);
+    }
+  } else if (pkIntent.action === "call") {
+    const pay = Math.min(seat.chips, toCall);
+    seat.chips -= pay;
+    seat.currentBet += pay;
+    seat.totalHandContribution += pay;
+    committedAmount = pay;
+    if (seat.chips === 0) {
+      poker.allInPlayerIds.push(pkIntent.playerId);
+      seat.lastAction = "All-In";
+    } else {
+      seat.lastAction = `Call ${pay}`;
+    }
+    if (!poker.actedPlayerIdsThisStreet.includes(pkIntent.playerId)) {
+      poker.actedPlayerIdsThisStreet.push(pkIntent.playerId);
+    }
+  } else {
+    // bet / raise / all_in
+    const targetBet =
+      pkIntent.action === "all_in"
+        ? seat.currentBet + seat.chips
+        : pkIntent.amount!;
+    const pay = targetBet - seat.currentBet;
+    seat.chips -= pay;
+    seat.currentBet = targetBet;
+    seat.totalHandContribution += pay;
+    committedAmount = pay;
+
+    if (seat.chips === 0 && !poker.allInPlayerIds.includes(pkIntent.playerId)) {
+      poker.allInPlayerIds.push(pkIntent.playerId);
+    }
+
+    if (targetBet > oldBetToMatch) {
+      const raiseDelta = targetBet - oldBetToMatch;
+      poker.currentBetToMatch = targetBet;
+      const isFullRaise = raiseDelta >= requiredMinRaise;
+      if (isFullRaise) {
+        poker.minRaiseDelta = raiseDelta;
+        poker.lastFullBetToMatch = targetBet;
+        poker.lastAggressorPlayerId = pkIntent.playerId;
+        poker.actedPlayerIdsThisStreet = [pkIntent.playerId];
+      } else {
+        // Short all-in: does NOT reopen raising for players who already acted
+        if (!poker.actedPlayerIdsThisStreet.includes(pkIntent.playerId)) {
+          poker.actedPlayerIdsThisStreet.push(pkIntent.playerId);
+        }
+      }
+      seat.lastAction =
+        seat.chips === 0
+          ? `All-In ${targetBet}`
+          : pkIntent.action === "bet"
+            ? `Bet ${targetBet}`
+            : `Raise ${targetBet}`;
+    } else {
+      // Short all-in call
+      seat.lastAction = `All-In ${targetBet}`;
+      if (!poker.actedPlayerIdsThisStreet.includes(pkIntent.playerId)) {
+        poker.actedPlayerIdsThisStreet.push(pkIntent.playerId);
+      }
+    }
+  }
+
+  refreshPots(next);
+
+  events.push({
+    type: "poker_action_taken",
+    playerId: pkIntent.playerId,
+    action: pkIntent.action,
+    amount: committedAmount
+  });
+
+  // Early fold win check
+  const contenders = getContenders(next);
+  if (contenders.length === 1) {
+    const res = finalizePokerHand(next, events, nowIso, {
+      earlyFoldWin: true
+    });
+    if (res.finished) {
+      const matchResult = buildMatchResult(next);
+      events.push({ type: "match_ended", matchResult });
+      return { ok: true, state: next, events, matchResult };
+    }
+    return { ok: true, state: next, events };
+  }
+
+  // Check if street betting is complete
+  const actionable = getActionablePlayers(next);
+  const allActedAndMatched = actionable.every(
+    (p) =>
+      poker.actedPlayerIdsThisStreet.includes(p.playerId) &&
+      getSeat(next, p.playerId).currentBet === poker.currentBetToMatch
+  );
+
+  if (allActedAndMatched) {
+    // Advance street or showdown
+    for (const seatState of casino.seats) {
+      seatState.currentBet = 0;
+      if (
+        !seatState.isEliminated &&
+        !poker.foldedPlayerIds.includes(seatState.playerId) &&
+        !poker.allInPlayerIds.includes(seatState.playerId)
+      ) {
+        seatState.lastAction = null;
+      }
+    }
+    poker.currentBetToMatch = 0;
+    poker.minRaiseDelta = rules.bigBlind;
+    poker.lastFullBetToMatch = 0;
+    poker.actedPlayerIdsThisStreet = [];
+
+    if (poker.streetIndex >= rules.streets.length - 1) {
+      const res = finalizePokerHand(next, events, nowIso, {
+        earlyFoldWin: false
+      });
+      if (res.finished) {
+        const matchResult = buildMatchResult(next);
+        events.push({ type: "match_ended", matchResult });
+        return { ok: true, state: next, events, matchResult };
+      }
+      return { ok: true, state: next, events };
+    }
+
+    if (actionable.length <= 1) {
+      const res = runOutToShowdown(next, events, nowIso);
+      if (res.finished) {
+        const matchResult = buildMatchResult(next);
+        events.push({ type: "match_ended", matchResult });
+        return { ok: true, state: next, events, matchResult };
+      }
+      return { ok: true, state: next, events };
+    }
+
+    dealStreetCards(next, poker.streetIndex + 1, events);
+    const nextLead = findNextSeatIndex(
+      next.players,
+      poker.dealerButtonIndex,
+      (p) => {
+        const s = getSeat(next, p.playerId);
+        return (
+          !s.isEliminated &&
+          p.hand.length > 0 &&
+          !poker.foldedPlayerIds.includes(p.playerId) &&
+          !poker.allInPlayerIds.includes(p.playerId)
+        );
+      }
+    );
+    next.currentTurnIndex = nextLead;
+    return { ok: true, state: next, events };
+  }
+
+  // Next actionable player clockwise
+  const nextTurnIdx = findNextSeatIndex(
+    next.players,
+    next.currentTurnIndex,
+    (p) => {
+      const s = getSeat(next, p.playerId);
+      return (
+        !s.isEliminated &&
+        p.hand.length > 0 &&
+        !poker.foldedPlayerIds.includes(p.playerId) &&
+        !poker.allInPlayerIds.includes(p.playerId)
+      );
+    }
+  );
+  next.currentTurnIndex = nextTurnIdx;
+  return { ok: true, state: next, events };
+}

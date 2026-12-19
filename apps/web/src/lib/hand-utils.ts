@@ -16,6 +16,41 @@ const SUIT_ORDER: Record<string, number> = {
   hearts: 3
 };
 
+const COLOR_ORDER: Record<string, number> = {
+  red: 0,
+  blue: 1,
+  green: 2,
+  gold: 3,
+  orange: 4,
+  purple: 5,
+  teal: 6,
+  pink: 7,
+  black: 8
+};
+
+export function isColorOnlyHand(
+  cards: readonly CardInstance[],
+  definition?: GameDefinition | null
+): boolean {
+  if (definition && definition.deck.cards.length > 0) {
+    const anySuit = definition.deck.cards.some((c) => c.suit !== null);
+    const anyColor = definition.deck.cards.some((c) => c.color !== null);
+    return !anySuit && anyColor;
+  }
+  if (cards.length === 0) return false;
+  const anySuit = cards.some((c) => c.suit !== null);
+  const anyColor = cards.some((c) => c.color !== null);
+  return !anySuit && anyColor;
+}
+
+function colorSortWeight(color: string | null): number {
+  if (color === null) return 999;
+  const normalized = color.toLowerCase();
+  const known = COLOR_ORDER[normalized];
+  if (known !== undefined) return known;
+  return 100 + normalized.charCodeAt(0);
+}
+
 function suitSortWeight(suit: string | null, color: string | null): number {
   if (suit !== null && SUIT_ORDER[suit] !== undefined) {
     return SUIT_ORDER[suit]!;
@@ -24,17 +59,27 @@ function suitSortWeight(suit: string | null, color: string | null): number {
     return 10 + suit.charCodeAt(0);
   }
   if (color !== null) {
-    return 50 + color.charCodeAt(0);
+    return 50 + colorSortWeight(color);
   }
-  return 99;
+  return 999;
 }
 
 export function sortHand(
   cards: readonly CardInstance[],
-  mode: HandSortMode
+  mode: HandSortMode,
+  colorOnly = false
 ): CardInstance[] {
   return [...cards].sort((a, b) => {
     if (mode === "suit") {
+      if (colorOnly) {
+        const cw = colorSortWeight(a.color) - colorSortWeight(b.color);
+        if (cw !== 0) return cw;
+        const cName = (a.color ?? "").localeCompare(b.color ?? "");
+        if (cName !== 0) return cName;
+        if (a.rankValue !== b.rankValue) return a.rankValue - b.rankValue;
+        return a.instanceId.localeCompare(b.instanceId);
+      }
+
       const sw =
         suitSortWeight(a.suit, a.color) - suitSortWeight(b.suit, b.color);
       if (sw !== 0) return sw;
@@ -266,6 +311,14 @@ export function formatEngineEventMessage(
     case "match_started":
     case "match_ended":
     case "effect_triggered":
+    case "bet_placed":
+    case "blackjack_cards_dealt":
+    case "blackjack_action_taken":
+    case "dealer_revealed":
+    case "poker_blinds_posted":
+    case "poker_street_dealt":
+    case "poker_action_taken":
+    case "hand_settled":
       return null;
   }
 }

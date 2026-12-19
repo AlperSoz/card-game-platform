@@ -14,6 +14,7 @@ import {
   isBombCombo,
   isDrawPileActive
 } from "../../lib/hand-utils.js";
+import { CARD_COLOR_PALETTE } from "../../config/themes.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 
@@ -24,18 +25,6 @@ interface CenterPileProps {
   isViewerTurn: boolean;
   onDrawCard: () => void;
 }
-
-const COLOR_DOT_CLASSES: Record<string, string> = {
-  red: "bg-[#D64550]",
-  blue: "bg-[#2563EB]",
-  green: "bg-[#059669]",
-  gold: "bg-[#E5B869]",
-  black: "bg-[#1B1E26]",
-  purple: "bg-[#7C3AED]",
-  orange: "bg-[#EA580C]",
-  teal: "bg-[#0D9488]",
-  pink: "bg-[#DB2777]"
-};
 
 export function CenterPile({
   state,
@@ -59,6 +48,8 @@ export function CenterPile({
     : null;
 
   const drawPileActive = isDrawPileActive(state, definition);
+  const canClickDrawPile =
+    isViewerTurn && !(state.hasDrawnThisTurn && state.pendingDrawPenalty === 0);
   const currentLeaderName =
     state.players.find((p) => p.playerId === state.currentTurnPlayerId)
       ?.displayName ?? "Leader";
@@ -105,13 +96,13 @@ export function CenterPile({
             )}
           </div>
 
-          <div className="relative flex min-h-32 items-center justify-center">
+          <div className="relative flex min-h-32 w-full max-w-full items-center justify-center overflow-x-auto px-3 py-2">
             {previousPlay && (
               <div
                 className="pointer-events-none absolute -translate-y-2 scale-90 opacity-25 blur-[0.5px]"
                 aria-hidden="true"
               >
-                <div className="flex -space-x-6">
+                <div className="flex -space-x-8 sm:-space-x-6">
                   {previousPlay.cards.map((card) => (
                     <PlayingCard key={card.instanceId} card={card} size="md" />
                   ))}
@@ -125,11 +116,12 @@ export function CenterPile({
                 initial={{ opacity: 0, scale: 0.86, y: 18 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 transition={{ type: "spring", stiffness: 360, damping: 26 }}
-                className="relative z-10 flex items-center justify-center -space-x-5 sm:-space-x-4"
+                className="relative z-10 flex w-fit items-center justify-center -space-x-7 sm:-space-x-4"
               >
                 {latestPlay.cards.map((card, idx) => (
                   <div
                     key={card.instanceId}
+                    className="shrink-0"
                     style={{
                       transform: `rotate(${(idx - (latestPlay.cards.length - 1) / 2) * 2.5}deg)`
                     }}
@@ -148,19 +140,19 @@ export function CenterPile({
             <div className="flex flex-col items-center gap-1.5">
               <button
                 type="button"
-                disabled={!isViewerTurn}
+                disabled={!canClickDrawPile}
                 onClick={onDrawCard}
                 className={`group relative transition ${
-                  isViewerTurn
+                  canClickDrawPile
                     ? "cursor-pointer hover:-translate-y-1"
-                    : "cursor-default opacity-80"
+                    : "cursor-not-allowed opacity-55"
                 }`}
                 aria-label={`Draw card (${state.drawPileCount} remaining)`}
               >
                 <CardBack
                   size="md"
                   className={
-                    isViewerTurn
+                    canClickDrawPile
                       ? "ring-2 ring-[var(--accent-primary)]/40 group-hover:ring-[var(--accent-primary)]"
                       : ""
                   }
@@ -193,7 +185,7 @@ export function CenterPile({
                 {state.activeColor && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-0.5 capitalize text-[var(--text-primary)]">
                     <span
-                      className={`h-2 w-2 rounded-full ${COLOR_DOT_CLASSES[state.activeColor] ?? "bg-[var(--accent-primary)]"}`}
+                      className={`h-2 w-2 rounded-full ${CARD_COLOR_PALETTE[state.activeColor]?.dotClass ?? "bg-[var(--accent-primary)]"}`}
                     />
                     {state.activeColor}
                   </span>

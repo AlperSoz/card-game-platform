@@ -14,7 +14,7 @@ import {
   X
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   cardTemplateToPreviewInstance,
   countTotalDeckCards
@@ -32,6 +32,62 @@ interface PresetPreviewModalProps {
   onNotifyCopy?: (label: string, value: string) => void;
 }
 
+function sampleRepresentativeCards(
+  cards: PresetRecord["definition"]["deck"]["cards"],
+  maxCount = 6
+) {
+  const specials = cards.filter(
+    (c) => c.effects.length > 0 || c.tags.includes("joker") || c.tags.includes("wild")
+  );
+  const regulars = cards.filter((c) => !specials.includes(c));
+  const picked: typeof cards = [];
+  const usedIds = new Set<string>();
+
+  // Take up to 3 unique special/effect/joker cards first
+  for (const s of specials) {
+    if (picked.length >= Math.min(3, maxCount)) break;
+    if (!usedIds.has(s.id)) {
+      picked.push(s);
+      usedIds.add(s.id);
+    }
+  }
+
+  // Spread evenly across remaining base cards (preferring high/ace/low variety)
+  const remainingSlots = maxCount - picked.length;
+  if (remainingSlots > 0 && regulars.length > 0) {
+    const step = Math.max(1, Math.floor(regulars.length / remainingSlots));
+    for (let i = 0; i < regulars.length && picked.length < maxCount; i += step) {
+      const candidate = regulars[i]!;
+      if (!usedIds.has(candidate.id)) {
+        picked.push(candidate);
+        usedIds.add(candidate.id);
+      }
+    }
+    for (const r of regulars) {
+      if (picked.length >= maxCount) break;
+      if (!usedIds.has(r.id)) {
+        picked.push(r);
+        usedIds.add(r.id);
+      }
+    }
+  }
+
+  return picked;
+}
+
+function formatPlayModeLabel(mode: PresetRecord["definition"]["playRules"]["mode"]): string {
+  switch (mode) {
+    case "climb_combo":
+      return "Climb & Combo";
+    case "match_top":
+      return "Match Top";
+    case "blackjack_table":
+      return "Blackjack Table";
+    case "betting_showdown":
+      return "Texas Hold'em / Showdown";
+  }
+}
+
 export function PresetPreviewModal({
   preset,
   onClose,
@@ -43,13 +99,24 @@ export function PresetPreviewModal({
 }: PresetPreviewModalProps) {
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
 
+  useEffect(() => {
+    if (!preset) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [preset, onClose]);
+
   if (!preset) return null;
 
   const { definition } = preset;
   const totalCards = countTotalDeckCards(definition);
-  const sampleCards = definition.deck.cards
-    .slice(0, 6)
-    .map(cardTemplateToPreviewInstance);
+  const sampleCards = sampleRepresentativeCards(definition.deck.cards, 6).map(
+    cardTemplateToPreviewInstance
+  );
 
   const handleCopy = async (value: string, kind: "code" | "link") => {
     try {
@@ -66,7 +133,12 @@ export function PresetPreviewModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -92,9 +164,7 @@ export function PresetPreviewModal({
                 v{preset.version}
               </span>
               <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
-                {definition.playRules.mode === "climb_combo"
-                  ? "Climb & Combo"
-                  : "Match Top"}
+                {formatPlayModeLabel(definition.playRules.mode)}
               </span>
             </div>
 
@@ -217,7 +287,7 @@ export function PresetPreviewModal({
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Sample Deck Cards ({definition.deck.cards.length} templates)
             </h3>
-            <div className="mt-2.5 flex flex-wrap gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3.5">
+            <div className="table-felt-preview mt-2.5 flex flex-wrap gap-2.5 rounded-xl p-3.5">
               {sampleCards.map((card) => (
                 <PlayingCard key={card.instanceId} card={card} size="sm" />
               ))}
@@ -297,7 +367,7 @@ export function PresetPreviewModal({
             <button
               type="button"
               onClick={() => onHostRoom(preset.id)}
-              className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+              className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
             >
               <Play className="h-4 w-4 fill-current" />
               <span>Host Room</span>

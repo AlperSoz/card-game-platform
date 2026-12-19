@@ -21,7 +21,7 @@ export const MatchResultSchema = z.object({
   startedAt: z.string().min(1),
   finishedAt: z.string().min(1),
   roundsPlayed: z.number().int().min(1),
-  placements: MatchPlacementSchema.array().min(2)
+  placements: MatchPlacementSchema.array().min(1)
 });
 
 export type MatchResult = z.infer<typeof MatchResultSchema>;

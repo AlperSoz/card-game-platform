@@ -1,6 +1,6 @@
 import { Bot, Globe, Lock, Minus, Plus, X } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { BotDifficulty, RoomVisibility } from "@talo/protocol";
 import { useAppStore } from "../../store/useAppStore.js";
 
@@ -29,21 +29,33 @@ export function CreateRoomModal({
 
   const selectedPreset = presets.find((p) => p.id === presetId);
   const maxBots = Math.max(0, (selectedPreset?.maxPlayers ?? 6) - 1);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!isOpen || wasOpen) return;
+
     setName(session ? `${session.displayName}'s Table` : "Card Table");
     setBotCount(0);
     setBotDifficulty("standard");
     if (initialPresetId && presets.some((p) => p.id === initialPresetId)) {
       setPresetId(initialPresetId);
-      return;
+    } else if (presets[0]) {
+      setPresetId(presets[0].id);
     }
-    const firstPreset = presets[0];
-    if (firstPreset && !presets.some((p) => p.id === presetId)) {
-      setPresetId(firstPreset.id);
-    }
-  }, [isOpen, session, presets, presetId, initialPresetId]);
+  }, [isOpen, initialPresetId, session, presets]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     setBotCount((prev) => Math.min(prev, maxBots));
@@ -78,11 +90,16 @@ export function CreateRoomModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="w-full max-w-lg rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby="create-room-title"
@@ -236,27 +253,26 @@ export function CreateRoomModal({
               </div>
             </div>
 
-            {botCount > 0 && (
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
-                <span className="text-[var(--text-muted)]">Bot Difficulty</span>
-                <div className="inline-flex gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
-                  {(["casual", "standard"] as const).map((diff) => (
-                    <button
-                      key={diff}
-                      type="button"
-                      onClick={() => setBotDifficulty(diff)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition ${
-                        botDifficulty === diff
-                          ? "bg-[var(--accent-primary)] text-[#0E0F12]"
-                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {diff}
-                    </button>
-                  ))}
-                </div>
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-xs">
+              <span className="text-[var(--text-muted)]">Bot Difficulty</span>
+              <div className="inline-flex gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+                {(["casual", "standard"] as const).map((diff) => (
+                  <button
+                    key={diff}
+                    type="button"
+                    aria-pressed={botDifficulty === diff}
+                    onClick={() => setBotDifficulty(diff)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition ${
+                      botDifficulty === diff
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {diff}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-2">
@@ -270,7 +286,7 @@ export function CreateRoomModal({
             <button
               type="submit"
               disabled={isSubmitting || name.trim().length === 0}
-              className="rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="rounded-xl bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               {isSubmitting ? "Creating..." : "Create Room"}
             </button>

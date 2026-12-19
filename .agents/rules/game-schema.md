@@ -18,17 +18,20 @@ All games, house-rule overrides, and user-created custom games execute through `
     name: string;         // Display name
     description: string;
     version: string;      // Semver string (e.g. "1.0.0")
-    minPlayers: number;   // >= 2
+    category: "classic" | "casino"; // Optional in JSON (default "classic")
+    minPlayers: number;   // >= 1 for blackjack_table, >= 2 for all other modes
     maxPlayers: number;   // >= minPlayers
   },
   deck: {
-    decksCount: number;   // 1..4
+    decksCount: number;   // 1..8 (supports 1-6 deck casino shoes)
     cards: CardTemplate[];
   },
   zones: {
     drawPile: { enabled: boolean; reshuffleDiscardWhenEmpty: boolean };
     playPile: { trackHistory: boolean };
     discardPile: { enabled: boolean };
+    communityBoard: { enabled: boolean; maxCards: number }; // Optional default disabled
+    dealerHand: { enabled: boolean };                       // Optional default disabled
   },
   deal: {
     mode: "deal_all_evenly" | "fixed_count";
@@ -45,18 +48,23 @@ All games, house-rule overrides, and user-created custom games execute through `
       | "previous_loser"
       | "previous_winner"
       | "card_holder"
-      | "seat_zero";
+      | "seat_zero"
+      | "rotate_button";
   },
-  playRules: ClimbComboPlayRules | MatchTopPlayRules;
+  playRules:
+    | ClimbComboPlayRules
+    | MatchTopPlayRules
+    | BlackjackTablePlayRules
+    | BettingShowdownPlayRules;
   roundRules: {
     totalRounds: number; // >= 1
-    endCondition: "until_one_remains" | "single_winner";
+    endCondition: "until_one_remains" | "single_winner" | "hand_settlement";
     betweenRoundsExchange: {
       enabled: boolean;
       tiers: ExchangeTier[];
     };
     scoring: {
-      mode: "placement_points" | "hand_penalty_sum" | "wins_only";
+      mode: "placement_points" | "hand_penalty_sum" | "wins_only" | "chip_stack";
     };
   },
   houseRules: HouseRuleDefinition[];
@@ -118,6 +126,21 @@ Supported `CardEffect` union:
 - `passAfterDraw`: allows `pass` after drawing
 - `mustDeclareOnWild`: `"suit" | "color" | "none"`
 
+### Mode C: `"blackjack_table"` (House-Banked Casino 21)
+- Virtual bankrolls: `startingChips`, `minBet`, `maxBet`, `blackjackPayoutRatio` (default `1.5` for 3:2 naturals).
+- Dealer & table rules: `dealerHitsSoft17`, `dealerPeeksForBlackjack`, `reshuffleThresholdRatio` (shoe rebuild trigger between hands).
+- Player options: `allowDoubleDown`, `allowDoubleAfterSplit`, `allowSplit`, `maxHandsPerSeat` (default `2`), `splitMatchingRule` (`"same_value" | "same_rank"`).
+- Phases: `"betting"` (`place_bet`) → `"playing"` (`blackjack_action`: `hit | stand | double_down | split`) → `"hand_settlement"` (`next_hand`) → `"finished"`.
+- Hidden-card isolation: While `dealerHoleCardHidden === true`, `filterStateForPlayer` exposes only `dealerHand.slice(0, 1)` in `dealerVisibleCards`, `dealerCardCount`, and `dealerVisibleValue` computed from visible cards only.
+
+### Mode D: `"betting_showdown"` (No-Limit Texas Hold'em & Community-Board Poker)
+- Virtual bankrolls & blinds: `startingChips`, `smallBlind`, `bigBlind`, `ante`, `holeCardsCount`, `headsUpDealerPostsSmallBlind`.
+- Declarative streets: `streets: Array<{ id, name, dealCommunityCount }>` (Hold'em: Pre-Flop `0`, Flop `3`, Turn `1`, River `1`).
+- Betting & evaluation: `bettingStructure: "no_limit"`, `handEvaluator: "poker_best_five"`, `minRaiseMode: "last_raise_or_bb"`.
+- Intents: `poker_action` (`fold | check | call | bet | raise | all_in` with optional integer `amount`), `next_hand`.
+- Standard No-Limit invariants: short all-ins `< minRaiseDelta` do not reopen raising for players who already acted; multi-way all-in side pots via `calculateSidePots` / `distributeSidePots` with clockwise odd-chip distribution from left of Dealer button; 5–7 card evaluation via `evaluateBestPokerHand` (High Card through Royal Flush + wheel straight `A-2-3-4-5`).
+- Hidden-card isolation: Opponents' hole cards are never exposed during active streets; `revealedHands` is populated only during `"hand_settlement"` / `"finished"` and only for non-folded showdown contenders.
+
 ---
 
 ## 4. Between-Rounds Card Exchange
@@ -134,7 +157,7 @@ Supported `CardEffect` union:
 
 ## 5. Declarative House Rules (`houseRules`)
 
-Each `HouseRuleDefinition` describes a lobby UI control (`"boolean" | "number" | "select"`) plus `patches: HouseRulePatch[]` and optional `applyWhen`:
+Each `HouseRuleDefinition` describes a lobby UI control (`"boolean" | "number" | "select"`) plus `patches: HouseRulePatch[]` and optional `applyWhen` (rule-level) or `whenValue` (per-patch conditional matching so a single select rule like `blinds: "5/10" | "10/20" | "25/50"` can patch multiple fields):
 - `{ op: "set", path: "dot.path", value: unknown }` (use `"$value"` to substitute the selected rule value)
 - `{ op: "set_combo_tier", comboKind, overrideTier }`
 - `{ op: "set_combo_min_length", comboKind, minLength: number | "$value" }`
@@ -157,7 +180,7 @@ Emitted by `applyIntent` when `phase === "finished"`:
   startedAt: string;
   finishedAt: string;
   roundsPlayed: number;
-  placements: Array<{
+  placements: Array<{ // length >= 1 (supports solo 1vDealer Blackjack)
     playerId: string;
     displayName: string;
     placement: number; // 1..N

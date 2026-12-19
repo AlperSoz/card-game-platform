@@ -8,17 +8,28 @@ interface OpponentSeatProps {
   isBot?: boolean | undefined;
 }
 
+export function getDisplayInitials(displayName: string): string {
+  const words = displayName
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+  if (words.length >= 2) {
+    return `${words[0]![0]!}${words[1]![0]!}`.toUpperCase();
+  }
+  return displayName.trim().slice(0, 2).toUpperCase() || "?";
+}
+
 export function OpponentSeat({
   player,
   isCurrentTurn,
   isConnected,
   isBot = false
 }: OpponentSeatProps) {
-  const initials = player.displayName.slice(0, 2).toUpperCase();
+  const initials = getDisplayInitials(player.displayName);
 
   return (
     <div
-      className={`relative flex min-w-[146px] max-w-[188px] items-center gap-2.5 rounded-2xl border px-3 py-2.5 transition ${
+      className={`relative flex min-w-[156px] max-w-[208px] items-center gap-2.5 rounded-2xl border px-3 py-2.5 transition ${
         isCurrentTurn
           ? "border-[var(--accent-primary)] bg-[var(--bg-surface)] shadow-[0_0_24px_rgba(229,184,105,0.22)]"
           : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/92"
@@ -50,51 +61,62 @@ export function OpponentSeat({
       </div>
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-1">
+        <div className="flex items-center justify-between gap-1.5">
           <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
             {player.displayName}
           </span>
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">
+          <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-[var(--text-muted)]">
             {player.score}pt
           </span>
         </div>
 
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+        <div className="mt-1 flex items-center gap-1.5 overflow-hidden">
           {/* Card count chip */}
-          <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
             <span className="inline-block h-2.5 w-2 rounded-[2px] border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)]" />
             {player.handCount}
           </span>
 
+          {isBot && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+              Bot
+            </span>
+          )}
+
           {player.finishedPlacement !== null && (
-            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--status-success)]/40 bg-[var(--status-success)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-success)]">
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--status-success)]/40 bg-[var(--status-success)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-success)]">
               <Award className="h-2.5 w-2.5" />#{player.finishedPlacement}
             </span>
           )}
 
           {player.finishedPlacement === null && player.hasPassed && (
-            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
               <Ban className="h-2.5 w-2.5" />
               Pass
             </span>
           )}
 
-          {isBot && (
-            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
-              Bot
+          {!isConnected && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
+              <WifiOff className="h-2.5 w-2.5" />
+              Off
             </span>
           )}
+        </div>
 
-          {isBot && isCurrentTurn && (
+        {/* Fixed-height status line so "Thinking..." never shifts seat height */}
+        <div className="mt-0.5 flex h-4 items-center">
+          {isBot && isCurrentTurn ? (
             <span className="animate-pulse text-[10px] font-medium text-[var(--accent-hover)]">
               Thinking…
             </span>
-          )}
-
-          {!isConnected && (
-            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
-              <WifiOff className="h-2.5 w-2.5" />
-              Offline
+          ) : isCurrentTurn ? (
+            <span className="text-[10px] font-medium text-[var(--accent-primary)]">
+              Acting…
+            </span>
+          ) : (
+            <span className="text-[10px] text-transparent" aria-hidden="true">
+              &nbsp;
             </span>
           )}
         </div>

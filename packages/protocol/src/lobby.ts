@@ -1,7 +1,8 @@
 import {
   HouseRuleDefinitionSchema,
   HouseRuleValueSchema,
-  MatchResultSchema
+  MatchResultSchema,
+  PresetCategorySchema
 } from "@talo/engine";
 import { z } from "zod";
 import { DisplayNameSchema } from "./auth.js";
@@ -33,11 +34,12 @@ export const PublicLobbySummarySchema = z.object({
   name: z.string().min(1),
   presetId: z.string().min(1),
   presetName: z.string().min(1),
+  category: PresetCategorySchema.default("classic"),
   visibility: RoomVisibilitySchema,
   status: RoomStatusSchema,
   playerCount: z.number().int().min(0),
-  minPlayers: z.number().int().min(2),
-  maxPlayers: z.number().int().min(2),
+  minPlayers: z.number().int().min(1),
+  maxPlayers: z.number().int().min(1),
   hostDisplayName: DisplayNameSchema,
   createdAt: z.string().min(1)
 });
@@ -53,8 +55,9 @@ export const RoomSnapshotSchema = z.object({
   presetId: z.string().min(1),
   presetName: z.string().min(1),
   presetVersion: z.string().min(1),
-  minPlayers: z.number().int().min(2),
-  maxPlayers: z.number().int().min(2),
+  category: PresetCategorySchema.default("classic"),
+  minPlayers: z.number().int().min(1),
+  maxPlayers: z.number().int().min(1),
   houseRuleDefinitions: HouseRuleDefinitionSchema.array(),
   houseRuleOverrides: z.record(HouseRuleValueSchema),
   houseRulesApplied: z.record(HouseRuleValueSchema),

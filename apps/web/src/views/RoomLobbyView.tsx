@@ -315,7 +315,7 @@ export function RoomLobbyView() {
                       onClick={() => setBotDifficulty(diff)}
                       className={`rounded-md px-2.5 py-1 text-[11px] font-semibold capitalize transition ${
                         botDifficulty === diff
-                          ? "bg-[var(--accent-primary)] text-[#0E0F12]"
+                          ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
                           : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                       }`}
                     >
@@ -344,7 +344,7 @@ export function RoomLobbyView() {
                     type="button"
                     disabled={!canStartMatch}
                     onClick={() => void startMatch()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Play className="h-4 w-4 fill-current" />
                     <span>Start Match</span>
@@ -362,7 +362,7 @@ export function RoomLobbyView() {
                   className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
                     selfPlayer?.isReady
                       ? "border border-[var(--status-success)]/50 bg-[var(--status-success)]/15 text-[var(--status-success)] hover:bg-[var(--status-success)]/25"
-                      : "bg-[var(--accent-primary)] text-[#0E0F12] hover:bg-[var(--accent-hover)]"
+                      : "bg-[var(--accent-primary)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
                   }`}
                 >
                   <Check className="h-4 w-4" />

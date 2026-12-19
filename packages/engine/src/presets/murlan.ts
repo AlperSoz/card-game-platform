@@ -76,6 +76,7 @@ export const MURLAN_PRESET: GameDefinition = {
     description:
       "Classic 54-card Albanian climbing game with Four-of-a-Kind & Straight Flush bombs and King/Beggar card exchange.",
     version: "1.0.0",
+    category: "classic",
     minPlayers: 2,
     maxPlayers: 6
   },
@@ -93,6 +94,13 @@ export const MURLAN_PRESET: GameDefinition = {
     },
     discardPile: {
       enabled: true
+    },
+    communityBoard: {
+      enabled: false,
+      maxCards: 0
+    },
+    dealerHand: {
+      enabled: false
     }
   },
   deal: {

@@ -11,7 +11,12 @@ describe("GameDefinition schema validation", () => {
   it("validates built-in Murlan and Color Rush presets", () => {
     expect(validateGameDefinition(MURLAN_PRESET).success).toBe(true);
     expect(validateGameDefinition(COLOR_RUSH_PRESET).success).toBe(true);
-    expect(Object.keys(BUILTIN_PRESETS)).toEqual(["murlan", "color_rush"]);
+    expect(Object.keys(BUILTIN_PRESETS)).toEqual([
+      "murlan",
+      "color_rush",
+      "blackjack",
+      "texas_holdem"
+    ]);
 
     const totalMurlanCards = MURLAN_PRESET.deck.cards.reduce(
       (sum, card) => sum + card.count,

@@ -1,9 +1,129 @@
+import { evaluateBlackjackHand } from "./blackjack-engine.js";
 import type {
+  BlackjackSeatHand,
+  CasinoViewState,
   MatchState,
   PlayerViewState,
   PublicPlayerView,
+  RevealedPokerHand,
   VisibleExchangeView
 } from "./types.js";
+
+function cloneSeatHands(
+  seatHands: Readonly<Record<string, BlackjackSeatHand[]>>
+): Record<string, BlackjackSeatHand[]> {
+  const out: Record<string, BlackjackSeatHand[]> = {};
+  for (const [playerId, hands] of Object.entries(seatHands)) {
+    out[playerId] = hands.map((h) => ({
+      ...h,
+      cards: h.cards.map((c) => ({ ...c })),
+      value: { ...h.value }
+    }));
+  }
+  return out;
+}
+
+function buildCasinoViewState(state: MatchState): CasinoViewState | undefined {
+  const casino = state.casino;
+  if (!casino) return undefined;
+
+  const view: CasinoViewState = {
+    mode: casino.mode,
+    seats: casino.seats.map((s) => ({ ...s })),
+    settlement: casino.settlement
+      ? {
+          handNumber: casino.settlement.handNumber,
+          headline: casino.settlement.headline,
+          entries: casino.settlement.entries.map((e) => ({ ...e })),
+          ...(casino.settlement.potBreakdown
+            ? {
+                potBreakdown: casino.settlement.potBreakdown.map((p) => ({
+                  ...p,
+                  winnerIds: [...p.winnerIds]
+                }))
+              }
+            : {})
+        }
+      : null
+  };
+
+  if (
+    casino.blackjack &&
+    state.definition.playRules.mode === "blackjack_table"
+  ) {
+    const bj = casino.blackjack;
+    const rules = state.definition.playRules;
+    const dealerVisibleCards = bj.dealerHoleCardHidden
+      ? bj.dealerHand.slice(0, 1).map((c) => ({ ...c }))
+      : bj.dealerHand.map((c) => ({ ...c }));
+
+    view.blackjack = {
+      dealerVisibleCards,
+      dealerCardCount: bj.dealerHand.length,
+      dealerHoleCardHidden: bj.dealerHoleCardHidden,
+      dealerVisibleValue: evaluateBlackjackHand(dealerVisibleCards, false),
+      seatHands: cloneSeatHands(bj.seatHands),
+      activeHandIndexByPlayer: { ...bj.activeHandIndexByPlayer },
+      shoeRemaining: state.drawPile.length,
+      shoeTotal: bj.shoeTotal,
+      minBet: rules.minBet,
+      maxBet: rules.maxBet
+    };
+  }
+
+  if (
+    casino.poker &&
+    state.definition.playRules.mode === "betting_showdown"
+  ) {
+    const pk = casino.poker;
+    const rules = state.definition.playRules;
+    const canReveal =
+      state.phase === "hand_settlement" || state.phase === "finished";
+
+    const revealedHands: Record<string, RevealedPokerHand> = {};
+    if (canReveal) {
+      const foldedSet = new Set(pk.foldedPlayerIds);
+      for (const [playerId, entry] of Object.entries(pk.revealedHands)) {
+        if (foldedSet.has(playerId)) continue;
+        revealedHands[playerId] = {
+          cards: entry.cards.map((c) => ({ ...c })),
+          evaluation: {
+            ...entry.evaluation,
+            tiebreakers: [...entry.evaluation.tiebreakers],
+            bestFiveCardIds: [...entry.evaluation.bestFiveCardIds]
+          }
+        };
+      }
+    }
+
+    view.poker = {
+      dealerButtonIndex: pk.dealerButtonIndex,
+      smallBlindPlayerId: pk.smallBlindPlayerId,
+      bigBlindPlayerId: pk.bigBlindPlayerId,
+      streetIndex: pk.streetIndex,
+      streetId: pk.streetId,
+      streetName: pk.streetName,
+      communityCards: pk.communityCards.map((c) => ({ ...c })),
+      potTotal: pk.potTotal,
+      pots: pk.pots.map((pot) => ({
+        amount: pot.amount,
+        eligiblePlayerIds: [...pot.eligiblePlayerIds]
+      })),
+      currentBetToMatch: pk.currentBetToMatch,
+      minRaiseDelta: pk.minRaiseDelta,
+      lastFullBetToMatch: pk.lastFullBetToMatch,
+      lastAggressorPlayerId: pk.lastAggressorPlayerId,
+      actedPlayerIdsThisStreet: [...pk.actedPlayerIdsThisStreet],
+      foldedPlayerIds: [...pk.foldedPlayerIds],
+      allInPlayerIds: [...pk.allInPlayerIds],
+      revealedHands,
+      smallBlind: rules.smallBlind,
+      bigBlind: rules.bigBlind
+    };
+  }
+
+  return view;
+}
 
 export function filterStateForPlayer(
   state: MatchState,
@@ -54,7 +174,7 @@ export function filterStateForPlayer(
       ? { ...state.playPile[state.playPile.length - 1]! }
       : null;
 
-  return {
+  const view: PlayerViewState = {
     matchId: state.matchId,
     presetId: state.presetId,
     presetName: state.presetName,
@@ -92,4 +212,11 @@ export function filterStateForPlayer(
     startedAt: state.startedAt,
     finishedAt: state.finishedAt
   };
+
+  const casinoView = buildCasinoViewState(state);
+  if (casinoView) {
+    view.casino = casinoView;
+  }
+
+  return view;
 }

@@ -77,7 +77,7 @@ export function HouseRulesPanel({
                       } disabled:cursor-not-allowed disabled:opacity-60`}
                     >
                       <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-[#0E0F12] transition ${
+                        className={`inline-block h-4 w-4 transform rounded-full bg-[var(--accent-contrast)] transition ${
                           currentValue
                             ? "translate-x-6"
                             : "translate-x-1 bg-[var(--text-muted)]"
@@ -105,7 +105,7 @@ export function HouseRulesPanel({
                               onClick={() => onUpdateRule(rule.id, opt.value)}
                               className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                                 active
-                                  ? "bg-[var(--accent-primary)] text-[#0E0F12]"
+                                  ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
                                   : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                               } disabled:cursor-not-allowed disabled:opacity-60`}
                             >

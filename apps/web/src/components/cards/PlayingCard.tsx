@@ -1,5 +1,11 @@
 import { Crown, Sparkles } from "lucide-react";
 import type { CardInstance } from "@talo/engine";
+import {
+  CARD_COLOR_PALETTE,
+  ROYAL_GILDED_EMBLEMS,
+  type CardFaceId
+} from "../../config/themes.js";
+import { useAppStore } from "../../store/useAppStore.js";
 
 export type CardSize = "sm" | "md" | "lg";
 
@@ -10,6 +16,7 @@ interface PlayingCardProps {
   highlighted?: boolean;
   badge?: string;
   disabled?: boolean;
+  cardFaceIdOverride?: CardFaceId | undefined;
   onClick?: () => void;
   className?: string;
 }
@@ -63,66 +70,58 @@ function isStandardSuit(suit: string | null): suit is string {
   return suit !== null && STANDARD_SUITS.has(suit);
 }
 
-function getSuitColorStyle(card: CardInstance): {
+function resolveColorKey(card: CardInstance): string {
+  if (card.color && card.color in CARD_COLOR_PALETTE) {
+    return card.color;
+  }
+  if (card.suit === "hearts" || card.suit === "diamonds") {
+    return "red";
+  }
+  return "black";
+}
+
+function getSuitColorStyle(
+  card: CardInstance,
+  faceId: CardFaceId
+): {
   textColor: string;
   accentBg: string;
 } {
-  if (
-    card.color === "red" ||
-    card.suit === "hearts" ||
-    card.suit === "diamonds"
-  ) {
+  const isNoir = faceId === "noir-slate";
+  const isFourColor = faceId === "tournament-4color";
+
+  // Tournament 4-Color gives distinct high-contrast hues to diamonds & clubs
+  if (isFourColor && card.suit === "diamonds") {
     return {
-      textColor: "text-[var(--suit-crimson)]",
-      accentBg: "bg-[var(--suit-crimson)]/10"
+      textColor: "text-[var(--suit-diamond-4c)]",
+      accentBg: "bg-[var(--suit-diamond-4c)]/12"
     };
   }
-  if (card.color === "blue") {
+  if (isFourColor && card.suit === "clubs") {
     return {
-      textColor: "text-[#2563EB]",
-      accentBg: "bg-[#2563EB]/12"
+      textColor: "text-[var(--suit-club-4c)]",
+      accentBg: "bg-[var(--suit-club-4c)]/12"
     };
   }
-  if (card.color === "green") {
-    return {
-      textColor: "text-[#059669]",
-      accentBg: "bg-[#059669]/12"
-    };
+
+  const key = resolveColorKey(card);
+  const entry = CARD_COLOR_PALETTE[key] ?? CARD_COLOR_PALETTE.black!;
+  return isNoir
+    ? { textColor: entry.darkText, accentBg: entry.darkAccentBg }
+    : { textColor: entry.lightText, accentBg: entry.lightAccentBg };
+}
+
+function getEmblemKey(
+  card: CardInstance,
+  isJoker: boolean
+): "J" | "Q" | "K" | "BJ" | "RJ" | null {
+  if (isJoker) {
+    return card.color === "red" || card.rank === "RJ" ? "RJ" : "BJ";
   }
-  if (card.color === "gold") {
-    return {
-      textColor: "text-[#B45309]",
-      accentBg: "bg-[#D97706]/14"
-    };
+  if (card.rank === "J" || card.rank === "Q" || card.rank === "K") {
+    return card.rank;
   }
-  if (card.color === "purple") {
-    return {
-      textColor: "text-[#7C3AED]",
-      accentBg: "bg-[#7C3AED]/12"
-    };
-  }
-  if (card.color === "orange") {
-    return {
-      textColor: "text-[#EA580C]",
-      accentBg: "bg-[#EA580C]/12"
-    };
-  }
-  if (card.color === "teal") {
-    return {
-      textColor: "text-[#0D9488]",
-      accentBg: "bg-[#0D9488]/12"
-    };
-  }
-  if (card.color === "pink") {
-    return {
-      textColor: "text-[#DB2777]",
-      accentBg: "bg-[#DB2777]/12"
-    };
-  }
-  return {
-    textColor: "text-[var(--suit-ink)]",
-    accentBg: "bg-[var(--suit-ink)]/10"
-  };
+  return null;
 }
 
 function formatCornerRank(rank: string): string {
@@ -133,6 +132,13 @@ function formatCornerRank(rank: string): string {
   return rank;
 }
 
+const SURFACE_CLASSES: Record<CardFaceId, string> = {
+  "classic-ivory": "card-surface-classic",
+  "royal-gilded": "card-surface-gilded",
+  "noir-slate": "card-surface-noir",
+  "tournament-4color": "card-surface-tournament"
+};
+
 export function PlayingCard({
   card,
   size = "lg",
@@ -140,9 +146,17 @@ export function PlayingCard({
   highlighted = false,
   badge,
   disabled = false,
+  cardFaceIdOverride,
   onClick,
   className = ""
 }: PlayingCardProps) {
+  const storeFaceId = useAppStore((s) => s.theme.cardFaceId);
+  const activeFaceId = cardFaceIdOverride ?? storeFaceId;
+
+  const isNoir = activeFaceId === "noir-slate";
+  const isGilded = activeFaceId === "royal-gilded";
+  const isFourColor = activeFaceId === "tournament-4color";
+
   const isJoker =
     card.tags.includes("joker") || card.rank === "BJ" || card.rank === "RJ";
   const isSuited = isStandardSuit(card.suit) && !isJoker;
@@ -153,55 +167,90 @@ export function PlayingCard({
     card.rank === "Q" ||
     card.rank === "K" ||
     card.rank === "A";
-  const { textColor, accentBg } = getSuitColorStyle(card);
+
+  const { textColor, accentBg } = getSuitColorStyle(card, activeFaceId);
   const cornerRank = formatCornerRank(card.rank);
+  const emblemKey = isGilded ? getEmblemKey(card, isJoker) : null;
+  const emblemUrl = emblemKey ? ROYAL_GILDED_EMBLEMS[emblemKey] : null;
 
   const ringClass = selected
     ? "ring-2 ring-[var(--accent-primary)] playing-card-selected-shadow"
     : highlighted
       ? "ring-2 ring-[var(--accent-primary)]/70 playing-card-shadow"
-      : "ring-1 ring-black/15 playing-card-shadow";
+      : isNoir
+        ? "ring-1 ring-white/15"
+        : isGilded
+          ? "ring-1 ring-[#C99B4B]/45 playing-card-shadow"
+          : "ring-1 ring-black/15 playing-card-shadow";
 
-  const interactiveClass = onClick
-    ? "cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hover)]"
-    : "select-none";
+  const interactiveClass = onClick ? "cursor-pointer select-none" : "select-none";
+
+  const cornerRankSize = isFourColor
+    ? size === "sm"
+      ? "text-[13px] font-black"
+      : size === "md"
+        ? "text-[17px] font-black"
+        : "text-xl font-black"
+    : size === "sm"
+      ? "text-[11px] font-bold"
+      : size === "md"
+        ? "text-sm font-bold"
+        : "text-base font-bold";
+
+  const cornerPipSize = isFourColor
+    ? size === "sm"
+      ? "mt-0.5 h-3 w-3"
+      : size === "md"
+        ? "mt-0.5 h-3.5 w-3.5"
+        : "mt-0.5 h-4 w-4"
+    : size === "sm"
+      ? "mt-0.5 h-2.5 w-2.5"
+      : size === "md"
+        ? "mt-0.5 h-3 w-3"
+        : "mt-0.5 h-3.5 w-3.5";
+
+  const centerSuitSize = isFourColor
+    ? size === "sm"
+      ? "h-6 w-6"
+      : size === "md"
+        ? "h-9 w-9"
+        : "h-11 w-11"
+    : size === "sm"
+      ? "h-5 w-5"
+      : size === "md"
+        ? "h-7 w-7"
+        : "h-9 w-9";
 
   const content = (
     <div
-      className={`relative flex flex-col justify-between overflow-hidden bg-[var(--card-face)] ${SIZE_CLASSES[size]} ${ringClass} ${interactiveClass} ${disabled ? "opacity-60 cursor-not-allowed" : ""} ${className}`}
+      data-card-face={activeFaceId}
+      className={`relative flex flex-col justify-between overflow-hidden ${SURFACE_CLASSES[activeFaceId]} ${SIZE_CLASSES[size]} ${ringClass} ${interactiveClass} ${disabled ? "cursor-not-allowed opacity-60" : ""} ${className}`}
     >
+      {/* Royal Gilded Inner Gold Hairline Frame */}
+      {isGilded && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-[3px] border border-[#C99B4B]/45 ${
+            size === "sm" ? "rounded-[6px]" : "rounded-[9px]"
+          }`}
+        />
+      )}
+
       {badge && (
-        <span className="absolute right-1 top-1 z-10 rounded bg-[var(--accent-primary)] px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#0E0F12] shadow">
+        <span className="absolute right-1 top-1 z-20 rounded bg-[var(--accent-primary)] px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--accent-contrast)] shadow">
           {badge}
         </span>
       )}
 
       {/* Top-Left Corner Pip */}
       <div
-        className={`flex flex-col items-center self-start leading-none ${textColor}`}
+        className={`relative z-10 flex flex-col items-center self-start leading-none ${textColor}`}
       >
-        <span
-          className={`font-['Space_Grotesk'] font-bold tracking-tight ${
-            size === "sm"
-              ? "text-[11px]"
-              : size === "md"
-                ? "text-sm"
-                : "text-base"
-          }`}
-        >
+        <span className={`font-['Space_Grotesk'] tracking-tight ${cornerRankSize}`}>
           {cornerRank}
         </span>
         {isSuited && card.suit && (
-          <SuitSvg
-            suit={card.suit}
-            className={
-              size === "sm"
-                ? "mt-0.5 h-2.5 w-2.5"
-                : size === "md"
-                  ? "mt-0.5 h-3 w-3"
-                  : "mt-0.5 h-3.5 w-3.5"
-            }
-          />
+          <SuitSvg suit={card.suit} className={cornerPipSize} />
         )}
         {hasCustomSuit && card.suit && (
           <span className="mt-0.5 text-[8px] font-bold uppercase tracking-wider opacity-80">
@@ -211,16 +260,51 @@ export function PlayingCard({
       </div>
 
       {/* Center Card Artwork */}
-      <div className="flex flex-1 items-center justify-center">
-        {isJoker ? (
+      <div className="relative z-10 flex flex-1 items-center justify-center">
+        {emblemUrl ? (
+          <div className="flex flex-col items-center justify-center">
+            <img
+              src={emblemUrl}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              className={`pointer-events-none select-none object-contain mix-blend-multiply ${
+                isJoker
+                  ? size === "sm"
+                    ? "h-8 w-8"
+                    : size === "md"
+                      ? "h-12 w-12"
+                      : "h-16 w-16"
+                  : size === "sm"
+                    ? "h-9 w-9"
+                    : size === "md"
+                      ? "h-13 w-13"
+                      : "h-17 w-17"
+              }`}
+            />
+            {isJoker && (
+              <span
+                className={`mt-0.5 font-bold uppercase tracking-widest ${
+                  size === "sm" ? "text-[7px]" : "text-[8px]"
+                } ${textColor}`}
+              >
+                {card.color === "red" || card.rank === "RJ" ? "Red" : "Black"}
+              </span>
+            )}
+          </div>
+        ) : isJoker ? (
           <div
             className={`flex flex-col items-center justify-center rounded-lg border px-2 py-1.5 ${
-              card.color === "red"
-                ? "border-[var(--suit-crimson)]/30 bg-[var(--suit-crimson)]/10 text-[var(--suit-crimson)]"
-                : "border-[var(--suit-ink)]/25 bg-[var(--suit-ink)]/8 text-[var(--suit-ink)]"
+              card.color === "red" || card.rank === "RJ"
+                ? isNoir
+                  ? "border-[#F87171]/40 bg-[#F87171]/14 text-[#F87171]"
+                  : "border-[var(--suit-crimson)]/30 bg-[var(--suit-crimson)]/10 text-[var(--suit-crimson)]"
+                : isNoir
+                  ? "border-[#F1EFEA]/35 bg-[#F1EFEA]/12 text-[#F1EFEA]"
+                  : "border-[var(--suit-ink)]/25 bg-[var(--suit-ink)]/8 text-[var(--suit-ink)]"
             }`}
           >
-            {card.color === "red" ? (
+            {card.color === "red" || card.rank === "RJ" ? (
               <Sparkles
                 className={
                   size === "sm"
@@ -242,7 +326,7 @@ export function PlayingCard({
               />
             )}
             <span className="mt-0.5 text-[8px] font-bold uppercase tracking-widest">
-              {card.color === "red" ? "Red" : "Black"}
+              {card.color === "red" || card.rank === "RJ" ? "Red" : "Black"}
             </span>
           </div>
         ) : isSuited && card.suit ? (
@@ -253,16 +337,7 @@ export function PlayingCard({
                 : ""
             } ${textColor}`}
           >
-            <SuitSvg
-              suit={card.suit}
-              className={
-                size === "sm"
-                  ? "h-5 w-5"
-                  : size === "md"
-                    ? "h-7 w-7"
-                    : "h-9 w-9"
-              }
-            />
+            <SuitSvg suit={card.suit} className={centerSuitSize} />
           </div>
         ) : hasCustomSuit && card.suit ? (
           <div
@@ -270,11 +345,17 @@ export function PlayingCard({
           >
             <span
               className={`font-['Space_Grotesk'] font-bold ${
-                size === "sm"
-                  ? "text-xs"
-                  : size === "md"
-                    ? "text-sm"
-                    : "text-lg"
+                isFourColor
+                  ? size === "sm"
+                    ? "text-sm font-black"
+                    : size === "md"
+                      ? "text-base font-black"
+                      : "text-xl font-black"
+                  : size === "sm"
+                    ? "text-xs"
+                    : size === "md"
+                      ? "text-sm"
+                      : "text-lg"
               }`}
             >
               {cornerRank}
@@ -289,11 +370,17 @@ export function PlayingCard({
           >
             <span
               className={`font-['Space_Grotesk'] font-bold ${
-                size === "sm"
-                  ? "text-xs"
-                  : size === "md"
-                    ? "text-base"
-                    : "text-xl"
+                isFourColor
+                  ? size === "sm"
+                    ? "text-sm font-black"
+                    : size === "md"
+                      ? "text-lg font-black"
+                      : "text-2xl font-black"
+                  : size === "sm"
+                    ? "text-xs"
+                    : size === "md"
+                      ? "text-base"
+                      : "text-xl"
               }`}
             >
               {cornerRank}
@@ -304,31 +391,14 @@ export function PlayingCard({
 
       {/* Bottom-Right Mirrored Corner Pip */}
       <div
-        className={`flex rotate-180 flex-col items-center self-end leading-none ${textColor}`}
+        className={`relative z-10 flex rotate-180 flex-col items-center self-end leading-none ${textColor}`}
         aria-hidden="true"
       >
-        <span
-          className={`font-['Space_Grotesk'] font-bold tracking-tight ${
-            size === "sm"
-              ? "text-[11px]"
-              : size === "md"
-                ? "text-sm"
-                : "text-base"
-          }`}
-        >
+        <span className={`font-['Space_Grotesk'] tracking-tight ${cornerRankSize}`}>
           {cornerRank}
         </span>
         {isSuited && card.suit && (
-          <SuitSvg
-            suit={card.suit}
-            className={
-              size === "sm"
-                ? "mt-0.5 h-2.5 w-2.5"
-                : size === "md"
-                  ? "mt-0.5 h-3 w-3"
-                  : "mt-0.5 h-3.5 w-3.5"
-            }
-          />
+          <SuitSvg suit={card.suit} className={cornerPipSize} />
         )}
         {hasCustomSuit && card.suit && (
           <span className="mt-0.5 text-[8px] font-bold uppercase tracking-wider opacity-80">
@@ -354,7 +424,9 @@ export function PlayingCard({
       disabled={disabled}
       aria-label={card.name}
       aria-pressed={selected}
-      className="inline-block bg-transparent p-0 text-left focus:outline-none"
+      className={`inline-block bg-transparent p-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hover)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-canvas)] ${
+        size === "sm" ? "rounded-lg" : "rounded-xl"
+      }`}
     >
       {content}
     </button>

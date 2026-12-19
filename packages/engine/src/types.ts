@@ -67,7 +67,148 @@ export interface PendingExchange {
   returnedToLow: CardInstance[];
 }
 
-export type MatchPhase = "playing" | "card_exchange" | "finished";
+export type MatchPhase =
+  | "playing"
+  | "card_exchange"
+  | "betting"
+  | "hand_settlement"
+  | "finished";
+
+export interface PokerHandEvaluation {
+  category: number;
+  categoryName: string;
+  label: string;
+  tiebreakers: number[];
+  bestFiveCardIds: string[];
+}
+
+export interface PotSlice {
+  amount: number;
+  eligiblePlayerIds: string[];
+}
+
+export interface BlackjackHandValue {
+  total: number;
+  isSoft: boolean;
+  isBlackjack: boolean;
+  isBust: boolean;
+}
+
+export interface BlackjackSeatHand {
+  handId: string;
+  cards: CardInstance[];
+  bet: number;
+  status: "playing" | "stood" | "busted" | "blackjack" | "settled";
+  isSplitHand: boolean;
+  isDoubled: boolean;
+  value: BlackjackHandValue;
+  outcome?: "blackjack" | "win" | "loss" | "push";
+  payout?: number;
+  netDelta?: number;
+}
+
+export interface CasinoSeatState {
+  playerId: string;
+  chips: number;
+  startingChips: number;
+  currentBet: number;
+  totalHandContribution: number;
+  isEliminated: boolean;
+  hasConfirmedNextHand: boolean;
+  lastAction: string | null;
+}
+
+export interface PlayerSettlementEntry {
+  playerId: string;
+  displayName: string;
+  netDelta: number;
+  chipsAfter: number;
+  outcomeLabel: string;
+  handLabel?: string;
+  wonAmount: number;
+}
+
+export interface PotBreakdownEntry {
+  potIndex: number;
+  amount: number;
+  winnerIds: string[];
+  handLabel: string;
+}
+
+export interface HandSettlementSummary {
+  handNumber: number;
+  headline: string;
+  potBreakdown?: PotBreakdownEntry[];
+  entries: PlayerSettlementEntry[];
+}
+
+export interface BlackjackMatchState {
+  dealerHand: CardInstance[];
+  dealerHoleCardHidden: boolean;
+  seatHands: Record<string, BlackjackSeatHand[]>;
+  activeHandIndexByPlayer: Record<string, number>;
+  shoeTotal: number;
+  needsReshuffle: boolean;
+}
+
+export interface BlackjackViewState {
+  dealerVisibleCards: CardInstance[];
+  dealerCardCount: number;
+  dealerHoleCardHidden: boolean;
+  dealerVisibleValue: BlackjackHandValue;
+  seatHands: Record<string, BlackjackSeatHand[]>;
+  activeHandIndexByPlayer: Record<string, number>;
+  shoeRemaining: number;
+  shoeTotal: number;
+  minBet: number;
+  maxBet: number;
+}
+
+export interface RevealedPokerHand {
+  cards: CardInstance[];
+  evaluation: PokerHandEvaluation;
+}
+
+export interface PokerMatchState {
+  dealerButtonIndex: number;
+  smallBlindPlayerId: string | null;
+  bigBlindPlayerId: string | null;
+  streetIndex: number;
+  streetId: string;
+  streetName: string;
+  communityCards: CardInstance[];
+  potTotal: number;
+  pots: PotSlice[];
+  currentBetToMatch: number;
+  minRaiseDelta: number;
+  lastFullBetToMatch: number;
+  lastAggressorPlayerId: string | null;
+  actedPlayerIdsThisStreet: string[];
+  foldedPlayerIds: string[];
+  allInPlayerIds: string[];
+  revealedHands: Record<string, RevealedPokerHand>;
+}
+
+export interface PokerViewState extends PokerMatchState {
+  smallBlind: number;
+  bigBlind: number;
+}
+
+export interface CasinoMatchState {
+  mode: "blackjack_table" | "betting_showdown";
+  seats: CasinoSeatState[];
+  settlement: HandSettlementSummary | null;
+  blackjack?: BlackjackMatchState;
+  poker?: PokerMatchState;
+}
+
+export interface CasinoViewState {
+  mode: "blackjack_table" | "betting_showdown";
+  seats: CasinoSeatState[];
+  settlement: HandSettlementSummary | null;
+  blackjack?: BlackjackViewState;
+  poker?: PokerViewState;
+}
 
 export interface MatchState {
   matchId: string;
@@ -96,6 +237,7 @@ export interface MatchState {
   roundFinishedOrder: string[];
   previousRoundFinishedOrder: string[];
   pendingExchanges: PendingExchange[];
+  casino?: CasinoMatchState;
   rngState: number;
 }
 
@@ -119,6 +261,26 @@ export type PlayerIntent =
       type: "exchange_cards";
       playerId: string;
       cardIds: string[];
+    }
+  | {
+      type: "place_bet";
+      playerId: string;
+      amount: number;
+    }
+  | {
+      type: "blackjack_action";
+      playerId: string;
+      action: "hit" | "stand" | "double_down" | "split";
+    }
+  | {
+      type: "poker_action";
+      playerId: string;
+      action: "fold" | "check" | "call" | "bet" | "raise" | "all_in";
+      amount?: number;
+    }
+  | {
+      type: "next_hand";
+      playerId: string;
     };
 
 export type MoveValidationResult =
@@ -198,6 +360,52 @@ export type EngineEvent =
       placements: string[];
     }
   | {
+      type: "bet_placed";
+      playerId: string;
+      amount: number;
+    }
+  | {
+      type: "blackjack_cards_dealt";
+      handNumber: number;
+    }
+  | {
+      type: "blackjack_action_taken";
+      playerId: string;
+      action: "hit" | "stand" | "double_down" | "split";
+      handIndex: number;
+    }
+  | {
+      type: "dealer_revealed";
+      dealerTotal: number;
+      isBlackjack: boolean;
+      isBust: boolean;
+    }
+  | {
+      type: "poker_blinds_posted";
+      handNumber: number;
+      smallBlindPlayerId: string | null;
+      bigBlindPlayerId: string | null;
+      smallBlindAmount: number;
+      bigBlindAmount: number;
+    }
+  | {
+      type: "poker_street_dealt";
+      streetId: string;
+      streetName: string;
+      cards: CardInstance[];
+    }
+  | {
+      type: "poker_action_taken";
+      playerId: string;
+      action: "fold" | "check" | "call" | "bet" | "raise" | "all_in";
+      amount: number;
+    }
+  | {
+      type: "hand_settled";
+      handNumber: number;
+      headline: string;
+    }
+  | {
       type: "match_ended";
       matchResult: MatchResult;
     };
@@ -262,6 +470,7 @@ export interface PlayerViewState {
   pendingDrawPenalty: number;
   hasDrawnThisTurn: boolean;
   pendingExchanges: VisibleExchangeView[];
+  casino?: CasinoViewState;
   startedAt: string;
   finishedAt: string | null;
 }

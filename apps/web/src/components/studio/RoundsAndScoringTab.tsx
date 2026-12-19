@@ -129,6 +129,7 @@ export function RoundsAndScoringTab({
                   endCondition: e.target.value as
                     | "until_one_remains"
                     | "single_winner"
+                    | "hand_settlement"
                 }
               }))
             }
@@ -139,6 +140,9 @@ export function RoundsAndScoringTab({
             </option>
             <option value="single_winner">
               Single Winner Empties Hand (Match Top / Color Rush)
+            </option>
+            <option value="hand_settlement">
+              Hand Settlement & Next Hand (Casino Tables)
             </option>
           </select>
         </div>
@@ -163,6 +167,7 @@ export function RoundsAndScoringTab({
                       | "placement_points"
                       | "hand_penalty_sum"
                       | "wins_only"
+                      | "chip_stack"
                   }
                 }
               }))
@@ -172,6 +177,7 @@ export function RoundsAndScoringTab({
             <option value="placement_points">Placement Points</option>
             <option value="hand_penalty_sum">Hand Penalty Sum</option>
             <option value="wins_only">Wins Only</option>
+            <option value="chip_stack">Final Chip Stack (Casino)</option>
           </select>
         </div>
       </section>
@@ -249,7 +255,7 @@ export function RoundsAndScoringTab({
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   <label className="block">
                     <span className="mb-1 block text-[10px] text-[var(--text-muted)]">
-                      High Index (0=1st)
+                      Winner Rank (0 = 1st)
                     </span>
                     <input
                       type="number"
@@ -271,7 +277,7 @@ export function RoundsAndScoringTab({
 
                   <label className="block">
                     <span className="mb-1 block text-[10px] text-[var(--text-muted)]">
-                      Low Index (-1=Last)
+                      Loser Rank (-1 = Last)
                     </span>
                     <input
                       type="number"

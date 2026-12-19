@@ -119,7 +119,7 @@ export function JsonTab({
           <button
             type="button"
             onClick={handleApply}
-            className="rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[#0E0F12] transition hover:bg-[var(--accent-hover)]"
+            className="rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
           >
             Apply JSON
           </button>

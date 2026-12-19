@@ -1,11 +1,17 @@
 import { useEffect } from "react";
 import { ConnectionBanner } from "./components/layout/ConnectionBanner.js";
+import { ThemePickerDrawer } from "./components/layout/ThemePickerDrawer.js";
 import { ToastStack } from "./components/layout/ToastStack.js";
 import { TopBar } from "./components/layout/TopBar.js";
 import { CreateRoomModal } from "./components/lobby/CreateRoomModal.js";
 import { PresetPreviewModal } from "./components/studio/PresetPreviewModal.js";
 import { BRAND } from "./config/brand.js";
+import {
+  applyFeltCssVariables,
+  preloadThemeAssets
+} from "./config/themes.js";
 import { useAppStore } from "./store/useAppStore.js";
+import { CasinoFloorView } from "./views/CasinoFloorView.js";
 import { GameBuilderView } from "./views/GameBuilderView.js";
 import { GuestEntryView } from "./views/GuestEntryView.js";
 import { LobbyBrowserView } from "./views/LobbyBrowserView.js";
@@ -31,10 +37,16 @@ export function App() {
   const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
   const closeHostModal = useAppStore((s) => s.closeHostModal);
   const pushToast = useAppStore((s) => s.pushToast);
+  const theme = useAppStore((s) => s.theme);
 
   useEffect(() => {
     void initializeApp();
   }, [initializeApp]);
+
+  useEffect(() => {
+    applyFeltCssVariables(theme.feltId);
+    preloadThemeAssets(theme);
+  }, [theme]);
 
   const inMatchView = matchState !== null || postMatchResult !== null;
 
@@ -43,6 +55,7 @@ export function App() {
       <TopBar />
       <ConnectionBanner />
       <ToastStack />
+      <ThemePickerDrawer />
 
       {isBootstrapping ? (
         <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center">
@@ -61,6 +74,8 @@ export function App() {
         <MatchTableView />
       ) : room ? (
         <RoomLobbyView />
+      ) : activeMainView === "casino" ? (
+        <CasinoFloorView />
       ) : activeMainView === "studio" ? (
         builderSession ? (
           <GameBuilderView />

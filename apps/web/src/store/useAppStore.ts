@@ -53,11 +53,22 @@ import {
   clearStoredSession,
   loadRememberedDisplayName,
   loadStoredSession,
+  loadStoredThemePreferences,
   readInviteCodeFromUrl,
   readPresetCodeFromUrl,
   saveRememberedDisplayName,
-  saveStoredSession
+  saveStoredSession,
+  saveStoredThemePreferences
 } from "../lib/storage.js";
+import {
+  applyFeltCssVariables,
+  DEFAULT_THEME_PREFERENCES,
+  preloadThemeAssets,
+  type CardBackId,
+  type CardFaceId,
+  type TableFeltId,
+  type ThemePreferences
+} from "../config/themes.js";
 
 export type ConnectionStatus =
   | "disconnected"
@@ -72,6 +83,7 @@ export interface ToastItem {
   tone: ToastTone;
   title: string;
   message?: string;
+  durationMs?: number;
 }
 
 export interface PostMatchState {
@@ -79,7 +91,8 @@ export interface PostMatchState {
   finalState: PlayerViewState;
 }
 
-export type MainView = "lobbies" | "studio";
+export type MainView = "lobbies" | "casino" | "studio";
+export type PlaytestOrigin = "builder" | "studio" | "casino" | null;
 
 export interface BuilderSession {
   mode: "create" | "edit";
@@ -96,6 +109,7 @@ interface AppState {
   pendingInviteCode: string | null;
   pendingPresetCode: string | null;
   activeMainView: MainView;
+  playtestOrigin: PlaytestOrigin;
 
   presets: PresetSummary[];
   presetDefinitions: Record<string, GameDefinition>;
@@ -120,6 +134,16 @@ interface AppState {
   handSortMode: HandSortMode;
   isSubmittingIntent: boolean;
   toasts: ToastItem[];
+
+  theme: ThemePreferences;
+  isThemeDrawerOpen: boolean;
+
+  setTableFelt: (feltId: TableFeltId) => void;
+  setCardBack: (cardBackId: CardBackId) => void;
+  setCardFace: (cardFaceId: CardFaceId) => void;
+  resetThemeToDefault: () => void;
+  openThemeDrawer: () => void;
+  closeThemeDrawer: () => void;
 
   initializeApp: () => Promise<void>;
   enterAsGuest: (displayName: string) => Promise<boolean>;
@@ -157,6 +181,7 @@ interface AppState {
     inviteCode?: string;
   }) => Promise<boolean>;
   leaveRoom: () => Promise<void>;
+  leaveRoomAndReturnToBuilder: () => Promise<void>;
   setReady: (isReady: boolean) => Promise<void>;
   updateHouseRules: (overrides: Record<string, HouseRuleValue>) => Promise<void>;
   changePreset: (presetId: string) => Promise<void>;
@@ -165,6 +190,15 @@ interface AppState {
   removeBot: (botPlayerId: string) => Promise<void>;
   startMatch: () => Promise<boolean>;
   playtestPresetWithBots: (
+    presetId: string,
+    options?: {
+      presetName?: string | undefined;
+      botCount?: number | undefined;
+      difficulty?: BotDifficulty | undefined;
+      origin?: PlaytestOrigin | undefined;
+    }
+  ) => Promise<boolean>;
+  quickSeatCasino: (
     presetId: string,
     options?: {
       presetName?: string | undefined;
@@ -207,12 +241,6 @@ export const useAppStore = create<AppState>((set, get) => {
     set((state) => ({
       toasts: [...state.toasts.slice(-4), entry]
     }));
-
-    const duration =
-      toast.tone === "error" || toast.tone === "warning" ? 6500 : 4200;
-    window.setTimeout(() => {
-      get().dismissToast(id);
-    }, duration);
   };
 
   const connectWithToken = (token: string) => {
@@ -430,6 +458,7 @@ export const useAppStore = create<AppState>((set, get) => {
     pendingInviteCode: readInviteCodeFromUrl(),
     pendingPresetCode: readPresetCodeFromUrl(),
     activeMainView: "lobbies",
+    playtestOrigin: null,
 
     presets: [],
     presetDefinitions: {},
@@ -453,6 +482,47 @@ export const useAppStore = create<AppState>((set, get) => {
     handSortMode: "rank_asc",
     isSubmittingIntent: false,
     toasts: [],
+
+    theme: loadStoredThemePreferences(),
+    isThemeDrawerOpen: false,
+
+    setTableFelt(feltId) {
+      const next: ThemePreferences = { ...get().theme, feltId };
+      saveStoredThemePreferences(next);
+      applyFeltCssVariables(next.feltId);
+      preloadThemeAssets(next);
+      set({ theme: next });
+    },
+
+    setCardBack(cardBackId) {
+      const next: ThemePreferences = { ...get().theme, cardBackId };
+      saveStoredThemePreferences(next);
+      preloadThemeAssets(next);
+      set({ theme: next });
+    },
+
+    setCardFace(cardFaceId) {
+      const next: ThemePreferences = { ...get().theme, cardFaceId };
+      saveStoredThemePreferences(next);
+      preloadThemeAssets(next);
+      set({ theme: next });
+    },
+
+    resetThemeToDefault() {
+      const next: ThemePreferences = { ...DEFAULT_THEME_PREFERENCES };
+      saveStoredThemePreferences(next);
+      applyFeltCssVariables(next.feltId);
+      preloadThemeAssets(next);
+      set({ theme: next });
+    },
+
+    openThemeDrawer() {
+      set({ isThemeDrawerOpen: true });
+    },
+
+    closeThemeDrawer() {
+      set({ isThemeDrawerOpen: false });
+    },
 
     pushToast,
 
@@ -738,6 +808,7 @@ export const useAppStore = create<AppState>((set, get) => {
             name: saved.name,
             description: saved.description,
             version: saved.version,
+            category: saved.category,
             minPlayers: saved.minPlayers,
             maxPlayers: saved.maxPlayers,
             houseRules: saved.houseRules,
@@ -910,7 +981,34 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: null,
         recentEvents: [],
         postMatchResult: null,
-        selectedCardIds: []
+        selectedCardIds: [],
+        playtestOrigin: null
+      });
+      void get().refreshLobbies();
+    },
+
+    async leaveRoomAndReturnToBuilder() {
+      if (!activeSocket) return;
+      const res = await emitLobbyLeave(activeSocket);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not leave room",
+          message: extractErrorMessage(res.error)
+        });
+        return;
+      }
+
+      set({
+        room: null,
+        disconnectedPlayers: {},
+        matchState: null,
+        activeMatchId: null,
+        recentEvents: [],
+        postMatchResult: null,
+        selectedCardIds: [],
+        playtestOrigin: null,
+        activeMainView: "studio"
       });
       void get().refreshLobbies();
     },
@@ -1008,10 +1106,14 @@ export const useAppStore = create<AppState>((set, get) => {
         (await get().ensurePresetDefinition(presetId));
       const minPlayers =
         definition?.meta.minPlayers ?? summary?.minPlayers ?? 2;
-      const botCount = options?.botCount ?? Math.max(1, minPlayers - 1);
+      const botCount = options?.botCount ?? Math.max(minPlayers === 1 ? 0 : 1, minPlayers - 1);
       const baseName =
         options?.presetName ?? definition?.meta.name ?? summary?.name ?? "Custom";
       const roomName = `${baseName} Playtest`.slice(0, 40);
+
+      const inferredOrigin: PlaytestOrigin =
+        options?.origin ?? (get().builderSession ? "builder" : "studio");
+      set({ playtestOrigin: inferredOrigin });
 
       const created = await get().createRoom({
         name: roomName,
@@ -1020,9 +1122,50 @@ export const useAppStore = create<AppState>((set, get) => {
         botCount,
         botDifficulty: options?.difficulty ?? "standard"
       });
-      if (!created) return false;
+      if (!created) {
+        set({ playtestOrigin: null });
+        return false;
+      }
 
-      return await get().startMatch();
+      const started = await get().startMatch();
+      if (!started) {
+        set({ playtestOrigin: null });
+      }
+      return started;
+    },
+
+    async quickSeatCasino(presetId, options) {
+      const summary = get().presets.find((p) => p.id === presetId);
+      const definition =
+        get().presetDefinitions[presetId] ??
+        (await get().ensurePresetDefinition(presetId));
+      const minPlayers =
+        definition?.meta.minPlayers ?? summary?.minPlayers ?? 2;
+      const defaultBots = minPlayers === 1 ? 0 : Math.max(1, minPlayers - 1);
+      const botCount = options?.botCount ?? defaultBots;
+      const baseName =
+        options?.presetName ?? definition?.meta.name ?? summary?.name ?? "Casino";
+      const roomName = `${baseName} Table`.slice(0, 40);
+
+      set({ playtestOrigin: "casino" });
+
+      const created = await get().createRoom({
+        name: roomName,
+        presetId,
+        visibility: "private",
+        botCount,
+        botDifficulty: options?.difficulty ?? "standard"
+      });
+      if (!created) {
+        set({ playtestOrigin: null });
+        return false;
+      }
+
+      const started = await get().startMatch();
+      if (!started) {
+        set({ playtestOrigin: null });
+      }
+      return started;
     },
 
     toggleCardSelection(cardId) {
@@ -1057,7 +1200,12 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!res.ok) {
         pushToast({
           tone: "error",
-          title: "Move rejected",
+          title:
+            intent.type === "place_bet" ||
+            intent.type === "blackjack_action" ||
+            intent.type === "poker_action"
+              ? "Action rejected"
+              : "Move rejected",
           message: extractErrorMessage(res.error)
         });
         return false;

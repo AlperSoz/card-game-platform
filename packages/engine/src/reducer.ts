@@ -1,3 +1,8 @@
+import {
+  applyBlackjackIntent,
+  createBlackjackMatchState,
+  validateBlackjackIntent
+} from "./blackjack-engine.js";
 import { canBeatCombo, evaluateCombo } from "./combos.js";
 import {
   cardHasEffect,
@@ -5,6 +10,11 @@ import {
   topCardsFormFourOfRank
 } from "./effects.js";
 import { buildMatchResult } from "./match-result.js";
+import {
+  applyPokerIntent,
+  createPokerMatchState,
+  validatePokerIntent
+} from "./poker-engine.js";
 import { nextRandom, normalizeSeed, shuffleCards } from "./rng.js";
 import {
   GameDefinitionSchema,
@@ -216,6 +226,7 @@ function determineLeaderIndex(
       return { leaderIndex: 0, rngState };
     }
     case "seat_zero":
+    case "rotate_button":
       return { leaderIndex: 0, rngState };
   }
 }
@@ -302,6 +313,14 @@ export function createMatch(
     throw new Error(
       `Player count ${playersInput.length} is outside allowed range [${definition.meta.minPlayers}, ${definition.meta.maxPlayers}]`
     );
+  }
+
+  if (definition.playRules.mode === "blackjack_table") {
+    return createBlackjackMatchState(definition, playersInput, options);
+  }
+
+  if (definition.playRules.mode === "betting_showdown") {
+    return createPokerMatchState(definition, playersInput, options);
   }
 
   const seenPlayerIds = new Set<string>();
@@ -427,6 +446,14 @@ export function validateIntent(
   state: MatchState,
   intent: PlayerIntent
 ): MoveValidationResult {
+  if (state.definition.playRules.mode === "blackjack_table") {
+    return validateBlackjackIntent(state, intent);
+  }
+
+  if (state.definition.playRules.mode === "betting_showdown") {
+    return validatePokerIntent(state, intent);
+  }
+
   if (state.phase === "finished") {
     return {
       valid: false,
@@ -527,6 +554,18 @@ export function validateIntent(
 
   const playRules = state.definition.playRules;
 
+  if (
+    intent.type !== "play_cards" &&
+    intent.type !== "pass" &&
+    intent.type !== "draw_card"
+  ) {
+    return {
+      valid: false,
+      code: "INVALID_INTENT_FOR_PHASE",
+      message: "This action is not available in the current game mode"
+    };
+  }
+
   if (intent.type === "play_cards") {
     const cards = resolveOwnedCards(currentPlayer.hand, intent.cardIds);
     if (!cards) {
@@ -551,10 +590,16 @@ export function validateIntent(
         (c) => c.templateId === firstLeaderRule.cardTemplateId
       );
       if (holdsOpeningCard && !playedOpeningCard) {
+        const openingCard = currentPlayer.hand.find(
+          (c) => c.templateId === firstLeaderRule.cardTemplateId
+        );
+        const displayLabel = openingCard
+          ? formatShortCardLabel(openingCard)
+          : firstLeaderRule.cardTemplateId;
         return {
           valid: false,
           code: "MUST_INCLUDE_OPENING_CARD",
-          message: `Opening play must include '${firstLeaderRule.cardTemplateId}'`
+          message: `Opening play must include ${displayLabel}`
         };
       }
     }
@@ -730,30 +775,36 @@ export function validateIntent(
     return { valid: true };
   }
 
-  // intent.type === "draw_card"
-  if (!state.definition.zones.drawPile.enabled) {
-    return {
-      valid: false,
-      code: "DRAW_PILE_DISABLED",
-      message: "Drawing is not enabled in this game"
-    };
-  }
-  if (playRules.mode === "climb_combo") {
-    return {
-      valid: false,
-      code: "DRAW_NOT_ALLOWED",
-      message: "Manual draw is not available in climb_combo mode"
-    };
-  }
-  if (state.pendingDrawPenalty === 0 && state.hasDrawnThisTurn) {
-    return {
-      valid: false,
-      code: "ALREADY_DRAWN_THIS_TURN",
-      message: "Already drew a card this turn; play a card or pass"
-    };
+  if (intent.type === "draw_card") {
+    if (!state.definition.zones.drawPile.enabled) {
+      return {
+        valid: false,
+        code: "DRAW_PILE_DISABLED",
+        message: "Drawing is not enabled in this game"
+      };
+    }
+    if (playRules.mode === "climb_combo") {
+      return {
+        valid: false,
+        code: "DRAW_NOT_ALLOWED",
+        message: "Manual draw is not available in climb_combo mode"
+      };
+    }
+    if (state.pendingDrawPenalty === 0 && state.hasDrawnThisTurn) {
+      return {
+        valid: false,
+        code: "ALREADY_DRAWN_THIS_TURN",
+        message: "Already drew a card this turn; play a card or pass"
+      };
+    }
+    return { valid: true };
   }
 
-  return { valid: true };
+  return {
+    valid: false,
+    code: "INVALID_INTENT_FOR_PHASE",
+    message: "This action is not available in the current game mode"
+  };
 }
 
 function drawCardsIntoHand(
@@ -939,6 +990,14 @@ export function applyIntent(
   intent: PlayerIntent,
   options: { now?: string } = {}
 ): ApplyIntentResult {
+  if (state.definition.playRules.mode === "blackjack_table") {
+    return applyBlackjackIntent(state, intent, options);
+  }
+
+  if (state.definition.playRules.mode === "betting_showdown") {
+    return applyPokerIntent(state, intent, options);
+  }
+
   const validation = validateIntent(state, intent);
   if (!validation.valid) {
     return {
@@ -1024,6 +1083,18 @@ export function applyIntent(
   const playRules = next.definition.playRules;
   next.turnNumber += 1;
   next.roundTurnNumber += 1;
+
+  if (
+    intent.type !== "play_cards" &&
+    intent.type !== "pass" &&
+    intent.type !== "draw_card"
+  ) {
+    return {
+      ok: false,
+      code: "INVALID_INTENT_FOR_PHASE",
+      message: "This action is not available in the current game mode"
+    };
+  }
 
   if (intent.type === "play_cards") {
     const chosenSet = new Set(intent.cardIds);
@@ -1375,4 +1446,21 @@ export function applyIntent(
 
 export function serializeCardTemplateSummary(template: CardTemplate): string {
   return `${template.rank}${template.suit ? `-${template.suit}` : ""}`;
+}
+
+function formatShortCardLabel(card: CardInstance): string {
+  const suitSymbol =
+    card.suit === "spades"
+      ? "♠"
+      : card.suit === "hearts"
+        ? "♥"
+        : card.suit === "diamonds"
+          ? "♦"
+          : card.suit === "clubs"
+            ? "♣"
+            : null;
+  if (suitSymbol) {
+    return `${card.rank}${suitSymbol}`;
+  }
+  return card.name;
 }

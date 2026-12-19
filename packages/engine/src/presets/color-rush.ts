@@ -80,6 +80,7 @@ export const COLOR_RUSH_PRESET: GameDefinition = {
     description:
       "Fast-paced draw-and-discard custom preset with Skip, Reverse, Stackable +2, and Wild cards.",
     version: "1.0.0",
+    category: "classic",
     minPlayers: 2,
     maxPlayers: 6
   },
@@ -97,6 +98,13 @@ export const COLOR_RUSH_PRESET: GameDefinition = {
     },
     discardPile: {
       enabled: true
+    },
+    communityBoard: {
+      enabled: false,
+      maxCards: 0
+    },
+    dealerHand: {
+      enabled: false
     }
   },
   deal: {
