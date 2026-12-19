@@ -8,6 +8,7 @@ export interface ServerConfig {
   disconnectGraceMs: number;
   lobbyDisconnectGraceMs: number;
   botTurnDelayMs: number;
+  turnTimerScaleMs: number;
   corsOrigin: boolean | string | string[];
 }
 
@@ -48,6 +49,9 @@ export function resolveServerConfig(
     botTurnDelayMs:
       overrides.botTurnDelayMs ??
       parseIntegerEnv(process.env.BOT_TURN_DELAY_MS, 650),
+    turnTimerScaleMs:
+      overrides.turnTimerScaleMs ??
+      parseIntegerEnv(process.env.TURN_TIMER_SCALE_MS, 1000),
     corsOrigin: overrides.corsOrigin ?? corsOrigin
   };
 }

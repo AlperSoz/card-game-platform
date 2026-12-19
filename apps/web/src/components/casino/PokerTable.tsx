@@ -2,10 +2,17 @@ import { evaluateBestPokerHand, type PlayerViewState } from "@talo/engine";
 import { ArrowRight, Bot, Trophy } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
-import type { ClientGameIntent, RoomSnapshot } from "@talo/protocol";
+import type {
+  ClientGameIntent,
+  RoomSnapshot,
+  TableReaction,
+  TurnDeadline
+} from "@talo/protocol";
 import { useTableShortcuts } from "../../hooks/useTableShortcuts.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
+import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
+import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 import { getDisplayInitials } from "../table/OpponentSeat.js";
 import { ChipBadge, formatChips } from "./ChipBadge.js";
 
@@ -14,6 +21,9 @@ interface PokerTableProps {
   room: RoomSnapshot | null;
   isSubmitting: boolean;
   shortcutsEnabled?: boolean | undefined;
+  isSpectator?: boolean | undefined;
+  turnDeadline?: TurnDeadline | null | undefined;
+  activeReactions?: Readonly<Record<string, TableReaction>> | undefined;
   onSubmitIntent: (intent: ClientGameIntent) => Promise<boolean>;
 }
 
@@ -22,6 +32,9 @@ export function PokerTable({
   room,
   isSubmitting,
   shortcutsEnabled = true,
+  isSpectator = false,
+  turnDeadline = null,
+  activeReactions = {},
   onSubmitIntent
 }: PokerTableProps) {
   const casino = state.casino;
@@ -122,7 +135,7 @@ export function PokerTable({
   };
 
   useTableShortcuts({
-    disabled: !shortcutsEnabled || isSubmitting,
+    disabled: !shortcutsEnabled || isSubmitting || isSpectator,
     onConfirm: () => {
       if (
         state.phase === "hand_settlement" &&
@@ -193,6 +206,7 @@ export function PokerTable({
                     : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/90"
               }`}
             >
+              <SeatReactionBubble reaction={activeReactions[player.playerId]} />
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-bold text-[var(--text-primary)]">
@@ -292,7 +306,7 @@ export function PokerTable({
                 </div>
               </div>
 
-              <div className="flex h-3.5 items-center justify-between text-[10px]">
+              <div className="flex h-4 items-center justify-between gap-1.5 text-[10px]">
                 {isTurn && lobbyPlayer?.isBot ? (
                   <span className="animate-pulse font-medium text-[var(--accent-hover)]">
                     Thinking…
@@ -303,6 +317,9 @@ export function PokerTable({
                   </span>
                 ) : (
                   <span aria-hidden="true">&nbsp;</span>
+                )}
+                {turnDeadline?.playerId === player.playerId && (
+                  <TurnTimerBadge deadline={turnDeadline} compact />
                 )}
               </div>
             </div>
@@ -383,8 +400,38 @@ export function PokerTable({
         )}
       </div>
 
-      {/* Viewer Hole Cards + Contextual No-Limit Betting Bar */}
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-3">
+      {/* Viewer Hole Cards + Contextual No-Limit Betting Bar (or Spectator Bar) */}
+      {isSpectator ? (
+        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--status-success)]/35 bg-[var(--bg-surface)]/95 px-4 py-3 text-xs shadow-xl">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--status-success)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
+              Spectating Live
+            </span>
+            <span className="text-[var(--text-muted)]">
+              Blinds {poker.smallBlind}/{poker.bigBlind}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {state.currentTurnPlayerId && (
+              <span className="text-[var(--text-muted)]">
+                Turn:{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {state.players.find(
+                    (p) => p.playerId === state.currentTurnPlayerId
+                  )?.displayName ?? "Player"}
+                </strong>
+              </span>
+            )}
+            {turnDeadline && <TurnTimerBadge deadline={turnDeadline} />}
+          </div>
+        </div>
+      ) : (
+      <div className="relative mx-auto flex w-full max-w-5xl flex-col gap-3">
+        <SeatReactionBubble
+          reaction={activeReactions[state.viewerPlayerId]}
+          className="-top-4 left-4"
+        />
         <div className="flex flex-wrap items-center justify-center gap-4">
           <div className="flex items-center gap-2">
             {state.viewerHand.length > 0 ? (
@@ -411,6 +458,9 @@ export function PokerTable({
                 label="Stack"
                 size="md"
               />
+              {turnDeadline?.playerId === state.viewerPlayerId && (
+                <TurnTimerBadge deadline={turnDeadline} variant="bar" />
+              )}
               {state.viewerPlayerId === dealerPlayerId && (
                 <span className="rounded-full bg-[var(--accent-primary)] px-2 py-0.5 text-[10px] font-black text-[var(--accent-contrast)]">
                   D
@@ -634,6 +684,7 @@ export function PokerTable({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

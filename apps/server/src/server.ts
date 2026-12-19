@@ -38,7 +38,8 @@ export async function createServer(
   const roomManager = new RoomManager(presetService, storage, {
     disconnectGraceMs: config.disconnectGraceMs,
     lobbyDisconnectGraceMs: config.lobbyDisconnectGraceMs,
-    botTurnDelayMs: config.botTurnDelayMs
+    botTurnDelayMs: config.botTurnDelayMs,
+    turnTimerScaleMs: config.turnTimerScaleMs
   });
 
   const app = Fastify({

@@ -1,5 +1,6 @@
 import type {
   AckResult,
+  ChatMessage,
   ClientToServerEvents,
   LobbyAddBotPayload,
   LobbyChangePresetPayload,
@@ -8,11 +9,15 @@ import type {
   LobbyKickPayload,
   LobbyRemoveBotPayload,
   LobbySetReadyPayload,
+  LobbySetTurnTimerPayload,
   LobbyStartMatchPayload,
   LobbyUpdateHouseRulesPayload,
   MatchIntentPayload,
   ProtocolError,
-  ServerToClientEvents
+  RoomChatSendPayload,
+  RoomReactionSendPayload,
+  ServerToClientEvents,
+  TableReaction
 } from "@talo/protocol";
 import { io, type Socket } from "socket.io-client";
 import { socketUrl } from "../config/env.js";
@@ -78,16 +83,55 @@ export function emitLobbyJoin(
   socket: TaloClientSocket,
   payload: LobbyJoinPayload
 ) {
-  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
-    (done) => {
-      socket.emit("lobby:join", payload, done);
-    }
-  );
+  return withAckTimeout<{
+    room: import("@talo/protocol").RoomSnapshot;
+    matchState?: import("@talo/engine").PlayerViewState | null;
+    chatMessages?: ChatMessage[];
+  }>((done) => {
+    socket.emit("lobby:join", payload, done);
+  });
 }
 
 export function emitLobbyLeave(socket: TaloClientSocket) {
   return withAckTimeout<void>((done) => {
     socket.emit("lobby:leave", done);
+  });
+}
+
+export function emitLobbyTakeSeat(socket: TaloClientSocket) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:take_seat", done);
+    }
+  );
+}
+
+export function emitLobbySetTurnTimer(
+  socket: TaloClientSocket,
+  payload: LobbySetTurnTimerPayload
+) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:set_turn_timer", payload, done);
+    }
+  );
+}
+
+export function emitRoomChatSend(
+  socket: TaloClientSocket,
+  payload: RoomChatSendPayload
+) {
+  return withAckTimeout<{ message: ChatMessage }>((done) => {
+    socket.emit("room:chat_send", payload, done);
+  });
+}
+
+export function emitRoomReactionSend(
+  socket: TaloClientSocket,
+  payload: RoomReactionSendPayload
+) {
+  return withAckTimeout<{ reaction: TableReaction }>((done) => {
+    socket.emit("room:reaction_send", payload, done);
   });
 }
 

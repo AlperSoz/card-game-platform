@@ -52,6 +52,9 @@ const BASE_ROOM: RoomSnapshot = {
     }
   ],
   activeMatchId: null,
+  spectators: [],
+  turnTimerSeconds: 0,
+  activeTurnDeadline: null,
   lastMatchResult: null,
   createdAt: "2026-12-18T00:00:00.000Z"
 };

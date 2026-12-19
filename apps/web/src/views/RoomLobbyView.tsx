@@ -1,23 +1,28 @@
 import {
   Bot,
   Check,
+  Clock,
   Copy,
   Crown,
   DoorOpen,
+  Eye,
   Globe,
   Link2,
   Lock,
+  MessageSquare,
   Play,
   Plus,
   Trash2,
   Trophy,
+  UserPlus,
   UserX,
   WifiOff
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { HouseRuleValue } from "@talo/engine";
-import type { BotDifficulty } from "@talo/protocol";
+import { TURN_TIMER_OPTIONS, type BotDifficulty } from "@talo/protocol";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
+import { RoomChatPanel } from "../components/social/RoomChatPanel.js";
 import { buildInviteShareUrl } from "../lib/storage.js";
 import { useAppStore } from "../store/useAppStore.js";
 
@@ -25,8 +30,13 @@ export function RoomLobbyView() {
   const session = useAppStore((s) => s.session);
   const room = useAppStore((s) => s.room);
   const presets = useAppStore((s) => s.presets);
+  const chatMessages = useAppStore((s) => s.chatMessages);
   const leaveRoom = useAppStore((s) => s.leaveRoom);
   const setReady = useAppStore((s) => s.setReady);
+  const takeSeat = useAppStore((s) => s.takeSeat);
+  const setTurnTimer = useAppStore((s) => s.setTurnTimer);
+  const sendChatMessage = useAppStore((s) => s.sendChatMessage);
+  const setChatOpen = useAppStore((s) => s.setChatOpen);
   const updateHouseRules = useAppStore((s) => s.updateHouseRules);
   const changePreset = useAppStore((s) => s.changePreset);
   const kickPlayer = useAppStore((s) => s.kickPlayer);
@@ -38,10 +48,16 @@ export function RoomLobbyView() {
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("standard");
 
+  useEffect(() => {
+    setChatOpen(true);
+    return () => setChatOpen(false);
+  }, [setChatOpen]);
+
   if (!room || !session) return null;
 
   const isHost = room.hostPlayerId === session.playerId;
   const selfPlayer = room.players.find((p) => p.playerId === session.playerId);
+  const isSpectator = !selfPlayer;
 
   const disconnected = room.players.find((p) => !p.isConnected);
   const unready = room.players.find((p) => !p.isHost && !p.isReady);
@@ -114,6 +130,12 @@ export function RoomLobbyView() {
             </span>
             <span className="rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
               {room.presetName} v{room.presetVersion}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--text-muted)]">
+              <Clock className="h-3 w-3 text-[var(--accent-primary)]" />
+              {room.turnTimerSeconds === 0
+                ? "Timer Off"
+                : `${room.turnTimerSeconds}s Shot-Clock`}
             </span>
           </div>
 
@@ -336,7 +358,7 @@ export function RoomLobbyView() {
               </div>
             )}
 
-            {/* Ready / Start Match Controls */}
+            {/* Ready / Start Match / Take Seat Controls */}
             <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
               {isHost ? (
                 <div className="space-y-2.5">
@@ -355,6 +377,20 @@ export function RoomLobbyView() {
                     </p>
                   )}
                 </div>
+              ) : isSpectator ? (
+                <button
+                  type="button"
+                  disabled={emptySeatCount <= 0}
+                  onClick={() => void takeSeat()}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span>
+                    {emptySeatCount > 0
+                      ? "Take Open Seat"
+                      : "Table Full (Spectating)"}
+                  </span>
+                </button>
               ) : (
                 <button
                   type="button"
@@ -374,43 +410,142 @@ export function RoomLobbyView() {
             </div>
           </section>
 
-          {/* Game Preset Switcher */}
-          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-            <label
-              htmlFor="lobby-preset-select"
-              className="block font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]"
-            >
-              Active Game Mode
-            </label>
-            {isHost ? (
-              <select
-                id="lobby-preset-select"
-                value={room.presetId}
-                onChange={(e) => void changePreset(e.target.value)}
-                className="mt-2.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm font-medium text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
-              >
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.minPlayers}–{p.maxPlayers} players)
-                  </option>
+          {/* Spectators Gallery */}
+          {(room.spectators.length > 0 || isSpectator) && (
+            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+                  <Eye className="h-4 w-4 text-[var(--accent-primary)]" />
+                  <span>Spectators ({room.spectators.length})</span>
+                </h2>
+                {isSpectator && emptySeatCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void takeSeat()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/20"
+                  >
+                    <UserPlus className="h-3 w-3" />
+                    <span>Take Seat</span>
+                  </button>
+                )}
+              </div>
+              <ul className="mt-3 flex flex-wrap gap-2">
+                {room.spectators.map((spec) => (
+                  <li
+                    key={spec.playerId}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        spec.isConnected
+                          ? "bg-[var(--status-success)]"
+                          : "bg-[var(--status-danger)]"
+                      }`}
+                    />
+                    <span>{spec.displayName}</span>
+                    {spec.playerId === session.playerId && (
+                      <span className="text-[10px] text-[var(--text-muted)]">
+                        (You)
+                      </span>
+                    )}
+                  </li>
                 ))}
-              </select>
-            ) : (
-              <p className="mt-1.5 text-sm text-[var(--text-muted)]">
-                {room.presetName} ({room.minPlayers}–{room.maxPlayers} players)
-              </p>
-            )}
+              </ul>
+            </section>
+          )}
+
+          {/* Game Preset & Turn Timer */}
+          <section className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <div>
+              <label
+                htmlFor="lobby-preset-select"
+                className="block font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]"
+              >
+                Active Game Mode
+              </label>
+              {isHost ? (
+                <select
+                  id="lobby-preset-select"
+                  value={room.presetId}
+                  onChange={(e) => void changePreset(e.target.value)}
+                  className="mt-2.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm font-medium text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                >
+                  {presets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.minPlayers}–{p.maxPlayers} players)
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="mt-1.5 text-sm text-[var(--text-muted)]">
+                  {room.presetName} ({room.minPlayers}–{room.maxPlayers} players)
+                </p>
+              )}
+            </div>
+
+            <div className="border-t border-[var(--border-subtle)] pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-primary)]">
+                  <Clock className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                  <span>Turn Timer</span>
+                </span>
+                {isHost ? (
+                  <div
+                    className="inline-flex gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
+                    role="group"
+                    aria-label="Lobby turn timer"
+                  >
+                    {TURN_TIMER_OPTIONS.map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        aria-pressed={room.turnTimerSeconds === opt}
+                        onClick={() => void setTurnTimer(opt)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                          room.turnTimerSeconds === opt
+                            ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt === 0 ? "Off" : `${opt}s`}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                    {room.turnTimerSeconds === 0
+                      ? "Off"
+                      : `${room.turnTimerSeconds}s`}
+                  </span>
+                )}
+              </div>
+            </div>
           </section>
         </div>
 
-        {/* Right: Dynamic House Rules */}
-        <div className="lg:col-span-7">
+        {/* Right: Dynamic House Rules & Room Chat */}
+        <div className="space-y-5 lg:col-span-7">
           <HouseRulesPanel
             definitions={room.houseRuleDefinitions}
             appliedValues={room.houseRulesApplied}
             isHost={isHost}
             onUpdateRule={handleUpdateRule}
           />
+
+          <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <div className="mb-3 flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-[var(--accent-primary)]" />
+              <h2 className="font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+                Room Chat
+              </h2>
+            </div>
+            <RoomChatPanel
+              messages={chatMessages}
+              viewerPlayerId={session.playerId}
+              onSend={sendChatMessage}
+              compact
+            />
+          </section>
         </div>
       </div>
     </main>

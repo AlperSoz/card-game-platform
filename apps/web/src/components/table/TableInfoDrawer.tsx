@@ -3,7 +3,10 @@ import type {
   GameDefinition,
   PlayerViewState
 } from "@talo/engine";
-import type { RoomSnapshot } from "@talo/protocol";
+import type {
+  ChatMessage,
+  RoomSnapshot
+} from "@talo/protocol";
 import {
   BookOpen,
   Coins,
@@ -11,6 +14,7 @@ import {
   Info,
   Keyboard,
   Layers,
+  MessageSquare,
   ScrollText,
   Trophy,
   X
@@ -21,8 +25,9 @@ import {
   formatActivityLogEntry,
   type ActivityLogTone
 } from "../../lib/hand-utils.js";
+import { RoomChatPanel } from "../social/RoomChatPanel.js";
 
-export type TableInfoTab = "log" | "rules" | "shortcuts";
+export type TableInfoTab = "chat" | "log" | "rules" | "shortcuts";
 
 interface TableInfoDrawerProps {
   activeTab: TableInfoTab | null;
@@ -32,6 +37,10 @@ interface TableInfoDrawerProps {
   definition: GameDefinition | null;
   room: RoomSnapshot | null;
   recentEvents: readonly EngineEvent[];
+  chatMessages?: readonly ChatMessage[] | undefined;
+  unreadChatCount?: number | undefined;
+  viewerPlayerId?: string | null | undefined;
+  onSendChat?: ((text: string) => Promise<boolean> | boolean) | undefined;
 }
 
 const POKER_HAND_RANKINGS = [
@@ -96,7 +105,11 @@ export function TableInfoDrawer({
   state,
   definition,
   room,
-  recentEvents
+  recentEvents,
+  chatMessages = [],
+  unreadChatCount = 0,
+  viewerPlayerId = state.viewerPlayerId,
+  onSendChat
 }: TableInfoDrawerProps) {
   useEffect(() => {
     if (!activeTab) return;
@@ -160,7 +173,7 @@ export function TableInfoDrawer({
                   {state.presetName}
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  Activity feed, rules guide &amp; keyboard shortcuts
+                  Chat, activity feed, rules guide &amp; keyboard shortcuts
                 </p>
               </div>
               <button
@@ -173,20 +186,22 @@ export function TableInfoDrawer({
               </button>
             </div>
 
-            {/* 3 Tabs */}
+            {/* 4 Tabs */}
             <div
-              className="grid grid-cols-3 gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-2"
+              className="grid grid-cols-4 gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-2"
               role="tablist"
               aria-label="Table info tabs"
             >
               {(
                 [
+                  { id: "chat", label: "Chat", Icon: MessageSquare },
                   { id: "log", label: "Activity Log", Icon: ScrollText },
                   { id: "rules", label: "Rules & Guide", Icon: BookOpen },
                   { id: "shortcuts", label: "Shortcuts", Icon: Keyboard }
                 ] as const
               ).map(({ id, label, Icon }) => {
                 const active = activeTab === id;
+                const showUnread = id === "chat" && unreadChatCount > 0 && !active;
                 return (
                   <button
                     key={id}
@@ -194,14 +209,19 @@ export function TableInfoDrawer({
                     role="tab"
                     aria-selected={active}
                     onClick={() => onChangeTab(id)}
-                    className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+                    className={`inline-flex items-center justify-center gap-1 rounded-lg px-1.5 py-2 text-[11px] font-semibold transition ${
                       active
                         ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
                         : "text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{label}</span>
+                    {showUnread && (
+                      <span className="shrink-0 rounded-full bg-[var(--status-danger)] px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white">
+                        {unreadChatCount > 9 ? "9+" : unreadChatCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -209,6 +229,14 @@ export function TableInfoDrawer({
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto px-5 py-4">
+              {activeTab === "chat" && (
+                <RoomChatPanel
+                  messages={chatMessages}
+                  viewerPlayerId={viewerPlayerId}
+                  onSend={onSendChat ?? (() => false)}
+                />
+              )}
+
               {activeTab === "log" && (
                 <div className="space-y-2">
                   {logEntries.length === 0 ? (
@@ -457,6 +485,7 @@ export function TableInfoDrawer({
                       Global Table Controls
                     </h3>
                     <ShortcutRow keys="M" action="Mute / Unmute Audio" />
+                    <ShortcutRow keys="T" action="Toggle Table Chat" />
                     <ShortcutRow keys="L" action="Toggle Activity Log" />
                     <ShortcutRow keys="?" action="Open Keyboard Shortcuts" />
                     <ShortcutRow keys="Esc" action="Close Drawer / Clear Selection" />

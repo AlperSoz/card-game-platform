@@ -1,6 +1,8 @@
 import {
   BookOpen,
   DoorOpen,
+  Eye,
+  MessageSquare,
   Palette,
   RotateCcw,
   RotateCw,
@@ -10,6 +12,11 @@ import {
 import { motion } from "motion/react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { SoundControl } from "../components/layout/SoundControl.js";
+import {
+  getQuickReactionLabel,
+  QuickReactionsBar
+} from "../components/social/QuickReactionsBar.js";
+import { TurnTimerBadge } from "../components/social/TurnTimerBadge.js";
 import { ActionBar } from "../components/table/ActionBar.js";
 import { CardExchangePanel } from "../components/table/CardExchangePanel.js";
 import { CenterPile } from "../components/table/CenterPile.js";
@@ -72,6 +79,10 @@ export function MatchTableView() {
   const playtestOrigin = useAppStore((s) => s.playtestOrigin);
   const builderSession = useAppStore((s) => s.builderSession);
   const isThemeDrawerOpen = useAppStore((s) => s.isThemeDrawerOpen);
+  const chatMessages = useAppStore((s) => s.chatMessages);
+  const unreadChatCount = useAppStore((s) => s.unreadChatCount);
+  const activeReactions = useAppStore((s) => s.activeReactions);
+  const activeTurnDeadline = useAppStore((s) => s.activeTurnDeadline);
 
   const toggleCardSelection = useAppStore((s) => s.toggleCardSelection);
   const setSelectedCardIds = useAppStore((s) => s.setSelectedCardIds);
@@ -85,12 +96,23 @@ export function MatchTableView() {
   );
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
   const toggleSoundMuted = useAppStore((s) => s.toggleSoundMuted);
+  const setChatOpen = useAppStore((s) => s.setChatOpen);
+  const sendChatMessage = useAppStore((s) => s.sendChatMessage);
+  const sendReaction = useAppStore((s) => s.sendReaction);
 
   const [wildPickerTarget, setWildPickerTarget] = useState<
     "color" | "suit" | null
   >(null);
   const [tableInfoTab, setTableInfoTab] = useState<TableInfoTab | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+
+  useEffect(() => {
+    setChatOpen(tableInfoTab === "chat");
+  }, [tableInfoTab, setChatOpen]);
+
+  useEffect(() => {
+    return () => setChatOpen(false);
+  }, [setChatOpen]);
 
   const displayState = matchState ?? postMatchResult?.finalState ?? null;
   const definition = displayState
@@ -159,6 +181,20 @@ export function MatchTableView() {
   }, [showLeaveConfirm]);
 
   const isCasinoMode = Boolean(displayState?.casino);
+  const isSpectator = Boolean(
+    displayState &&
+      !displayState.players.some(
+        (p) => p.playerId === displayState.viewerPlayerId
+      )
+  );
+  const spectatorReactions = useMemo(() => {
+    if (!displayState) return [];
+    const seatedIds = new Set(displayState.players.map((p) => p.playerId));
+    return Object.values(activeReactions).filter(
+      (rx) => !seatedIds.has(rx.senderPlayerId)
+    );
+  }, [activeReactions, displayState]);
+
   const isAnyModalOpen =
     showLeaveConfirm ||
     isThemeDrawerOpen ||
@@ -168,6 +204,7 @@ export function MatchTableView() {
 
   const isViewerTurn = Boolean(
     displayState &&
+      !isSpectator &&
       displayState.phase === "playing" &&
       displayState.currentTurnPlayerId === displayState.viewerPlayerId
   );
@@ -202,6 +239,8 @@ export function MatchTableView() {
       wildPickerTarget !== null ||
       postMatchResult !== null,
     onToggleMute: toggleSoundMuted,
+    onToggleChat: () =>
+      setTableInfoTab((cur) => (cur === "chat" ? null : "chat")),
     onToggleLog: () =>
       setTableInfoTab((cur) => (cur === "log" ? null : "log")),
     onToggleShortcuts: () =>
@@ -214,7 +253,7 @@ export function MatchTableView() {
       }
     },
     onConfirm:
-      !isCasinoMode && tableInfoTab === null && displayState
+      !isCasinoMode && !isSpectator && tableInfoTab === null && displayState
         ? () => {
             if (isSubmittingIntent) return;
             if (displayState.phase === "card_exchange") {
@@ -240,7 +279,7 @@ export function MatchTableView() {
           }
         : undefined,
     onKey:
-      !isCasinoMode && tableInfoTab === null && displayState
+      !isCasinoMode && !isSpectator && tableInfoTab === null && displayState
         ? (lower) => {
             if (lower === "s") {
               const idx = SORT_CYCLE.indexOf(handSortMode);
@@ -305,6 +344,10 @@ export function MatchTableView() {
   };
 
   const handleLeaveClick = () => {
+    if (isSpectator) {
+      void leaveRoom();
+      return;
+    }
     if (matchState && !postMatchResult) {
       setShowLeaveConfirm(true);
     } else {
@@ -348,10 +391,43 @@ export function MatchTableView() {
               </span>
             </span>
           )}
+          {isSpectator && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--status-success)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
+              Spectating Live
+            </span>
+          )}
+          {(isSpectator || (room?.spectators.length ?? 0) > 0) && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)]"
+              title="Spectators watching"
+            >
+              <Eye className="h-3 w-3 text-[var(--accent-primary)]" />
+              {room?.spectators.length ?? 0}
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <QuickReactionsBar compact onSend={sendReaction} />
           <SoundControl compact />
+
+          <button
+            type="button"
+            onClick={() =>
+              setTableInfoTab((cur) => (cur === "chat" ? null : "chat"))
+            }
+            aria-label="Table Chat"
+            className="relative inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
+          >
+            <MessageSquare className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="hidden sm:inline">Chat</span>
+            {unreadChatCount > 0 && (
+              <span className="rounded-full bg-[var(--status-danger)] px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white">
+                {unreadChatCount > 9 ? "9+" : unreadChatCount}
+              </span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -403,6 +479,29 @@ export function MatchTableView() {
         </div>
       </div>
 
+      {/* Floating reactions from spectators */}
+      {spectatorReactions.length > 0 && (
+        <div
+          className="pointer-events-none fixed left-1/2 top-28 z-30 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5"
+          aria-live="polite"
+        >
+          {spectatorReactions.map((rx) => (
+            <motion.span
+              key={rx.id}
+              initial={{ opacity: 0, y: 8, scale: 0.85 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-primary)]/50 bg-[var(--bg-surface)]/95 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-hover)] shadow-xl"
+            >
+              <Eye className="h-3 w-3 text-[var(--accent-primary)]" />
+              <span className="text-[var(--text-muted)]">
+                {rx.senderDisplayName}:
+              </span>
+              <span>{getQuickReactionLabel(rx.reactionId)}</span>
+            </motion.span>
+          ))}
+        </div>
+      )}
+
       {/* Mode-Specific Table Arena */}
       {displayState.casino?.mode === "blackjack_table" ? (
         <Suspense fallback={<TableLoadingFallback />}>
@@ -411,7 +510,10 @@ export function MatchTableView() {
             room={room}
             definition={definition}
             isSubmitting={isSubmittingIntent}
-            shortcutsEnabled={!isAnyModalOpen}
+            shortcutsEnabled={!isAnyModalOpen && !isSpectator}
+            isSpectator={isSpectator}
+            turnDeadline={activeTurnDeadline}
+            activeReactions={activeReactions}
             onSubmitIntent={submitIntent}
           />
         </Suspense>
@@ -421,7 +523,10 @@ export function MatchTableView() {
             state={displayState}
             room={room}
             isSubmitting={isSubmittingIntent}
-            shortcutsEnabled={!isAnyModalOpen}
+            shortcutsEnabled={!isAnyModalOpen && !isSpectator}
+            isSpectator={isSpectator}
+            turnDeadline={activeTurnDeadline}
+            activeReactions={activeReactions}
             onSubmitIntent={submitIntent}
           />
         </Suspense>
@@ -441,13 +546,15 @@ export function MatchTableView() {
                     isCurrentTurn={displayState.currentTurnPlayerId === opp.playerId}
                     isConnected={isPlayerConnected(opp.playerId)}
                     isBot={lobbyPlayer?.isBot ?? false}
+                    turnDeadline={activeTurnDeadline}
+                    reaction={activeReactions[opp.playerId]}
                   />
                 );
               })}
             </div>
 
             <div className="table-felt table-felt-rim relative mx-auto flex min-h-[210px] w-full max-w-4xl items-center justify-center rounded-[48px] px-4 py-5 sm:min-h-[240px] sm:rounded-[96px]">
-              {displayState.phase === "card_exchange" ? (
+              {!isSpectator && displayState.phase === "card_exchange" ? (
                 <CardExchangePanel
                   state={displayState}
                   selectedCardIds={selectedCardIds}
@@ -472,35 +579,66 @@ export function MatchTableView() {
             </div>
           </div>
 
-          {/* Bottom Action Bar + Arched Player Hand */}
-          <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-2">
-            {displayState.phase === "playing" && (
-              <div className="w-full max-w-3xl">
-                <ActionBar
-                  state={displayState}
-                  definition={definition}
-                  selectedCount={selectedCardIds.length}
-                  isSubmitting={isSubmittingIntent}
-                  onPlay={handlePlayClick}
-                  onPass={() => void submitIntent({ type: "pass" })}
-                  onDraw={() => void submitIntent({ type: "draw_card" })}
-                />
+          {/* Bottom Action Bar + Arched Player Hand (or Spectator Bar) */}
+          {isSpectator ? (
+            <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--status-success)]/35 bg-[var(--bg-surface)]/95 px-4 py-3 text-xs shadow-xl">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--status-success)]">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
+                  Spectating Live
+                </span>
+                <span className="text-[var(--text-muted)]">
+                  Read-only live table · {displayState.players.length} players
+                </span>
               </div>
-            )}
+              <div className="flex items-center gap-2">
+                {displayState.currentTurnPlayerId && (
+                  <span className="text-[var(--text-muted)]">
+                    Turn:{" "}
+                    <strong className="text-[var(--text-primary)]">
+                      {displayState.players.find(
+                        (p) => p.playerId === displayState.currentTurnPlayerId
+                      )?.displayName ?? "Player"}
+                    </strong>
+                  </span>
+                )}
+                {activeTurnDeadline && (
+                  <TurnTimerBadge deadline={activeTurnDeadline} />
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-2">
+              {displayState.phase === "playing" && (
+                <div className="w-full max-w-3xl">
+                  <ActionBar
+                    state={displayState}
+                    definition={definition}
+                    selectedCount={selectedCardIds.length}
+                    isSubmitting={isSubmittingIntent}
+                    turnDeadline={activeTurnDeadline}
+                    viewerReaction={activeReactions[displayState.viewerPlayerId]}
+                    onPlay={handlePlayClick}
+                    onPass={() => void submitIntent({ type: "pass" })}
+                    onDraw={() => void submitIntent({ type: "draw_card" })}
+                  />
+                </div>
+              )}
 
-            <PlayerHand
-              cards={sortedHand}
-              selectedCardIds={selectedCardIds}
-              sortMode={handSortMode}
-              colorOnly={isColorOnly}
-              openingRequiredCardId={openingRequiredCardId}
-              highlightedCardIds={exchangeHighestIds}
-              highlightBadge="Highest"
-              onToggleCard={toggleCardSelection}
-              onClearSelection={clearSelectedCards}
-              onChangeSortMode={setHandSortMode}
-            />
-          </div>
+              <PlayerHand
+                cards={sortedHand}
+                selectedCardIds={selectedCardIds}
+                sortMode={handSortMode}
+                colorOnly={isColorOnly}
+                openingRequiredCardId={openingRequiredCardId}
+                highlightedCardIds={exchangeHighestIds}
+                highlightBadge="Highest"
+                onToggleCard={toggleCardSelection}
+                onClearSelection={clearSelectedCards}
+                onChangeSortMode={setHandSortMode}
+              />
+            </div>
+          )}
         </>
       )}
 
@@ -513,6 +651,10 @@ export function MatchTableView() {
           definition={definition}
           room={room}
           recentEvents={recentEvents}
+          chatMessages={chatMessages}
+          unreadChatCount={unreadChatCount}
+          viewerPlayerId={displayState.viewerPlayerId}
+          onSendChat={sendChatMessage}
         />
       </Suspense>
 

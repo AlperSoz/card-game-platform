@@ -1,11 +1,16 @@
 import type { PublicPlayerView } from "@talo/engine";
+import type { TableReaction, TurnDeadline } from "@talo/protocol";
 import { Award, Ban, Bot, WifiOff } from "lucide-react";
+import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
+import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 
 interface OpponentSeatProps {
   player: PublicPlayerView;
   isCurrentTurn: boolean;
   isConnected: boolean;
   isBot?: boolean | undefined;
+  turnDeadline?: TurnDeadline | null | undefined;
+  reaction?: TableReaction | null | undefined;
 }
 
 export function getDisplayInitials(displayName: string): string {
@@ -23,9 +28,15 @@ export function OpponentSeat({
   player,
   isCurrentTurn,
   isConnected,
-  isBot = false
+  isBot = false,
+  turnDeadline = null,
+  reaction = null
 }: OpponentSeatProps) {
   const initials = getDisplayInitials(player.displayName);
+  const activeDeadline =
+    turnDeadline && turnDeadline.playerId === player.playerId
+      ? turnDeadline
+      : null;
 
   return (
     <div
@@ -35,6 +46,7 @@ export function OpponentSeat({
           : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/92"
       }`}
     >
+      <SeatReactionBubble reaction={reaction} />
       {/* Avatar with active turn ring */}
       <div
         className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
@@ -105,7 +117,7 @@ export function OpponentSeat({
         </div>
 
         {/* Fixed-height status line so "Thinking..." never shifts seat height */}
-        <div className="mt-0.5 flex h-4 items-center">
+        <div className="mt-0.5 flex h-4 items-center justify-between gap-1.5">
           {isBot && isCurrentTurn ? (
             <span className="animate-pulse text-[10px] font-medium text-[var(--accent-hover)]">
               Thinking…
@@ -118,6 +130,9 @@ export function OpponentSeat({
             <span className="text-[10px] text-transparent" aria-hidden="true">
               &nbsp;
             </span>
+          )}
+          {activeDeadline && (
+            <TurnTimerBadge deadline={activeDeadline} compact />
           )}
         </div>
       </div>

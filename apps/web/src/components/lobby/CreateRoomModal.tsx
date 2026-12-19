@@ -1,7 +1,12 @@
-import { Bot, Globe, Lock, Minus, Plus, X } from "lucide-react";
+import { Bot, Clock, Globe, Lock, Minus, Plus, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { BotDifficulty, RoomVisibility } from "@talo/protocol";
+import {
+  TURN_TIMER_OPTIONS,
+  type BotDifficulty,
+  type RoomVisibility,
+  type TurnTimerSeconds
+} from "@talo/protocol";
 import { useAppStore } from "../../store/useAppStore.js";
 
 interface CreateRoomModalProps {
@@ -25,11 +30,14 @@ export function CreateRoomModal({
   const [visibility, setVisibility] = useState<RoomVisibility>("public");
   const [botCount, setBotCount] = useState(0);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("standard");
+  const [turnTimerSeconds, setTurnTimerSeconds] =
+    useState<TurnTimerSeconds>(30);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const selectedPreset = presets.find((p) => p.id === presetId);
   const maxBots = Math.max(0, (selectedPreset?.maxPlayers ?? 6) - 1);
   const wasOpenRef = useRef(false);
+  const hasEditedTimerRef = useRef(false);
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
@@ -37,14 +45,22 @@ export function CreateRoomModal({
     if (!isOpen || wasOpen) return;
 
     setName(session ? `${session.displayName}'s Table` : "Card Table");
+    setVisibility("public");
     setBotCount(0);
     setBotDifficulty("standard");
+    setTurnTimerSeconds(30);
+    hasEditedTimerRef.current = false;
     if (initialPresetId && presets.some((p) => p.id === initialPresetId)) {
       setPresetId(initialPresetId);
     } else if (presets[0]) {
       setPresetId(presets[0].id);
     }
   }, [isOpen, initialPresetId, session, presets]);
+
+  useEffect(() => {
+    if (hasEditedTimerRef.current) return;
+    setTurnTimerSeconds(visibility === "public" && botCount === 0 ? 30 : 0);
+  }, [visibility, botCount]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -75,12 +91,14 @@ export function CreateRoomModal({
             presetId,
             visibility,
             botCount,
-            botDifficulty
+            botDifficulty,
+            turnTimerSeconds
           }
         : {
             name: trimmed,
             presetId,
-            visibility
+            visibility,
+            turnTimerSeconds
           }
     );
     setIsSubmitting(false);
@@ -269,6 +287,47 @@ export function CreateRoomModal({
                     }`}
                   >
                     {diff}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-[var(--accent-primary)]" />
+                <div>
+                  <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                    Turn Timer
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    Auto-acts if a seated player goes AFK
+                  </span>
+                </div>
+              </div>
+
+              <div
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
+                role="group"
+                aria-label="Turn timer duration"
+              >
+                {TURN_TIMER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    aria-pressed={turnTimerSeconds === opt}
+                    onClick={() => {
+                      hasEditedTimerRef.current = true;
+                      setTurnTimerSeconds(opt);
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      turnTimerSeconds === opt
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt === 0 ? "Off" : `${opt}s`}
                   </button>
                 ))}
               </div>

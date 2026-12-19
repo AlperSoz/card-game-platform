@@ -6,9 +6,12 @@ import {
   LobbyKickPayloadSchema,
   LobbyRemoveBotPayloadSchema,
   LobbySetReadyPayloadSchema,
+  LobbySetTurnTimerPayloadSchema,
   LobbyStartMatchPayloadSchema,
   LobbyUpdateHouseRulesPayloadSchema,
   MatchIntentPayloadSchema,
+  RoomChatSendPayloadSchema,
+  RoomReactionSendPayloadSchema,
   SessionIdentifyPayloadSchema,
   SocketAuthHandshakeSchema,
   type AckResult,
@@ -16,8 +19,10 @@ import {
   type ClientToServerEvents,
   type GuestSession,
   type ProtocolError,
+  type QuickReactionId,
   type ServerToClientEvents,
-  type SessionReadyEvent
+  type SessionReadyEvent,
+  type TurnTimerSeconds
 } from "@talo/protocol";
 import type { DefaultEventsMap, Server, Socket } from "socket.io";
 import { ZodError, type ZodTypeAny } from "zod";
@@ -180,6 +185,28 @@ export function registerSocketHandlers(
           disconnectedPlayerId
         });
       }
+    },
+    onTurnTimerUpdated(roomId, matchId, deadline) {
+      io.to(roomChannel(roomId)).emit("match:turn_timer", {
+        roomId,
+        matchId,
+        deadline
+      });
+    },
+    onAfkAutoAction(roomId, matchId, playerId, displayName, actionSummary) {
+      io.to(roomChannel(roomId)).emit("match:afk_auto_action", {
+        roomId,
+        matchId,
+        playerId,
+        displayName,
+        actionSummary
+      });
+    },
+    onChatMessage(roomId, message) {
+      io.to(roomChannel(roomId)).emit("room:chat_message", { message });
+    },
+    onTableReaction(roomId, reaction) {
+      io.to(roomChannel(roomId)).emit("room:reaction", { reaction });
     }
   });
 
@@ -229,7 +256,8 @@ export function registerSocketHandlers(
       session,
       activeRoomId: restored.roomId,
       room: restored.room,
-      matchState: restored.matchState
+      matchState: restored.matchState,
+      chatMessages: restored.chatMessages
     };
 
     socket.emit("session:ready", readyPayload);
@@ -245,6 +273,13 @@ export function registerSocketHandlers(
         state: restored.matchState,
         events: []
       });
+      if (restored.room.activeTurnDeadline) {
+        socket.emit("match:turn_timer", {
+          roomId: restored.roomId,
+          matchId: restored.room.activeMatchId,
+          deadline: restored.room.activeTurnDeadline
+        });
+      }
     }
 
     return readyPayload;
@@ -298,6 +333,7 @@ export function registerSocketHandlers(
         houseRuleOverrides?: Record<string, boolean | number | string> | undefined;
         botCount?: number | undefined;
         botDifficulty?: BotDifficulty | undefined;
+        turnTimerSeconds?: TurnTimerSeconds | undefined;
       }>(LobbyCreatePayloadSchema, rawPayload, socket, ack);
       if (!payload) return;
 
@@ -320,6 +356,7 @@ export function registerSocketHandlers(
       const payload = parsePayload<{
         roomId?: string | undefined;
         inviteCode?: string | undefined;
+        asSpectator?: boolean | undefined;
       }>(LobbyJoinPayloadSchema, rawPayload, socket, ack);
       if (!payload) return;
 
@@ -330,8 +367,28 @@ export function registerSocketHandlers(
       }
 
       void socket.join(roomChannel(res.room.roomId));
+      if (res.matchState && res.room.activeMatchId) {
+        socket.emit("match:state", {
+          roomId: res.room.roomId,
+          matchId: res.room.activeMatchId,
+          state: res.matchState,
+          events: []
+        });
+        if (res.room.activeTurnDeadline) {
+          socket.emit("match:turn_timer", {
+            roomId: res.room.roomId,
+            matchId: res.room.activeMatchId,
+            deadline: res.room.activeTurnDeadline
+          });
+        }
+      }
       if (typeof ack === "function") {
-        ack({ ok: true, room: res.room });
+        ack({
+          ok: true,
+          room: res.room,
+          matchState: res.matchState,
+          chatMessages: res.chatMessages
+        });
       }
     });
 
@@ -348,6 +405,96 @@ export function registerSocketHandlers(
       void socket.leave(roomChannel(res.leftRoomId));
       if (typeof ack === "function") {
         ack({ ok: true });
+      }
+    });
+
+    socket.on("lobby:take_seat", (ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const res = roomManager.takeSeat(session.playerId);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:set_turn_timer", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ turnTimerSeconds: TurnTimerSeconds }>(
+        LobbySetTurnTimerPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.setTurnTimer(
+        session.playerId,
+        payload.turnTimerSeconds
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("room:chat_send", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ text: string }>(
+        RoomChatSendPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.sendChatMessage(session.playerId, payload.text);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, message: res.message });
+      }
+    });
+
+    socket.on("room:reaction_send", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ reactionId: QuickReactionId }>(
+        RoomReactionSendPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.sendReaction(
+        session.playerId,
+        payload.reactionId
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, reaction: res.reaction });
       }
     });
 

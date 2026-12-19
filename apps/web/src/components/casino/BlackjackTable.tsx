@@ -15,10 +15,17 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
-import type { ClientGameIntent, RoomSnapshot } from "@talo/protocol";
+import type {
+  ClientGameIntent,
+  RoomSnapshot,
+  TableReaction,
+  TurnDeadline
+} from "@talo/protocol";
 import { useTableShortcuts } from "../../hooks/useTableShortcuts.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
+import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
+import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 import { getDisplayInitials } from "../table/OpponentSeat.js";
 import { ChipBadge, ChipButton, formatChips } from "./ChipBadge.js";
 
@@ -28,6 +35,9 @@ interface BlackjackTableProps {
   definition: GameDefinition | null;
   isSubmitting: boolean;
   shortcutsEnabled?: boolean | undefined;
+  isSpectator?: boolean | undefined;
+  turnDeadline?: TurnDeadline | null | undefined;
+  activeReactions?: Readonly<Record<string, TableReaction>> | undefined;
   onSubmitIntent: (intent: ClientGameIntent) => Promise<boolean>;
 }
 
@@ -66,6 +76,9 @@ export function BlackjackTable({
   definition,
   isSubmitting,
   shortcutsEnabled = true,
+  isSpectator = false,
+  turnDeadline = null,
+  activeReactions = {},
   onSubmitIntent
 }: BlackjackTableProps) {
   const casino = state.casino;
@@ -150,7 +163,7 @@ export function BlackjackTable({
     state.phase === "hand_settlement" && (viewerSeat?.hasConfirmedNextHand ?? false);
 
   useTableShortcuts({
-    disabled: !shortcutsEnabled || isSubmitting,
+    disabled: !shortcutsEnabled || isSubmitting || isSpectator,
     onConfirm: () => {
       if (
         state.phase === "betting" &&
@@ -260,12 +273,13 @@ export function BlackjackTable({
               return (
                 <div
                   key={player.playerId}
-                  className={`flex min-w-[160px] flex-col items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 transition ${
+                  className={`relative flex min-w-[160px] flex-col items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 transition ${
                     isTurn
                       ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]/95 shadow-[0_0_20px_rgba(229,184,105,0.22)]"
                       : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/80"
                   }`}
                 >
+                  <SeatReactionBubble reaction={activeReactions[player.playerId]} />
                   <div className="flex w-full items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] font-bold text-[var(--text-primary)]">
@@ -312,7 +326,7 @@ export function BlackjackTable({
                   )}
 
                   {state.phase !== "hand_settlement" && (
-                    <div className="flex h-3 items-center">
+                    <div className="flex h-3.5 items-center gap-1.5">
                       {isTurn && lobbyPlayer?.isBot ? (
                         <span className="animate-pulse text-[10px] font-medium text-[var(--accent-hover)]">
                           Thinking…
@@ -322,6 +336,9 @@ export function BlackjackTable({
                           {seat.lastAction}
                         </span>
                       ) : null}
+                      {turnDeadline?.playerId === player.playerId && (
+                        <TurnTimerBadge deadline={turnDeadline} compact />
+                      )}
                     </div>
                   )}
                 </div>
@@ -353,7 +370,12 @@ export function BlackjackTable({
         )}
 
         {/* Viewer Hand(s) Zone */}
-        <div className="flex flex-col items-center gap-1.5">
+        {!isSpectator && (
+        <div className="relative flex flex-col items-center gap-1.5">
+          <SeatReactionBubble
+            reaction={activeReactions[state.viewerPlayerId]}
+            className="-top-4 right-0"
+          />
           {viewerHands.length > 0 ? (
             <div className="flex flex-wrap items-center justify-center gap-4">
               {viewerHands.map((hand, idx) => {
@@ -422,9 +444,36 @@ export function BlackjackTable({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Bottom Contextual Action / Betting Bar */}
+      {isSpectator ? (
+        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--status-success)]/35 bg-[var(--bg-surface)]/95 px-4 py-2.5 text-xs shadow-xl">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--status-success)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
+              Spectating Live
+            </span>
+            <span className="text-[var(--text-muted)]">
+              Limits {formatChips(minBet)}–{formatChips(bj.maxBet)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {state.currentTurnPlayerId && (
+              <span className="text-[var(--text-muted)]">
+                Turn:{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {state.players.find(
+                    (p) => p.playerId === state.currentTurnPlayerId
+                  )?.displayName ?? "Player"}
+                </strong>
+              </span>
+            )}
+            {turnDeadline && <TurnTimerBadge deadline={turnDeadline} />}
+          </div>
+        </div>
+      ) : (
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 py-2.5 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
           <div className="flex items-center gap-2.5">
@@ -437,6 +486,9 @@ export function BlackjackTable({
             <span className="text-xs text-[var(--text-muted)]">
               Limits {formatChips(minBet)}–{formatChips(bj.maxBet)}
             </span>
+            {turnDeadline?.playerId === state.viewerPlayerId && (
+              <TurnTimerBadge deadline={turnDeadline} variant="bar" />
+            )}
           </div>
           <span className="text-xs font-medium text-[var(--text-muted)]">
             {bjRules?.dealerHitsSoft17
@@ -620,6 +672,7 @@ export function BlackjackTable({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

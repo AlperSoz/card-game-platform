@@ -2,6 +2,7 @@ import { MURLAN_PRESET } from "@talo/engine";
 import { describe, expect, it } from "vitest";
 import {
   BotDifficultySchema,
+  ChatMessageSchema,
   ClientGameIntentSchema,
   CreateGuestSessionRequestSchema,
   LobbyAddBotPayloadSchema,
@@ -9,8 +10,19 @@ import {
   LobbyJoinPayloadSchema,
   LobbyPlayerSchema,
   LobbyRemoveBotPayloadSchema,
+  LobbySetTurnTimerPayloadSchema,
   PresetRecordSchema,
-  SessionIdentifyPayloadSchema
+  PublicLobbySummarySchema,
+  QuickReactionIdSchema,
+  RoomChatSendPayloadSchema,
+  RoomReactionSendPayloadSchema,
+  RoomSnapshotSchema,
+  SessionIdentifyPayloadSchema,
+  SpectatorSchema,
+  TableReactionSchema,
+  TURN_TIMER_OPTIONS,
+  TurnDeadlineSchema,
+  TurnTimerSecondsSchema
 } from "../src/index.js";
 
 describe("@talo/protocol schemas", () => {
@@ -152,5 +164,123 @@ describe("@talo/protocol schemas", () => {
     expect(LobbyRemoveBotPayloadSchema.safeParse({ botPlayerId: "" }).success).toBe(
       false
     );
+  });
+
+  it("validates Phase 9 turn timers, spectators, chat, reactions, and backwards-compatible defaults", () => {
+    expect(TURN_TIMER_OPTIONS).toEqual([0, 20, 30, 45]);
+    expect(TurnTimerSecondsSchema.parse(0)).toBe(0);
+    expect(TurnTimerSecondsSchema.parse(20)).toBe(20);
+    expect(TurnTimerSecondsSchema.parse(30)).toBe(30);
+    expect(TurnTimerSecondsSchema.parse(45)).toBe(45);
+    expect(TurnTimerSecondsSchema.safeParse(15).success).toBe(false);
+
+    const spectator = SpectatorSchema.parse({
+      playerId: "spec_1",
+      displayName: "  Watcher  ",
+      isConnected: true,
+      joinedAt: "2026-12-19T12:00:00.000Z"
+    });
+    expect(spectator.displayName).toBe("Watcher");
+
+    const deadline = TurnDeadlineSchema.parse({
+      playerId: "p1",
+      startedAt: "2026-12-19T12:00:00.000Z",
+      expiresAt: "2026-12-19T12:00:30.000Z",
+      durationSeconds: 30
+    });
+    expect(deadline.durationSeconds).toBe(30);
+
+    expect(QuickReactionIdSchema.parse("bomb")).toBe("bomb");
+    expect(QuickReactionIdSchema.safeParse("angry").success).toBe(false);
+
+    const chatMsg = ChatMessageSchema.parse({
+      id: "msg_1",
+      roomId: "room_1",
+      senderPlayerId: "p1",
+      senderDisplayName: "Alper",
+      isSpectator: false,
+      text: "  Good game!  ",
+      createdAt: "2026-12-19T12:00:00.000Z"
+    });
+    expect(chatMsg.text).toBe("Good game!");
+    expect(
+      ChatMessageSchema.safeParse({
+        ...chatMsg,
+        text: "   "
+      }).success
+    ).toBe(false);
+    expect(
+      ChatMessageSchema.safeParse({
+        ...chatMsg,
+        text: "x".repeat(241)
+      }).success
+    ).toBe(false);
+
+    const reaction = TableReactionSchema.parse({
+      id: "rx_1",
+      roomId: "room_1",
+      senderPlayerId: "spec_1",
+      senderDisplayName: "Watcher",
+      isSpectator: true,
+      reactionId: "fire",
+      createdAt: "2026-12-19T12:00:00.000Z"
+    });
+    expect(reaction.isSpectator).toBe(true);
+
+    expect(
+      LobbySetTurnTimerPayloadSchema.safeParse({ turnTimerSeconds: 20 }).success
+    ).toBe(true);
+    expect(
+      LobbySetTurnTimerPayloadSchema.safeParse({ turnTimerSeconds: 99 }).success
+    ).toBe(false);
+    expect(
+      RoomChatSendPayloadSchema.parse({ text: "  Nice bomb! " }).text
+    ).toBe("Nice bomb!");
+    expect(
+      RoomReactionSendPayloadSchema.safeParse({ reactionId: "gg" }).success
+    ).toBe(true);
+    expect(
+      RoomReactionSendPayloadSchema.safeParse({ reactionId: "nope" }).success
+    ).toBe(false);
+
+    const legacySummary = PublicLobbySummarySchema.parse({
+      roomId: "room_1",
+      name: "Classic Table",
+      presetId: "murlan",
+      presetName: "Murlan",
+      visibility: "public",
+      status: "in_match",
+      playerCount: 2,
+      minPlayers: 2,
+      maxPlayers: 6,
+      hostDisplayName: "Alper",
+      createdAt: "2026-12-19T12:00:00.000Z"
+    });
+    expect(legacySummary.spectatorCount).toBe(0);
+    expect(legacySummary.turnTimerSeconds).toBe(0);
+
+    const legacySnapshot = RoomSnapshotSchema.parse({
+      roomId: "room_1",
+      inviteCode: "ABC234",
+      name: "Classic Table",
+      visibility: "public",
+      status: "lobby",
+      hostPlayerId: "p1",
+      presetId: "murlan",
+      presetName: "Murlan",
+      presetVersion: "1.0.0",
+      minPlayers: 2,
+      maxPlayers: 6,
+      houseRuleDefinitions: MURLAN_PRESET.houseRules,
+      houseRuleOverrides: {},
+      houseRulesApplied: {},
+      players: [],
+      activeMatchId: null,
+      lastMatchResult: null,
+      createdAt: "2026-12-19T12:00:00.000Z"
+    });
+    expect(legacySnapshot.spectators).toEqual([]);
+    expect(legacySnapshot.turnTimerSeconds).toBe(0);
+    expect(legacySnapshot.activeTurnDeadline).toBeNull();
   });
 });

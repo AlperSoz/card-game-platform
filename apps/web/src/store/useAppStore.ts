@@ -7,14 +7,19 @@ import type {
 } from "@talo/engine";
 import type {
   BotDifficulty,
+  ChatMessage,
   ClientGameIntent,
   GuestSession,
   MatchResultRecord,
   PresetRecord,
   PresetSummary,
   PublicLobbySummary,
+  QuickReactionId,
   RoomSnapshot,
-  RoomVisibility
+  RoomVisibility,
+  TableReaction,
+  TurnDeadline,
+  TurnTimerSeconds
 } from "@talo/protocol";
 import { create } from "zustand";
 import {
@@ -43,9 +48,13 @@ import {
   emitLobbyLeave,
   emitLobbyRemoveBot,
   emitLobbySetReady,
+  emitLobbySetTurnTimer,
   emitLobbyStartMatch,
+  emitLobbyTakeSeat,
   emitLobbyUpdateHouseRules,
   emitMatchIntent,
+  emitRoomChatSend,
+  emitRoomReactionSend,
   extractErrorMessage,
   type TaloClientSocket
 } from "../lib/socket.js";
@@ -151,6 +160,18 @@ interface AppState {
   matchHistory: MatchResultRecord[];
   isLoadingHistory: boolean;
 
+  chatMessages: ChatMessage[];
+  unreadChatCount: number;
+  isChatOpen: boolean;
+  activeReactions: Record<string, TableReaction>;
+  activeTurnDeadline: TurnDeadline | null;
+
+  setChatOpen: (open: boolean) => void;
+  takeSeat: () => Promise<boolean>;
+  setTurnTimer: (seconds: TurnTimerSeconds) => Promise<void>;
+  sendChatMessage: (text: string) => Promise<boolean>;
+  sendReaction: (reactionId: QuickReactionId) => Promise<boolean>;
+
   setTableFelt: (feltId: TableFeltId) => void;
   setCardBack: (cardBackId: CardBackId) => void;
   setCardFace: (cardFaceId: CardFaceId) => void;
@@ -192,10 +213,12 @@ interface AppState {
     houseRuleOverrides?: Record<string, HouseRuleValue>;
     botCount?: number;
     botDifficulty?: BotDifficulty;
+    turnTimerSeconds?: TurnTimerSeconds;
   }) => Promise<boolean>;
   joinRoom: (input: {
     roomId?: string;
     inviteCode?: string;
+    asSpectator?: boolean;
   }) => Promise<boolean>;
   leaveRoom: () => Promise<void>;
   leaveRoomAndReturnToBuilder: () => Promise<void>;
@@ -237,6 +260,14 @@ interface AppState {
 
 let activeSocket: TaloClientSocket | null = null;
 let toastCounter = 0;
+const reactionTimers = new Map<string, number>();
+
+function clearAllReactionTimers(): void {
+  for (const timer of reactionTimers.values()) {
+    window.clearTimeout(timer);
+  }
+  reactionTimers.clear();
+}
 
 function nextToastId(): string {
   toastCounter += 1;
@@ -325,6 +356,9 @@ export const useAppStore = create<AppState>((set, get) => {
         room: payload.room,
         matchState: payload.matchState,
         activeMatchId: payload.room?.activeMatchId ?? null,
+        activeTurnDeadline: payload.room?.activeTurnDeadline ?? null,
+        chatMessages: payload.chatMessages ?? [],
+        unreadChatCount: 0,
         disconnectedPlayers: nextDisconnected,
         connectionStatus: "connected",
         isBootstrapping: false
@@ -395,18 +429,79 @@ export const useAppStore = create<AppState>((set, get) => {
     });
 
     socket.on("lobby:kicked", ({ reason }) => {
+      clearAllReactionTimers();
       set({
         room: null,
         matchState: null,
         activeMatchId: null,
         postMatchResult: null,
         selectedCardIds: [],
-        disconnectedPlayers: {}
+        disconnectedPlayers: {},
+        chatMessages: [],
+        unreadChatCount: 0,
+        isChatOpen: false,
+        activeReactions: {},
+        activeTurnDeadline: null
       });
       pushToast({
         tone: "warning",
         title: "Removed from room",
         message: reason
+      });
+    });
+
+    socket.on("room:chat_message", ({ message }) => {
+      const selfId = get().session?.playerId;
+      set((state) => {
+        if (state.chatMessages.some((m) => m.id === message.id)) {
+          return state;
+        }
+        const shouldIncrement =
+          !state.isChatOpen && message.senderPlayerId !== selfId;
+        return {
+          chatMessages: [...state.chatMessages.slice(-49), message],
+          unreadChatCount: shouldIncrement
+            ? state.unreadChatCount + 1
+            : state.unreadChatCount
+        };
+      });
+    });
+
+    socket.on("room:reaction", ({ reaction }) => {
+      const senderId = reaction.senderPlayerId;
+      const existingTimer = reactionTimers.get(senderId);
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      set((state) => ({
+        activeReactions: {
+          ...state.activeReactions,
+          [senderId]: reaction
+        }
+      }));
+      const timer = window.setTimeout(() => {
+        reactionTimers.delete(senderId);
+        set((state) => {
+          if (state.activeReactions[senderId]?.id !== reaction.id) {
+            return state;
+          }
+          const next = { ...state.activeReactions };
+          delete next[senderId];
+          return { activeReactions: next };
+        });
+      }, 2600);
+      reactionTimers.set(senderId, timer);
+    });
+
+    socket.on("match:turn_timer", ({ deadline }) => {
+      set({ activeTurnDeadline: deadline });
+    });
+
+    socket.on("match:afk_auto_action", ({ displayName, actionSummary }) => {
+      pushToast({
+        tone: "warning",
+        title: "Turn timer expired",
+        message: `${displayName} ${actionSummary}.`
       });
     });
 
@@ -453,14 +548,19 @@ export const useAppStore = create<AppState>((set, get) => {
       const viewerPlacement = matchResult.placements.find(
         (p) => p.playerId === finalState.viewerPlayerId
       );
-      playSoundEffect(
-        viewerPlacement?.placement === 1 ? "win" : "loss_fold",
-        get().sound
-      );
+      if (viewerPlacement) {
+        playSoundEffect(
+          viewerPlacement.placement === 1 ? "win" : "loss_fold",
+          get().sound
+        );
+      }
+      clearAllReactionTimers();
       set({
         postMatchResult: { matchResult, finalState },
         matchState: null,
         activeMatchId: null,
+        activeTurnDeadline: null,
+        activeReactions: {},
         selectedCardIds: [],
         isSubmittingIntent: false
       });
@@ -468,9 +568,12 @@ export const useAppStore = create<AppState>((set, get) => {
     });
 
     socket.on("match:aborted", ({ reason }) => {
+      clearAllReactionTimers();
       set({
         matchState: null,
         activeMatchId: null,
+        activeTurnDeadline: null,
+        activeReactions: {},
         postMatchResult: null,
         selectedCardIds: [],
         isSubmittingIntent: false
@@ -531,6 +634,84 @@ export const useAppStore = create<AppState>((set, get) => {
     sound: loadStoredSoundPreferences(),
     matchHistory: [],
     isLoadingHistory: false,
+
+    chatMessages: [],
+    unreadChatCount: 0,
+    isChatOpen: false,
+    activeReactions: {},
+    activeTurnDeadline: null,
+
+    setChatOpen(open) {
+      set((state) => ({
+        isChatOpen: open,
+        unreadChatCount: open ? 0 : state.unreadChatCount
+      }));
+    },
+
+    async takeSeat() {
+      if (!activeSocket) return false;
+      const res = await emitLobbyTakeSeat(activeSocket);
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Could not take seat",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      set({ room: res.room });
+      return true;
+    },
+
+    async setTurnTimer(seconds) {
+      if (!activeSocket) return;
+      const res = await emitLobbySetTurnTimer(activeSocket, {
+        turnTimerSeconds: seconds
+      });
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Timer update failed",
+          message: extractErrorMessage(res.error)
+        });
+      }
+    },
+
+    async sendChatMessage(text) {
+      if (!activeSocket) return false;
+      const trimmed = text.trim();
+      if (!trimmed) return false;
+      const res = await emitRoomChatSend(activeSocket, { text: trimmed });
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "warning",
+          title: "Message not sent",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      return true;
+    },
+
+    async sendReaction(reactionId) {
+      if (!activeSocket) return false;
+      const res = await emitRoomReactionSend(activeSocket, { reactionId });
+      if (!res.ok) {
+        if (res.error.code !== "RATE_LIMITED") {
+          playSoundEffect("error", get().sound);
+        }
+        pushToast({
+          tone: "warning",
+          title: "Reaction cooldown",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      return true;
+    },
 
     toggleSoundMuted() {
       const current = get().sound;
@@ -668,6 +849,7 @@ export const useAppStore = create<AppState>((set, get) => {
     signOut() {
       disconnectActiveSocket();
       clearStoredSession();
+      clearAllReactionTimers();
       set({
         session: null,
         connectionStatus: "disconnected",
@@ -677,7 +859,12 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: null,
         recentEvents: [],
         postMatchResult: null,
-        selectedCardIds: []
+        selectedCardIds: [],
+        chatMessages: [],
+        unreadChatCount: 0,
+        isChatOpen: false,
+        activeReactions: {},
+        activeTurnDeadline: null
       });
     },
 
@@ -981,6 +1168,7 @@ export const useAppStore = create<AppState>((set, get) => {
         houseRuleOverrides?: Record<string, HouseRuleValue>;
         botCount?: number;
         botDifficulty?: BotDifficulty;
+        turnTimerSeconds?: TurnTimerSeconds;
       } = {
         name: input.name,
         presetId: input.presetId,
@@ -995,6 +1183,9 @@ export const useAppStore = create<AppState>((set, get) => {
       if (input.botDifficulty !== undefined) {
         payload.botDifficulty = input.botDifficulty;
       }
+      if (input.turnTimerSeconds !== undefined) {
+        payload.turnTimerSeconds = input.turnTimerSeconds;
+      }
 
       const res = await emitLobbyCreate(activeSocket, payload);
       if (!res.ok) {
@@ -1007,12 +1198,17 @@ export const useAppStore = create<AppState>((set, get) => {
         return false;
       }
 
+      clearAllReactionTimers();
       set({
         room: res.room,
         postMatchResult: null,
         disconnectedPlayers: {},
         hostModalPresetId: null,
-        previewPreset: null
+        previewPreset: null,
+        chatMessages: [],
+        unreadChatCount: 0,
+        activeReactions: {},
+        activeTurnDeadline: res.room.activeTurnDeadline ?? null
       });
       void get().ensurePresetDefinition(res.room.presetId);
       return true;
@@ -1020,10 +1216,17 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async joinRoom(input) {
       if (!activeSocket) return false;
-      const payload: { roomId?: string; inviteCode?: string } = {};
+      const payload: {
+        roomId?: string;
+        inviteCode?: string;
+        asSpectator?: boolean;
+      } = {};
       if (input.roomId !== undefined) payload.roomId = input.roomId;
       if (input.inviteCode !== undefined) {
         payload.inviteCode = input.inviteCode.trim().toUpperCase();
+      }
+      if (input.asSpectator !== undefined) {
+        payload.asSpectator = input.asSpectator;
       }
 
       const res = await emitLobbyJoin(activeSocket, payload);
@@ -1037,8 +1240,15 @@ export const useAppStore = create<AppState>((set, get) => {
         return false;
       }
 
+      clearAllReactionTimers();
       set({
         room: res.room,
+        matchState: res.matchState ?? null,
+        activeMatchId: res.room.activeMatchId ?? null,
+        activeTurnDeadline: res.room.activeTurnDeadline ?? null,
+        chatMessages: res.chatMessages ?? [],
+        unreadChatCount: 0,
+        activeReactions: {},
         postMatchResult: null,
         disconnectedPlayers: {},
         hostModalPresetId: null,
@@ -1061,6 +1271,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
 
+      clearAllReactionTimers();
       set({
         room: null,
         disconnectedPlayers: {},
@@ -1069,7 +1280,12 @@ export const useAppStore = create<AppState>((set, get) => {
         recentEvents: [],
         postMatchResult: null,
         selectedCardIds: [],
-        playtestOrigin: null
+        playtestOrigin: null,
+        chatMessages: [],
+        unreadChatCount: 0,
+        isChatOpen: false,
+        activeReactions: {},
+        activeTurnDeadline: null
       });
       void get().refreshLobbies();
     },
@@ -1087,6 +1303,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return;
       }
 
+      clearAllReactionTimers();
       set({
         room: null,
         disconnectedPlayers: {},
@@ -1096,7 +1313,12 @@ export const useAppStore = create<AppState>((set, get) => {
         postMatchResult: null,
         selectedCardIds: [],
         playtestOrigin: null,
-        activeMainView: "studio"
+        activeMainView: "studio",
+        chatMessages: [],
+        unreadChatCount: 0,
+        isChatOpen: false,
+        activeReactions: {},
+        activeTurnDeadline: null
       });
       void get().refreshLobbies();
     },

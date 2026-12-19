@@ -1,12 +1,17 @@
 import type { GameDefinition, PlayerViewState } from "@talo/engine";
+import type { TableReaction, TurnDeadline } from "@talo/protocol";
 import { Ban, Layers, Send } from "lucide-react";
 import { isDrawPileActive } from "../../lib/hand-utils.js";
+import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
+import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 
 interface ActionBarProps {
   state: PlayerViewState;
   definition: GameDefinition | null;
   selectedCount: number;
   isSubmitting: boolean;
+  turnDeadline?: TurnDeadline | null | undefined;
+  viewerReaction?: TableReaction | null | undefined;
   onPlay: () => void;
   onPass: () => void;
   onDraw: () => void;
@@ -17,6 +22,8 @@ export function ActionBar({
   definition,
   selectedCount,
   isSubmitting,
+  turnDeadline = null,
+  viewerReaction = null,
   onPlay,
   onPass,
   onDraw
@@ -63,9 +70,15 @@ export function ActionBar({
     statusText = `Waiting for ${activePlayer.displayName}`;
   }
 
+  const viewerDeadline =
+    turnDeadline && turnDeadline.playerId === state.viewerPlayerId
+      ? turnDeadline
+      : null;
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl">
-      <div className="flex items-center gap-3">
+    <div className="relative flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl">
+      <SeatReactionBubble reaction={viewerReaction} className="-top-4 left-4" />
+      <div className="flex flex-wrap items-center gap-3">
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
             isViewerTurn
@@ -82,6 +95,10 @@ export function ActionBar({
           />
           {statusText}
         </span>
+
+        {viewerDeadline && (
+          <TurnTimerBadge deadline={viewerDeadline} variant="bar" />
+        )}
 
         {viewer && (
           <span className="hidden text-xs text-[var(--text-muted)] sm:inline">

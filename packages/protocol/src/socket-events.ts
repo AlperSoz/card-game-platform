@@ -9,8 +9,13 @@ import { DisplayNameSchema, type GuestSession } from "./auth.js";
 import { ClientGameIntentSchema } from "./intents.js";
 import {
   BotDifficultySchema,
+  QuickReactionIdSchema,
   RoomVisibilitySchema,
-  type RoomSnapshot
+  TurnTimerSecondsSchema,
+  type ChatMessage,
+  type RoomSnapshot,
+  type TableReaction,
+  type TurnDeadline
 } from "./lobby.js";
 
 export const ProtocolErrorSchema = z.object({
@@ -44,14 +49,16 @@ export const LobbyCreatePayloadSchema = z.object({
   visibility: RoomVisibilitySchema.default("public"),
   houseRuleOverrides: z.record(HouseRuleValueSchema).optional(),
   botCount: z.number().int().min(0).max(5).optional(),
-  botDifficulty: BotDifficultySchema.optional()
+  botDifficulty: BotDifficultySchema.optional(),
+  turnTimerSeconds: TurnTimerSecondsSchema.optional()
 });
 export type LobbyCreatePayload = z.infer<typeof LobbyCreatePayloadSchema>;
 
 export const LobbyJoinPayloadSchema = z
   .object({
     roomId: z.string().min(1).optional(),
-    inviteCode: z.string().trim().min(1).optional()
+    inviteCode: z.string().trim().min(1).optional(),
+    asSpectator: z.boolean().optional()
   })
   .refine(
     (data) => data.roomId !== undefined || data.inviteCode !== undefined,
@@ -97,6 +104,25 @@ export const LobbyRemoveBotPayloadSchema = z.object({
 });
 export type LobbyRemoveBotPayload = z.infer<typeof LobbyRemoveBotPayloadSchema>;
 
+export const LobbySetTurnTimerPayloadSchema = z.object({
+  turnTimerSeconds: TurnTimerSecondsSchema
+});
+export type LobbySetTurnTimerPayload = z.infer<
+  typeof LobbySetTurnTimerPayloadSchema
+>;
+
+export const RoomChatSendPayloadSchema = z.object({
+  text: z.string().trim().min(1).max(240)
+});
+export type RoomChatSendPayload = z.infer<typeof RoomChatSendPayloadSchema>;
+
+export const RoomReactionSendPayloadSchema = z.object({
+  reactionId: QuickReactionIdSchema
+});
+export type RoomReactionSendPayload = z.infer<
+  typeof RoomReactionSendPayloadSchema
+>;
+
 export const LobbyStartMatchPayloadSchema = z.object({
   seed: z.union([z.string().min(1), z.number().int()]).optional()
 });
@@ -114,6 +140,7 @@ export interface SessionReadyEvent {
   activeRoomId: string | null;
   room: RoomSnapshot | null;
   matchState: PlayerViewState | null;
+  chatMessages?: ChatMessage[];
 }
 
 export interface LobbyStateEvent {
@@ -164,6 +191,28 @@ export interface MatchAbortedEvent {
   disconnectedPlayerId: string | null;
 }
 
+export interface RoomChatMessageEvent {
+  message: ChatMessage;
+}
+
+export interface RoomReactionEvent {
+  reaction: TableReaction;
+}
+
+export interface MatchTurnTimerEvent {
+  roomId: string;
+  matchId: string;
+  deadline: TurnDeadline | null;
+}
+
+export interface MatchAfkAutoActionEvent {
+  roomId: string;
+  matchId: string;
+  playerId: string;
+  displayName: string;
+  actionSummary: string;
+}
+
 export interface ClientToServerEvents {
   "session:identify": (
     payload: SessionIdentifyPayload,
@@ -175,11 +224,24 @@ export interface ClientToServerEvents {
   ) => void;
   "lobby:join": (
     payload: LobbyJoinPayload,
-    ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
+    ack?: (
+      res: AckResult<{
+        room: RoomSnapshot;
+        matchState?: PlayerViewState | null;
+        chatMessages?: ChatMessage[];
+      }>
+    ) => void
   ) => void;
   "lobby:leave": (ack?: (res: AckResult) => void) => void;
+  "lobby:take_seat": (
+    ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
+  ) => void;
   "lobby:set_ready": (
     payload: LobbySetReadyPayload,
+    ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
+  ) => void;
+  "lobby:set_turn_timer": (
+    payload: LobbySetTurnTimerPayload,
     ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
   ) => void;
   "lobby:update_house_rules": (
@@ -206,6 +268,14 @@ export interface ClientToServerEvents {
     payload?: LobbyStartMatchPayload,
     ack?: (res: AckResult<{ matchId: string }>) => void
   ) => void;
+  "room:chat_send": (
+    payload: RoomChatSendPayload,
+    ack?: (res: AckResult<{ message: ChatMessage }>) => void
+  ) => void;
+  "room:reaction_send": (
+    payload: RoomReactionSendPayload,
+    ack?: (res: AckResult<{ reaction: TableReaction }>) => void
+  ) => void;
   "match:intent": (
     payload: MatchIntentPayload,
     ack?: (
@@ -223,9 +293,13 @@ export interface ServerToClientEvents {
   "lobby:kicked": (payload: LobbyKickedEvent) => void;
   "lobby:player_disconnected": (payload: LobbyPlayerDisconnectedEvent) => void;
   "lobby:player_reconnected": (payload: LobbyPlayerReconnectedEvent) => void;
+  "room:chat_message": (payload: RoomChatMessageEvent) => void;
+  "room:reaction": (payload: RoomReactionEvent) => void;
   "match:started": (payload: MatchStartedEvent) => void;
   "match:state": (payload: MatchStateEvent) => void;
   "match:ended": (payload: MatchEndedEvent) => void;
   "match:aborted": (payload: MatchAbortedEvent) => void;
+  "match:turn_timer": (payload: MatchTurnTimerEvent) => void;
+  "match:afk_auto_action": (payload: MatchAfkAutoActionEvent) => void;
   "error:protocol": (payload: ProtocolError) => void;
 }

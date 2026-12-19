@@ -3,6 +3,7 @@ import { useEffect } from "react";
 export interface TableShortcutHandlers {
   disabled?: boolean | undefined;
   onToggleMute?: (() => void) | undefined;
+  onToggleChat?: (() => void) | undefined;
   onToggleLog?: (() => void) | undefined;
   onToggleShortcuts?: (() => void) | undefined;
   onEscape?: (() => void) | undefined;
@@ -37,6 +38,11 @@ export function useTableShortcuts(handlers: TableShortcutHandlers): void {
       if (lower === "m" && handlers.onToggleMute) {
         event.preventDefault();
         handlers.onToggleMute();
+        return;
+      }
+      if (lower === "t" && handlers.onToggleChat) {
+        event.preventDefault();
+        handlers.onToggleChat();
         return;
       }
       if (lower === "l" && handlers.onToggleLog) {
