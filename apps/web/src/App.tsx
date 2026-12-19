@@ -40,6 +40,16 @@ const ThemePickerDrawer = lazy(() =>
     default: m.ThemePickerDrawer
   }))
 );
+const ProfileDrawer = lazy(() =>
+  import("./components/layout/ProfileDrawer.js").then((m) => ({
+    default: m.ProfileDrawer
+  }))
+);
+const AccountAuthModal = lazy(() =>
+  import("./components/layout/AccountAuthModal.js").then((m) => ({
+    default: m.AccountAuthModal
+  }))
+);
 
 function ViewLoadingFallback() {
   return (
@@ -87,6 +97,8 @@ export function App() {
       <ToastStack />
       <Suspense fallback={null}>
         <ThemePickerDrawer />
+        <ProfileDrawer />
+        <AccountAuthModal />
       </Suspense>
 
       {isBootstrapping ? (
@@ -126,6 +138,7 @@ export function App() {
         <>
           <PresetPreviewModal
             preset={previewPreset}
+            currentPlayerId={session.playerId}
             onClose={closePresetPreview}
             onHostRoom={(presetId) => openHostModalForPreset(presetId)}
             onPlaytestWithBots={(presetId) =>

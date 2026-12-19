@@ -37,7 +37,9 @@ const PRESET_SUMMARIES: PresetSummary[] = [
     maxPlayers: 6,
     houseRules: MURLAN_PRESET.houseRules,
     createdAt: null,
-    updatedAt: null
+    updatedAt: null,
+    authorPlayerId: null,
+    authorDisplayName: null
   },
   {
     id: "color_rush",
@@ -51,7 +53,9 @@ const PRESET_SUMMARIES: PresetSummary[] = [
     maxPlayers: 6,
     houseRules: COLOR_RUSH_PRESET.houseRules,
     createdAt: null,
-    updatedAt: null
+    updatedAt: null,
+    authorPlayerId: null,
+    authorDisplayName: null
   }
 ];
 
@@ -81,7 +85,13 @@ describe("Phase 6 Track A UX fixes & Track B Casino tables", () => {
 
   it("CreateRoomModal keeps edited name, preset, and bot count when switching presets", () => {
     useAppStore.setState({
-      session: { playerId: "p1", displayName: "Alper", token: "tok" },
+      session: {
+        playerId: "p1",
+        displayName: "Alper",
+        token: "tok",
+        accountKind: "guest",
+        username: null
+      },
       presets: PRESET_SUMMARIES
     });
 

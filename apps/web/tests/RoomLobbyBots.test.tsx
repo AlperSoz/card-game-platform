@@ -8,7 +8,9 @@ import { RoomLobbyView } from "../src/views/RoomLobbyView.js";
 const HOST_SESSION: GuestSession = {
   playerId: "p_host",
   displayName: "Alper",
-  token: "token_host"
+  token: "token_host",
+  accountKind: "guest",
+  username: null
 };
 
 const BASE_ROOM: RoomSnapshot = {
@@ -102,7 +104,9 @@ describe("RoomLobbyView AI Bot Controls", () => {
       session: {
         playerId: "p_guest",
         displayName: "Guest",
-        token: "token_guest"
+        token: "token_guest",
+        accountKind: "guest",
+        username: null
       },
       room: {
         ...BASE_ROOM,

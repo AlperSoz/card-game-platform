@@ -1,8 +1,10 @@
-import { ArrowRight, Sparkles, Ticket } from "lucide-react";
+import { ArrowRight, ShieldCheck, Sparkles, Ticket, User } from "lucide-react";
 import { motion } from "motion/react";
 import { useState, type FormEvent } from "react";
 import { BRAND } from "../config/brand.js";
 import { useAppStore } from "../store/useAppStore.js";
+
+type EntryTab = "guest" | "login" | "register";
 
 export function GuestEntryView() {
   const rememberedDisplayName = useAppStore((s) => s.rememberedDisplayName);
@@ -10,12 +12,30 @@ export function GuestEntryView() {
   const pendingInviteCode = useAppStore((s) => s.pendingInviteCode);
   const pendingPresetCode = useAppStore((s) => s.pendingPresetCode);
   const enterAsGuest = useAppStore((s) => s.enterAsGuest);
+  const loginAccount = useAppStore((s) => s.loginAccount);
+  const registerAccount = useAppStore((s) => s.registerAccount);
 
+  const [tab, setTab] = useState<EntryTab>("guest");
   const [displayName, setDisplayName] = useState(rememberedDisplayName);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    await enterAsGuest(displayName);
+    if (tab === "guest") {
+      await enterAsGuest(displayName);
+      return;
+    }
+    if (tab === "login") {
+      await loginAccount({ username, password });
+      return;
+    }
+    await registerAccount({
+      username,
+      password,
+      displayName: displayName.trim() || username.trim(),
+      upgradeCurrentGuest: false
+    });
   };
 
   return (
@@ -36,7 +56,7 @@ export function GuestEntryView() {
       >
         {/* Decorative warm-ivory 3-card fan motif */}
         <div
-          className="mx-auto mb-7 flex h-24 w-44 items-center justify-center"
+          className="mx-auto mb-6 flex h-24 w-44 items-center justify-center"
           aria-hidden="true"
         >
           <div className="relative h-20 w-36">
@@ -69,69 +89,188 @@ export function GuestEntryView() {
             Welcome to {BRAND.name}
           </h1>
           <p className="mt-1.5 text-sm text-[var(--text-muted)]">
-            Pick a display name to join classic tables, hit the Casino floor, or craft custom card games.
+            Play instantly as a guest, or sign in to save your stats, presets, and salon themes.
           </p>
         </div>
 
+        {/* Mode Tabs */}
+        <div
+          role="tablist"
+          aria-label="Entry method"
+          className="mt-5 grid grid-cols-3 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 p-1"
+        >
+          {(
+            [
+              { id: "guest", label: "Play as Guest", icon: User },
+              { id: "login", label: "Sign In", icon: ShieldCheck },
+              { id: "register", label: "Create Account", icon: Sparkles }
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id)}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+                  active
+                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow-sm"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Icon className="hidden h-3 w-3 shrink-0 sm:block" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {pendingInviteCode && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-hover)]">
+          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-hover)]">
             <Ticket className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
             <span>
               Invite detected for room{" "}
               <strong className="font-mono tracking-wider">
                 {pendingInviteCode}
               </strong>
-              . Enter your name to join automatically.
+              . Continue below to join automatically.
             </span>
           </div>
         )}
 
         {!pendingInviteCode && pendingPresetCode && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-hover)]">
+          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2.5 text-xs text-[var(--accent-hover)]">
             <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
             <span>
               Shared preset{" "}
               <strong className="font-mono tracking-wider">
                 {pendingPresetCode}
               </strong>{" "}
-              detected. Enter your name to preview, clone, or host it.
+              detected. Continue to preview, clone, or host it.
             </span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <div>
-            <label
-              htmlFor="guest-display-name"
-              className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
-            >
-              Display Name
-            </label>
-            <input
-              id="guest-display-name"
-              type="text"
-              maxLength={24}
-              autoFocus
-              required
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="e.g. Arber"
-              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
-            />
+        {tab === "register" && (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/8 px-3 py-2 text-[11px] text-[var(--text-primary)]">
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+            <span>
+              Free perk: unlocks{" "}
+              <strong className="text-[var(--accent-primary)]">Midnight Sapphire</strong> felt &amp;{" "}
+              <strong className="text-[var(--accent-primary)]">Noir Slate</strong> deck.
+            </span>
           </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+          {tab !== "guest" && (
+            <div>
+              <label
+                htmlFor="entry-username"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
+              >
+                Username
+              </label>
+              <input
+                id="entry-username"
+                type="text"
+                minLength={tab === "login" ? 1 : 3}
+                maxLength={20}
+                autoComplete="username"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. arber_99"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
+              />
+            </div>
+          )}
+
+          {tab !== "login" && (
+            <div>
+              <label
+                htmlFor="guest-display-name"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
+              >
+                Display Name
+              </label>
+              <input
+                id="guest-display-name"
+                type="text"
+                maxLength={24}
+                autoFocus={tab === "guest"}
+                required
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="e.g. Arber"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
+              />
+            </div>
+          )}
+
+          {tab !== "guest" && (
+            <div>
+              <label
+                htmlFor="entry-password"
+                className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
+              >
+                Password
+              </label>
+              <input
+                id="entry-password"
+                type="password"
+                minLength={tab === "login" ? 1 : 8}
+                maxLength={72}
+                autoComplete={
+                  tab === "login" ? "current-password" : "new-password"
+                }
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={
+                  tab === "login"
+                    ? "Enter your password"
+                    : "At least 8 characters"
+                }
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
+              />
+            </div>
+          )}
 
           <button
             type="submit"
-            disabled={isAuthenticating || displayName.trim().length === 0}
+            disabled={
+              isAuthenticating ||
+              (tab === "guest" && displayName.trim().length === 0) ||
+              (tab === "login" &&
+                (username.trim().length === 0 || password.length === 0)) ||
+              (tab === "register" &&
+                (username.trim().length < 3 ||
+                  password.length < 8 ||
+                  displayName.trim().length === 0))
+            }
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span>{isAuthenticating ? "Joining..." : "Enter Table"}</span>
+            <span>
+              {isAuthenticating
+                ? "Connecting..."
+                : tab === "guest"
+                  ? "Enter Table"
+                  : tab === "login"
+                    ? "Sign In"
+                    : "Create Account"}
+            </span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
 
         <p className="mt-5 text-center text-[11px] text-[var(--text-muted)]">
-          Guest sessions stay active across tab refreshes for seamless reconnects.
+          {tab === "guest"
+            ? "Guest sessions stay active across refreshes — you can upgrade to a persistent account anytime."
+            : "Registered accounts keep match history, Studio ownership, and unlocked themes across reloads."}
         </p>
       </motion.div>
     </div>

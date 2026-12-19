@@ -23,6 +23,7 @@ type SourceFilter = "all" | "builtin" | "custom";
 
 export interface PresetLibraryViewProps {
   presetsOverride?: readonly PresetSummary[];
+  currentPlayerIdOverride?: string | null;
   onCreateScratch?: () => void;
   onImportCode?: (code: string) => void;
   onPreviewPreset?: (idOrCode: string) => void;
@@ -35,6 +36,7 @@ export interface PresetLibraryViewProps {
 
 export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const storePresets = useAppStore((s) => s.presets);
+  const storeSession = useAppStore((s) => s.session);
   const isLoadingPreset = useAppStore((s) => s.isLoadingPreset);
   const refreshCatalog = useAppStore((s) => s.refreshCatalog);
   const openBuilderCreate = useAppStore((s) => s.openBuilderCreate);
@@ -47,6 +49,10 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const presets = props.presetsOverride ?? storePresets;
+  const currentPlayerId =
+    props.currentPlayerIdOverride !== undefined
+      ? props.currentPlayerIdOverride
+      : (storeSession?.playerId ?? null);
   const onCreateScratch = props.onCreateScratch ?? (() => openBuilderCreate());
   const onImportCode =
     props.onImportCode ?? ((code: string) => void openPresetPreview(code));
@@ -239,6 +245,14 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
         <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filteredPresets.map((preset) => {
             const isConfirmingDelete = confirmDeleteId === preset.id;
+            const isOwnedByViewer =
+              preset.source === "custom" &&
+              preset.authorPlayerId !== null &&
+              currentPlayerId !== null &&
+              preset.authorPlayerId === currentPlayerId;
+            const canManagePreset =
+              preset.source === "custom" &&
+              (preset.authorPlayerId === null || isOwnedByViewer);
             return (
               <article
                 key={preset.id}
@@ -246,7 +260,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
               >
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
                           preset.source === "builtin"
@@ -256,6 +270,11 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                       >
                         {preset.source === "builtin" ? "Built-in" : "Custom"}
                       </span>
+                      {isOwnedByViewer && (
+                        <span className="rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                          Yours
+                        </span>
+                      )}
                       <span className="font-mono text-[11px] text-[var(--text-muted)]">
                         v{preset.version}
                       </span>
@@ -280,6 +299,14 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                   <p className="mt-1 line-clamp-2 min-h-[2.5rem] text-xs leading-relaxed text-[var(--text-muted)]">
                     {preset.description}
                   </p>
+                  {preset.source === "custom" && preset.authorDisplayName && (
+                    <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
+                      By{" "}
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        {preset.authorDisplayName}
+                      </span>
+                    </p>
+                  )}
 
                   {preset.shareCode && (
                     <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-2">
@@ -362,11 +389,15 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                       aria-label={`Clone ${preset.name}`}
                     >
                       <GitFork className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                      <span>Clone</span>
+                      <span>
+                        {preset.source === "custom" && !canManagePreset
+                          ? "Clone & Remix"
+                          : "Clone"}
+                      </span>
                     </button>
                   </div>
 
-                  {preset.source === "custom" && (
+                  {canManagePreset && (
                     <div className="flex items-center justify-between gap-2 pt-1">
                       {isConfirmingDelete ? (
                         <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-3 py-1.5 text-xs">

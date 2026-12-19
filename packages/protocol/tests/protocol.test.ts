@@ -1,19 +1,26 @@
 import { MURLAN_PRESET } from "@talo/engine";
 import { describe, expect, it } from "vitest";
 import {
+  AccountKindSchema,
   BotDifficultySchema,
   ChatMessageSchema,
   ClientGameIntentSchema,
+  CosmeticCatalogItemSchema,
   CreateGuestSessionRequestSchema,
+  GuestSessionSchema,
   LobbyAddBotPayloadSchema,
   LobbyCreatePayloadSchema,
   LobbyJoinPayloadSchema,
   LobbyPlayerSchema,
   LobbyRemoveBotPayloadSchema,
   LobbySetTurnTimerPayloadSchema,
+  LoginAccountRequestSchema,
   PresetRecordSchema,
+  PresetSummarySchema,
+  ProfileCosmeticsSchema,
   PublicLobbySummarySchema,
   QuickReactionIdSchema,
+  RegisterAccountRequestSchema,
   RoomChatSendPayloadSchema,
   RoomReactionSendPayloadSchema,
   RoomSnapshotSchema,
@@ -22,7 +29,9 @@ import {
   TableReactionSchema,
   TURN_TIMER_OPTIONS,
   TurnDeadlineSchema,
-  TurnTimerSecondsSchema
+  TurnTimerSecondsSchema,
+  UpdateProfileRequestSchema,
+  UserProfileSchema
 } from "../src/index.js";
 
 describe("@talo/protocol schemas", () => {
@@ -282,5 +291,119 @@ describe("@talo/protocol schemas", () => {
     expect(legacySnapshot.spectators).toEqual([]);
     expect(legacySnapshot.turnTimerSeconds).toBe(0);
     expect(legacySnapshot.activeTurnDeadline).toBeNull();
+  });
+
+  it("validates Phase 10 account, profile, cosmetic catalog, and preset ownership schemas with defaults", () => {
+    expect(AccountKindSchema.parse("guest")).toBe("guest");
+    expect(AccountKindSchema.parse("registered")).toBe("registered");
+
+    // Legacy GuestSession without accountKind/username still parses cleanly
+    const legacySession = GuestSessionSchema.parse({
+      playerId: "usr_1",
+      displayName: "Alper",
+      token: "signed.tok"
+    });
+    expect(legacySession.accountKind).toBe("guest");
+    expect(legacySession.username).toBeNull();
+
+    // Register & login validation
+    const reg = RegisterAccountRequestSchema.parse({
+      username: "  alper_p10  ",
+      password: "securePassword123",
+      displayName: "Alper"
+    });
+    expect(reg.username).toBe("alper_p10");
+    expect(
+      RegisterAccountRequestSchema.safeParse({
+        username: "a",
+        password: "securePassword123",
+        displayName: "Alper"
+      }).success
+    ).toBe(false);
+    expect(
+      RegisterAccountRequestSchema.safeParse({
+        username: "bad user!",
+        password: "securePassword123",
+        displayName: "Alper"
+      }).success
+    ).toBe(false);
+    expect(
+      RegisterAccountRequestSchema.safeParse({
+        username: "valid_user",
+        password: "short",
+        displayName: "Alper"
+      }).success
+    ).toBe(false);
+
+    expect(
+      LoginAccountRequestSchema.safeParse({
+        username: "alper_p10",
+        password: "pw"
+      }).success
+    ).toBe(true);
+
+    const cosmetics = ProfileCosmeticsSchema.parse({
+      feltId: "midnight-sapphire",
+      cardBackId: "talo-gold-filigree",
+      cardFaceId: "noir-slate"
+    });
+    expect(cosmetics.feltId).toBe("midnight-sapphire");
+
+    expect(
+      UpdateProfileRequestSchema.safeParse({
+        equippedCosmetics: { feltId: "obsidian-gold" }
+      }).success
+    ).toBe(true);
+
+    const profile = UserProfileSchema.parse({
+      playerId: "usr_1",
+      displayName: "Alper",
+      username: "alper_p10",
+      accountKind: "registered",
+      createdAt: "2026-12-19T12:00:00.000Z",
+      updatedAt: "2026-12-19T12:00:00.000Z",
+      equippedCosmetics: cosmetics,
+      unlockedCosmeticIds: ["obsidian-gold", "midnight-sapphire"],
+      virtualBankroll: 1000,
+      stats: {
+        matchesPlayed: 3,
+        wins: 2,
+        winRate: 67,
+        favoritePresetName: "Murlan"
+      }
+    });
+    expect(profile.stats.winRate).toBe(67);
+
+    const item = CosmeticCatalogItemSchema.parse({
+      id: "royal-gilded",
+      category: "card_face",
+      name: "Royal Gilded",
+      subtitle: "Illustrated Courts",
+      unlockRule: {
+        type: "milestone",
+        metric: "wins",
+        threshold: 3,
+        label: "Win 3 matches"
+      },
+      isUnlocked: false,
+      progress: { current: 2, target: 3 }
+    });
+    expect(item.unlockRule.type).toBe("milestone");
+
+    const legacyPreset = PresetSummarySchema.parse({
+      id: "legacy_custom",
+      shareCode: "ZZZZ1111",
+      source: "custom",
+      name: "Legacy",
+      description: "Old preset",
+      version: "1.0.0",
+      minPlayers: 2,
+      maxPlayers: 4,
+      houseRules: [],
+      createdAt: "2026-12-18T00:00:00.000Z",
+      updatedAt: "2026-12-18T00:00:00.000Z"
+    });
+    expect(legacyPreset.authorPlayerId).toBeNull();
+    expect(legacyPreset.authorDisplayName).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import type { CardInstance } from "@talo/engine";
-import { Check, Palette, RotateCcw, X } from "lucide-react";
+import type { CosmeticCatalogItem } from "@talo/protocol";
+import { Check, Lock, Palette, RotateCcw, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import {
@@ -90,14 +91,31 @@ function FeltThumbnail({ felt }: { felt: TableFeltTheme }) {
   );
 }
 
+function formatLockBadge(item: CosmeticCatalogItem | undefined): string | null {
+  if (!item || item.isUnlocked !== false) return null;
+  if (item.unlockRule.type === "free") return null;
+  if (item.unlockRule.type === "registered_account") {
+    return item.unlockRule.label;
+  }
+  if (item.progress) {
+    return `${item.unlockRule.label} (${item.progress.current}/${item.progress.target})`;
+  }
+  return item.unlockRule.label;
+}
+
 export function ThemePickerDrawer() {
   const isOpen = useAppStore((s) => s.isThemeDrawerOpen);
   const theme = useAppStore((s) => s.theme);
+  const cosmeticCatalog = useAppStore((s) => s.cosmeticCatalog);
   const closeThemeDrawer = useAppStore((s) => s.closeThemeDrawer);
   const setTableFelt = useAppStore((s) => s.setTableFelt);
   const setCardBack = useAppStore((s) => s.setCardBack);
   const setCardFace = useAppStore((s) => s.setCardFace);
   const resetThemeToDefault = useAppStore((s) => s.resetThemeToDefault);
+
+  const catalogById = new Map<string, CosmeticCatalogItem>(
+    cosmeticCatalog.map((item) => [item.id, item])
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -204,29 +222,49 @@ export function ThemePickerDrawer() {
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   {TABLE_FELTS.map((felt) => {
                     const active = theme.feltId === felt.id;
+                    const catalogItem = catalogById.get(felt.id);
+                    const lockLabel = formatLockBadge(catalogItem);
+                    const locked = lockLabel !== null;
                     return (
                       <button
                         key={felt.id}
                         type="button"
                         onClick={() => setTableFelt(felt.id)}
                         aria-pressed={active}
+                        data-locked={locked ? "true" : "false"}
                         className={`group relative flex flex-col gap-2 rounded-xl border p-2 text-left transition ${
                           active
                             ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 ring-1 ring-[var(--accent-primary)]/40"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
+                            : locked
+                              ? "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 opacity-85 hover:border-[var(--accent-primary)]/45"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
                         }`}
                       >
-                        <FeltThumbnail felt={felt} />
+                        <div className="relative">
+                          <FeltThumbnail felt={felt} />
+                          {locked && (
+                            <span className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40">
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-start justify-between gap-1.5">
                           <div className="min-w-0">
                             <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
                               {felt.name}
                             </p>
-                            <p className="truncate text-[10px] text-[var(--text-muted)]">
-                              {felt.subtitle}
-                            </p>
+                            {lockLabel ? (
+                              <p className="mt-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                                <Lock className="h-2.5 w-2.5 shrink-0" />
+                                <span>{lockLabel}</span>
+                              </p>
+                            ) : (
+                              <p className="truncate text-[10px] text-[var(--text-muted)]">
+                                {felt.subtitle}
+                              </p>
+                            )}
                           </div>
-                          {active && (
+                          {active && !locked && (
                             <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-contrast)]">
                               <Check className="h-2.5 w-2.5 stroke-[3]" />
                             </span>
@@ -249,27 +287,43 @@ export function ThemePickerDrawer() {
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {CARD_BACKS.map((back) => {
                     const active = theme.cardBackId === back.id;
+                    const catalogItem = catalogById.get(back.id);
+                    const lockLabel = formatLockBadge(catalogItem);
+                    const locked = lockLabel !== null;
                     return (
                       <button
                         key={back.id}
                         type="button"
                         onClick={() => setCardBack(back.id)}
                         aria-pressed={active}
+                        data-locked={locked ? "true" : "false"}
                         className={`relative flex flex-col items-center gap-2 rounded-xl border p-2 text-center transition ${
                           active
                             ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 ring-1 ring-[var(--accent-primary)]/40"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
+                            : locked
+                              ? "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 opacity-85 hover:border-[var(--accent-primary)]/45"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
                         }`}
                       >
-                        {active && (
+                        {active && !locked && (
                           <span className="absolute right-1.5 top-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow">
                             <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                        {locked && (
+                          <span className="absolute right-1.5 top-1.5 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40">
+                            <Lock className="h-2.5 w-2.5" />
                           </span>
                         )}
                         <CardBack size="sm" cardBackIdOverride={back.id} />
                         <span className="line-clamp-2 text-[10px] font-semibold leading-tight text-[var(--text-primary)]">
                           {back.name}
                         </span>
+                        {lockLabel && (
+                          <span className="rounded-md border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-1.5 py-0.5 text-[9px] font-semibold leading-tight text-[var(--accent-primary)]">
+                            {lockLabel}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -287,21 +341,32 @@ export function ThemePickerDrawer() {
                 <div className="mt-2.5 grid grid-cols-2 gap-2.5">
                   {CARD_FACES.map((face) => {
                     const active = theme.cardFaceId === face.id;
+                    const catalogItem = catalogById.get(face.id);
+                    const lockLabel = formatLockBadge(catalogItem);
+                    const locked = lockLabel !== null;
                     return (
                       <button
                         key={face.id}
                         type="button"
                         onClick={() => setCardFace(face.id)}
                         aria-pressed={active}
+                        data-locked={locked ? "true" : "false"}
                         className={`relative flex flex-col items-center gap-2 rounded-xl border p-2.5 text-center transition ${
                           active
                             ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 ring-1 ring-[var(--accent-primary)]/40"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
+                            : locked
+                              ? "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 opacity-85 hover:border-[var(--accent-primary)]/45"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
                         }`}
                       >
-                        {active && (
+                        {active && !locked && (
                           <span className="absolute right-2 top-2 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow">
                             <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          </span>
+                        )}
+                        {locked && (
+                          <span className="absolute right-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40">
+                            <Lock className="h-3 w-3" />
                           </span>
                         )}
                         <PlayingCard
@@ -313,9 +378,16 @@ export function ThemePickerDrawer() {
                           <p className="text-xs font-semibold text-[var(--text-primary)]">
                             {face.name}
                           </p>
-                          <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
-                            {face.description}
-                          </p>
+                          {lockLabel ? (
+                            <p className="mt-1 inline-flex items-center gap-1 rounded-md border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-primary)]">
+                              <Lock className="h-2.5 w-2.5 shrink-0" />
+                              <span>{lockLabel}</span>
+                            </p>
+                          ) : (
+                            <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-muted)]">
+                              {face.description}
+                            </p>
+                          )}
                         </div>
                       </button>
                     );

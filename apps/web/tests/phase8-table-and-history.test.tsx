@@ -189,7 +189,13 @@ describe("Phase 8 — Audio, Match History, TableInfoDrawer, Shortcuts & Swipe",
       writable: true
     });
     useAppStore.setState({
-      session: { playerId: "p1", displayName: "Alper", token: "tok" },
+      session: {
+        playerId: "p1",
+        displayName: "Alper",
+        token: "tok",
+        accountKind: "guest",
+        username: null
+      },
       sound: { ...DEFAULT_SOUND_PREFERENCES },
       matchHistory: SAMPLE_RECORDS,
       isLoadingHistory: false

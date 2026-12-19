@@ -5,7 +5,10 @@ import {
   type GameDefinition
 } from "@talo/engine";
 import type { PresetRecord, PresetSummary } from "@talo/protocol";
-import type { StorageRepository } from "../storage/repository.js";
+import type {
+  PresetAuthorInfo,
+  StorageRepository
+} from "../storage/repository.js";
 
 const SHARE_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const SHARE_CODE_LENGTH = 8;
@@ -35,7 +38,9 @@ function toSummary(record: PresetRecord): PresetSummary {
     maxPlayers: record.maxPlayers,
     houseRules: record.houseRules,
     createdAt: record.createdAt,
-    updatedAt: record.updatedAt
+    updatedAt: record.updatedAt,
+    authorPlayerId: record.authorPlayerId,
+    authorDisplayName: record.authorDisplayName
   };
 }
 
@@ -53,6 +58,8 @@ function builtinToRecord(definition: GameDefinition): PresetRecord {
     houseRules: definition.houseRules,
     createdAt: null,
     updatedAt: null,
+    authorPlayerId: null,
+    authorDisplayName: null,
     definition
   };
 }
@@ -93,7 +100,10 @@ export class PresetService {
     return this.storage.getPresetByShareCode(key.toUpperCase());
   }
 
-  createCustomPreset(rawDefinition: GameDefinition): PresetRecord {
+  createCustomPreset(
+    rawDefinition: GameDefinition,
+    author?: PresetAuthorInfo
+  ): PresetRecord {
     const definition = GameDefinitionSchema.parse(rawDefinition);
     const id = definition.meta.id;
 
@@ -116,7 +126,7 @@ export class PresetService {
     for (let attempt = 0; attempt < 10; attempt++) {
       const shareCode = generateShareCode();
       if (!this.storage.getPresetByShareCode(shareCode)) {
-        return this.storage.createPreset(definition, shareCode);
+        return this.storage.createPreset(definition, shareCode, author);
       }
     }
 
@@ -129,7 +139,8 @@ export class PresetService {
 
   updateCustomPreset(
     id: string,
-    rawDefinition: GameDefinition
+    rawDefinition: GameDefinition,
+    requesterPlayerId?: string | null
   ): PresetRecord | null {
     if (BUILTIN_PRESETS[id]) {
       throw new PresetServiceError(
@@ -148,10 +159,29 @@ export class PresetService {
       );
     }
 
+    const existing = this.storage.getPresetById(id);
+    if (!existing) {
+      return null;
+    }
+
+    if (
+      existing.authorPlayerId !== null &&
+      existing.authorPlayerId !== requesterPlayerId
+    ) {
+      throw new PresetServiceError(
+        "NOT_PRESET_OWNER",
+        "Only the creator of this custom preset can edit it",
+        403
+      );
+    }
+
     return this.storage.updatePreset(id, definition);
   }
 
-  deleteCustomPreset(id: string): boolean {
+  deleteCustomPreset(
+    id: string,
+    requesterPlayerId?: string | null
+  ): boolean {
     if (BUILTIN_PRESETS[id]) {
       throw new PresetServiceError(
         "BUILTIN_PRESET_READONLY",
@@ -159,6 +189,23 @@ export class PresetService {
         403
       );
     }
+
+    const existing = this.storage.getPresetById(id);
+    if (!existing) {
+      return false;
+    }
+
+    if (
+      existing.authorPlayerId !== null &&
+      existing.authorPlayerId !== requesterPlayerId
+    ) {
+      throw new PresetServiceError(
+        "NOT_PRESET_OWNER",
+        "Only the creator of this custom preset can delete it",
+        403
+      );
+    }
+
     return this.storage.deletePreset(id);
   }
 }

@@ -9,17 +9,20 @@ import type {
   BotDifficulty,
   ChatMessage,
   ClientGameIntent,
+  CosmeticCatalogItem,
   GuestSession,
   MatchResultRecord,
   PresetRecord,
   PresetSummary,
+  ProfileCosmetics,
   PublicLobbySummary,
   QuickReactionId,
   RoomSnapshot,
   RoomVisibility,
   TableReaction,
   TurnDeadline,
-  TurnTimerSeconds
+  TurnTimerSeconds,
+  UserProfile
 } from "@talo/protocol";
 import { create } from "zustand";
 import {
@@ -28,10 +31,14 @@ import {
   createPresetApi,
   deletePresetApi,
   getPresetApi,
+  getProfileMeApi,
   listLobbiesApi,
   listMatchResultsApi,
   listPresetsApi,
-  updatePresetApi
+  loginAccountApi,
+  registerAccountApi,
+  updatePresetApi,
+  updateProfileMeApi
 } from "../lib/api.js";
 import {
   cloneGameDefinition,
@@ -81,6 +88,9 @@ import {
 import {
   applyFeltCssVariables,
   DEFAULT_THEME_PREFERENCES,
+  isCardBackId,
+  isCardFaceId,
+  isTableFeltId,
   preloadThemeAssets,
   type CardBackId,
   type CardFaceId,
@@ -111,6 +121,7 @@ export interface PostMatchState {
 
 export type MainView = "lobbies" | "casino" | "studio" | "history";
 export type PlaytestOrigin = "builder" | "studio" | "casino" | null;
+export type AuthModalMode = "upgrade" | "login" | "register" | null;
 
 export interface BuilderSession {
   mode: "create" | "edit";
@@ -156,6 +167,12 @@ interface AppState {
   theme: ThemePreferences;
   isThemeDrawerOpen: boolean;
 
+  profile: UserProfile | null;
+  cosmeticCatalog: CosmeticCatalogItem[];
+  isLoadingProfile: boolean;
+  isProfileDrawerOpen: boolean;
+  authModalMode: AuthModalMode;
+
   sound: SoundPreferences;
   matchHistory: MatchResultRecord[];
   isLoadingHistory: boolean;
@@ -178,6 +195,26 @@ interface AppState {
   resetThemeToDefault: () => void;
   openThemeDrawer: () => void;
   closeThemeDrawer: () => void;
+
+  openProfileDrawer: () => void;
+  closeProfileDrawer: () => void;
+  openAuthModal: (mode: Exclude<AuthModalMode, null>) => void;
+  closeAuthModal: () => void;
+  refreshProfile: (options?: {
+    notifyNewUnlocks?: boolean;
+    syncTheme?: boolean;
+  }) => Promise<void>;
+  registerAccount: (input: {
+    username: string;
+    password: string;
+    displayName: string;
+    upgradeCurrentGuest?: boolean;
+  }) => Promise<boolean>;
+  loginAccount: (input: {
+    username: string;
+    password: string;
+  }) => Promise<boolean>;
+  updateProfileDisplayName: (displayName: string) => Promise<boolean>;
 
   toggleSoundMuted: () => void;
   setSoundVolume: (volume: number) => void;
@@ -367,6 +404,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (payload.room) {
         void get().ensurePresetDefinition(payload.room.presetId);
       }
+      void get().refreshProfile({ syncTheme: true });
 
       const pendingInvite = get().pendingInviteCode;
       const pendingPreset = get().pendingPresetCode;
@@ -565,6 +603,7 @@ export const useAppStore = create<AppState>((set, get) => {
         isSubmittingIntent: false
       });
       void get().refreshMatchHistory();
+      void get().refreshProfile({ notifyNewUnlocks: true });
     });
 
     socket.on("match:aborted", ({ reason }) => {
@@ -630,6 +669,12 @@ export const useAppStore = create<AppState>((set, get) => {
 
     theme: loadStoredThemePreferences(),
     isThemeDrawerOpen: false,
+
+    profile: null,
+    cosmeticCatalog: [],
+    isLoadingProfile: false,
+    isProfileDrawerOpen: false,
+    authModalMode: null,
 
     sound: loadStoredSoundPreferences(),
     matchHistory: [],
@@ -749,25 +794,161 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setTableFelt(feltId) {
-      const next: ThemePreferences = { ...get().theme, feltId };
+      const catalog = get().cosmeticCatalog;
+      const item = catalog.find((c) => c.id === feltId);
+      if (catalog.length > 0 && item && item.isUnlocked === false) {
+        if (item.unlockRule.type === "registered_account") {
+          const isGuest = get().session?.accountKind !== "registered";
+          pushToast({
+            tone: "info",
+            title: `${item.name} is free with an account`,
+            message: "Create a free account to unlock it permanently."
+          });
+          set({ authModalMode: isGuest ? "upgrade" : "register" });
+        } else if (item.unlockRule.type === "milestone") {
+          pushToast({
+            tone: "info",
+            title: `${item.name} is locked`,
+            message: `Unlock requirement: ${item.unlockRule.label}.`
+          });
+        }
+        return;
+      }
+
+      const prevTheme = get().theme;
+      const next: ThemePreferences = { ...prevTheme, feltId };
       saveStoredThemePreferences(next);
       applyFeltCssVariables(next.feltId);
       preloadThemeAssets(next);
       set({ theme: next });
+
+      const token = get().session?.token;
+      if (token && catalog.length > 0) {
+        void updateProfileMeApi({ equippedCosmetics: { feltId } }, token)
+          .then((res) => {
+            set({
+              profile: res.profile,
+              cosmeticCatalog: res.catalog ?? get().cosmeticCatalog
+            });
+          })
+          .catch((error) => {
+            saveStoredThemePreferences(prevTheme);
+            applyFeltCssVariables(prevTheme.feltId);
+            set({ theme: prevTheme });
+            pushToast({
+              tone: "warning",
+              title: "Could not equip felt",
+              message:
+                error instanceof ApiClientError
+                  ? error.message
+                  : "Unable to save appearance."
+            });
+          });
+      }
     },
 
     setCardBack(cardBackId) {
-      const next: ThemePreferences = { ...get().theme, cardBackId };
+      const catalog = get().cosmeticCatalog;
+      const item = catalog.find((c) => c.id === cardBackId);
+      if (catalog.length > 0 && item && item.isUnlocked === false) {
+        if (item.unlockRule.type === "registered_account") {
+          const isGuest = get().session?.accountKind !== "registered";
+          pushToast({
+            tone: "info",
+            title: `${item.name} is free with an account`,
+            message: "Create a free account to unlock it permanently."
+          });
+          set({ authModalMode: isGuest ? "upgrade" : "register" });
+        } else if (item.unlockRule.type === "milestone") {
+          pushToast({
+            tone: "info",
+            title: `${item.name} is locked`,
+            message: `Unlock requirement: ${item.unlockRule.label}.`
+          });
+        }
+        return;
+      }
+
+      const prevTheme = get().theme;
+      const next: ThemePreferences = { ...prevTheme, cardBackId };
       saveStoredThemePreferences(next);
       preloadThemeAssets(next);
       set({ theme: next });
+
+      const token = get().session?.token;
+      if (token && catalog.length > 0) {
+        void updateProfileMeApi({ equippedCosmetics: { cardBackId } }, token)
+          .then((res) => {
+            set({
+              profile: res.profile,
+              cosmeticCatalog: res.catalog ?? get().cosmeticCatalog
+            });
+          })
+          .catch((error) => {
+            saveStoredThemePreferences(prevTheme);
+            set({ theme: prevTheme });
+            pushToast({
+              tone: "warning",
+              title: "Could not equip card back",
+              message:
+                error instanceof ApiClientError
+                  ? error.message
+                  : "Unable to save appearance."
+            });
+          });
+      }
     },
 
     setCardFace(cardFaceId) {
-      const next: ThemePreferences = { ...get().theme, cardFaceId };
+      const catalog = get().cosmeticCatalog;
+      const item = catalog.find((c) => c.id === cardFaceId);
+      if (catalog.length > 0 && item && item.isUnlocked === false) {
+        if (item.unlockRule.type === "registered_account") {
+          const isGuest = get().session?.accountKind !== "registered";
+          pushToast({
+            tone: "info",
+            title: `${item.name} is free with an account`,
+            message: "Create a free account to unlock it permanently."
+          });
+          set({ authModalMode: isGuest ? "upgrade" : "register" });
+        } else if (item.unlockRule.type === "milestone") {
+          pushToast({
+            tone: "info",
+            title: `${item.name} is locked`,
+            message: `Unlock requirement: ${item.unlockRule.label}.`
+          });
+        }
+        return;
+      }
+
+      const prevTheme = get().theme;
+      const next: ThemePreferences = { ...prevTheme, cardFaceId };
       saveStoredThemePreferences(next);
       preloadThemeAssets(next);
       set({ theme: next });
+
+      const token = get().session?.token;
+      if (token && catalog.length > 0) {
+        void updateProfileMeApi({ equippedCosmetics: { cardFaceId } }, token)
+          .then((res) => {
+            set({
+              profile: res.profile,
+              cosmeticCatalog: res.catalog ?? get().cosmeticCatalog
+            });
+          })
+          .catch((error) => {
+            saveStoredThemePreferences(prevTheme);
+            set({ theme: prevTheme });
+            pushToast({
+              tone: "warning",
+              title: "Could not equip card face",
+              message:
+                error instanceof ApiClientError
+                  ? error.message
+                  : "Unable to save appearance."
+            });
+          });
+      }
     },
 
     resetThemeToDefault() {
@@ -776,6 +957,29 @@ export const useAppStore = create<AppState>((set, get) => {
       applyFeltCssVariables(next.feltId);
       preloadThemeAssets(next);
       set({ theme: next });
+
+      const token = get().session?.token;
+      if (token && get().cosmeticCatalog.length > 0) {
+        void updateProfileMeApi(
+          {
+            equippedCosmetics: {
+              feltId: next.feltId,
+              cardBackId: next.cardBackId,
+              cardFaceId: next.cardFaceId
+            }
+          },
+          token
+        )
+          .then((res) => {
+            set({
+              profile: res.profile,
+              cosmeticCatalog: res.catalog ?? get().cosmeticCatalog
+            });
+          })
+          .catch(() => {
+            // Non-fatal fallback to local defaults.
+          });
+      }
     },
 
     openThemeDrawer() {
@@ -784,6 +988,263 @@ export const useAppStore = create<AppState>((set, get) => {
 
     closeThemeDrawer() {
       set({ isThemeDrawerOpen: false });
+    },
+
+    openProfileDrawer() {
+      set({ isProfileDrawerOpen: true });
+      void get().refreshProfile();
+    },
+
+    closeProfileDrawer() {
+      set({ isProfileDrawerOpen: false });
+    },
+
+    openAuthModal(mode) {
+      set({ authModalMode: mode });
+    },
+
+    closeAuthModal() {
+      set({ authModalMode: null });
+    },
+
+    async refreshProfile(options) {
+      const token = get().session?.token;
+      if (!token) return;
+      const prevUnlocked = new Set(get().profile?.unlockedCosmeticIds ?? []);
+      const hadProfile = get().profile !== null;
+
+      set({ isLoadingProfile: true });
+      try {
+        const res = await getProfileMeApi(token);
+        const unlockedSet = new Set(res.profile.unlockedCosmeticIds);
+        set({
+          profile: res.profile,
+          cosmeticCatalog: res.catalog,
+          isLoadingProfile: false
+        });
+
+        if (options?.syncTheme) {
+          const eq: ProfileCosmetics = res.profile.equippedCosmetics;
+          const synced: ThemePreferences = {
+            feltId:
+              isTableFeltId(eq.feltId) && unlockedSet.has(eq.feltId)
+                ? eq.feltId
+                : DEFAULT_THEME_PREFERENCES.feltId,
+            cardBackId:
+              isCardBackId(eq.cardBackId) && unlockedSet.has(eq.cardBackId)
+                ? eq.cardBackId
+                : DEFAULT_THEME_PREFERENCES.cardBackId,
+            cardFaceId:
+              isCardFaceId(eq.cardFaceId) && unlockedSet.has(eq.cardFaceId)
+                ? eq.cardFaceId
+                : DEFAULT_THEME_PREFERENCES.cardFaceId
+          };
+          saveStoredThemePreferences(synced);
+          applyFeltCssVariables(synced.feltId);
+          preloadThemeAssets(synced);
+          set({ theme: synced });
+        }
+
+        if (options?.notifyNewUnlocks) {
+          const newlyAdded =
+            res.newlyUnlocked.length > 0
+              ? res.newlyUnlocked
+              : hadProfile
+                ? res.catalog.filter(
+                    (item) =>
+                      item.isUnlocked && !prevUnlocked.has(item.id)
+                  )
+                : [];
+          for (const item of newlyAdded) {
+            pushToast({
+              tone: "success",
+              title: "Cosmetic Unlocked!",
+              message: `${item.name} is now available in Table Appearance.`
+            });
+          }
+        }
+      } catch {
+        set({ isLoadingProfile: false });
+      }
+    },
+
+    async registerAccount(input) {
+      const currentSession = get().session;
+      const upgradeToken =
+        input.upgradeCurrentGuest && currentSession?.accountKind !== "registered"
+          ? currentSession?.token
+          : undefined;
+
+      set({ isAuthenticating: true });
+      try {
+        const res = await registerAccountApi(
+          {
+            username: input.username,
+            password: input.password,
+            displayName: input.displayName
+          },
+          upgradeToken
+        );
+        saveStoredSession(res.session);
+        saveRememberedDisplayName(res.session.displayName);
+
+        const nextCatalog = res.catalog ?? get().cosmeticCatalog;
+        const eq = res.profile.equippedCosmetics;
+        const unlockedSet = new Set(res.profile.unlockedCosmeticIds);
+        const syncedTheme: ThemePreferences = {
+          feltId:
+            isTableFeltId(eq.feltId) && unlockedSet.has(eq.feltId)
+              ? eq.feltId
+              : DEFAULT_THEME_PREFERENCES.feltId,
+          cardBackId:
+            isCardBackId(eq.cardBackId) && unlockedSet.has(eq.cardBackId)
+              ? eq.cardBackId
+              : DEFAULT_THEME_PREFERENCES.cardBackId,
+          cardFaceId:
+            isCardFaceId(eq.cardFaceId) && unlockedSet.has(eq.cardFaceId)
+              ? eq.cardFaceId
+              : DEFAULT_THEME_PREFERENCES.cardFaceId
+        };
+        saveStoredThemePreferences(syncedTheme);
+        applyFeltCssVariables(syncedTheme.feltId);
+        preloadThemeAssets(syncedTheme);
+
+        set({
+          session: res.session,
+          profile: res.profile,
+          cosmeticCatalog: nextCatalog,
+          theme: syncedTheme,
+          rememberedDisplayName: res.session.displayName,
+          isAuthenticating: false,
+          authModalMode: null
+        });
+
+        await get().refreshCatalog();
+        if (!get().room) {
+          connectWithToken(res.session.token);
+        }
+
+        const unlockNames = res.newlyUnlocked.map((i) => i.name).join(", ");
+        pushToast({
+          tone: "success",
+          title: upgradeToken
+            ? "Account upgraded!"
+            : `Welcome, @${res.session.username ?? res.session.displayName}!`,
+          message: unlockNames
+            ? `Unlocked: ${unlockNames}.`
+            : "Your stats, presets, and themes now persist across devices."
+        });
+        return true;
+      } catch (error) {
+        set({ isAuthenticating: false });
+        pushToast({
+          tone: "error",
+          title: "Registration failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not create account."
+        });
+        return false;
+      }
+    },
+
+    async loginAccount(input) {
+      set({ isAuthenticating: true });
+      try {
+        const res = await loginAccountApi(input);
+        saveStoredSession(res.session);
+        saveRememberedDisplayName(res.session.displayName);
+
+        const eq = res.profile.equippedCosmetics;
+        const unlockedSet = new Set(res.profile.unlockedCosmeticIds);
+        const syncedTheme: ThemePreferences = {
+          feltId:
+            isTableFeltId(eq.feltId) && unlockedSet.has(eq.feltId)
+              ? eq.feltId
+              : DEFAULT_THEME_PREFERENCES.feltId,
+          cardBackId:
+            isCardBackId(eq.cardBackId) && unlockedSet.has(eq.cardBackId)
+              ? eq.cardBackId
+              : DEFAULT_THEME_PREFERENCES.cardBackId,
+          cardFaceId:
+            isCardFaceId(eq.cardFaceId) && unlockedSet.has(eq.cardFaceId)
+              ? eq.cardFaceId
+              : DEFAULT_THEME_PREFERENCES.cardFaceId
+        };
+        saveStoredThemePreferences(syncedTheme);
+        applyFeltCssVariables(syncedTheme.feltId);
+        preloadThemeAssets(syncedTheme);
+
+        set({
+          session: res.session,
+          profile: res.profile,
+          cosmeticCatalog: res.catalog ?? get().cosmeticCatalog,
+          theme: syncedTheme,
+          rememberedDisplayName: res.session.displayName,
+          isAuthenticating: false,
+          authModalMode: null
+        });
+
+        await get().refreshCatalog();
+        connectWithToken(res.session.token);
+
+        pushToast({
+          tone: "success",
+          title: `Signed in as @${res.session.username ?? res.session.displayName}`,
+          message: "Profile, presets, and cosmetics loaded."
+        });
+        return true;
+      } catch (error) {
+        set({ isAuthenticating: false });
+        pushToast({
+          tone: "error",
+          title: "Sign in failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Invalid username or password."
+        });
+        return false;
+      }
+    },
+
+    async updateProfileDisplayName(displayName) {
+      const token = get().session?.token;
+      const trimmed = displayName.trim();
+      if (!token || !trimmed) return false;
+
+      try {
+        const res = await updateProfileMeApi({ displayName: trimmed }, token);
+        const nextSession = res.session ?? get().session;
+        if (nextSession) {
+          saveStoredSession(nextSession);
+          saveRememberedDisplayName(nextSession.displayName);
+        }
+        set({
+          profile: res.profile,
+          cosmeticCatalog: res.catalog ?? get().cosmeticCatalog,
+          session: nextSession,
+          rememberedDisplayName: nextSession?.displayName ?? get().rememberedDisplayName
+        });
+        await get().refreshCatalog();
+        pushToast({
+          tone: "success",
+          title: "Display name updated",
+          message: `Now shown as ${res.profile.displayName}.`
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Update failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not update display name."
+        });
+        return false;
+      }
     },
 
     pushToast,
@@ -829,6 +1290,7 @@ export const useAppStore = create<AppState>((set, get) => {
           isAuthenticating: false
         });
         await get().refreshCatalog();
+        await get().refreshProfile({ syncTheme: true });
         connectWithToken(session.token);
         return true;
       } catch (error) {
@@ -852,6 +1314,10 @@ export const useAppStore = create<AppState>((set, get) => {
       clearAllReactionTimers();
       set({
         session: null,
+        profile: null,
+        cosmeticCatalog: [],
+        isProfileDrawerOpen: false,
+        authModalMode: null,
         connectionStatus: "disconnected",
         room: null,
         disconnectedPlayers: {},
@@ -1065,10 +1531,17 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async saveCustomPreset(mode, definition) {
       try {
-        const saved =
-          mode === "create"
-            ? await createPresetApi(definition)
-            : await updatePresetApi(definition.meta.id, definition);
+        const token = get().session?.token ?? null;
+        let saved: PresetRecord;
+        let newlyUnlocked: CosmeticCatalogItem[] = [];
+
+        if (mode === "create") {
+          const created = await createPresetApi(definition, token);
+          saved = created.preset;
+          newlyUnlocked = created.newlyUnlocked;
+        } else {
+          saved = await updatePresetApi(definition.meta.id, definition, token);
+        }
 
         const refreshedPresets = await listPresetsApi().catch(() => null);
         set((state) => {
@@ -1084,7 +1557,9 @@ export const useAppStore = create<AppState>((set, get) => {
             maxPlayers: saved.maxPlayers,
             houseRules: saved.houseRules,
             createdAt: saved.createdAt,
-            updatedAt: saved.updatedAt
+            updatedAt: saved.updatedAt,
+            authorPlayerId: saved.authorPlayerId,
+            authorDisplayName: saved.authorDisplayName
           };
           const fallbackPresets = state.presets.some((p) => p.id === saved.id)
             ? state.presets.map((p) => (p.id === saved.id ? nextSummary : p))
@@ -1111,6 +1586,16 @@ export const useAppStore = create<AppState>((set, get) => {
             ? `Share code: ${saved.shareCode}`
             : saved.name
         });
+        for (const item of newlyUnlocked) {
+          pushToast({
+            tone: "success",
+            title: "Cosmetic Unlocked!",
+            message: `${item.name} is now available in Table Appearance.`
+          });
+        }
+        if (token) {
+          void get().refreshProfile();
+        }
         return saved;
       } catch (error) {
         pushToast({
@@ -1127,7 +1612,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     async deleteCustomPreset(id) {
       try {
-        await deletePresetApi(id);
+        await deletePresetApi(id, get().session?.token ?? null);
         set((state) => {
           const nextDefinitions = { ...state.presetDefinitions };
           delete nextDefinitions[id];

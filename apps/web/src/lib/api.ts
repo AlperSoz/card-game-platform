@@ -1,16 +1,27 @@
 import type { GameDefinition } from "@talo/engine";
 import {
+  AuthSessionProfileResponseSchema,
+  CosmeticCatalogItemSchema,
   CreateGuestSessionResponseSchema,
   ListLobbiesResponseSchema,
   ListMatchResultsResponseSchema,
   ListPresetsResponseSchema,
   MatchResultRecordSchema,
   PresetRecordSchema,
+  ProfileMeResponseSchema,
+  UpdateProfileResponseSchema,
+  type AuthSessionProfileResponse,
+  type CosmeticCatalogItem,
   type CreateGuestSessionResponse,
+  type LoginAccountRequest,
   type MatchResultRecord,
   type PresetRecord,
   type PresetSummary,
-  type PublicLobbySummary
+  type ProfileMeResponse,
+  type PublicLobbySummary,
+  type RegisterAccountRequest,
+  type UpdateProfileRequest,
+  type UpdateProfileResponse
 } from "@talo/protocol";
 import { apiUrl } from "../config/env.js";
 
@@ -23,6 +34,20 @@ export class ApiClientError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+function buildHeaders(
+  token?: string | null,
+  withJson = false
+): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (withJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
 }
 
 async function fetchJson<T>(
@@ -66,8 +91,65 @@ export async function createGuestSessionApi(
     (raw) => CreateGuestSessionResponseSchema.parse(raw),
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildHeaders(null, true),
       body: JSON.stringify({ displayName })
+    }
+  );
+}
+
+export async function registerAccountApi(
+  input: RegisterAccountRequest,
+  upgradeToken?: string | null
+): Promise<AuthSessionProfileResponse> {
+  return fetchJson(
+    "/api/auth/register",
+    (raw) => AuthSessionProfileResponseSchema.parse(raw),
+    {
+      method: "POST",
+      headers: buildHeaders(upgradeToken, true),
+      body: JSON.stringify(input)
+    }
+  );
+}
+
+export async function loginAccountApi(
+  input: LoginAccountRequest
+): Promise<AuthSessionProfileResponse> {
+  return fetchJson(
+    "/api/auth/login",
+    (raw) => AuthSessionProfileResponseSchema.parse(raw),
+    {
+      method: "POST",
+      headers: buildHeaders(null, true),
+      body: JSON.stringify(input)
+    }
+  );
+}
+
+export async function getProfileMeApi(
+  token: string
+): Promise<ProfileMeResponse> {
+  return fetchJson(
+    "/api/profile/me",
+    (raw) => ProfileMeResponseSchema.parse(raw),
+    {
+      method: "GET",
+      headers: buildHeaders(token, false)
+    }
+  );
+}
+
+export async function updateProfileMeApi(
+  patch: UpdateProfileRequest,
+  token: string
+): Promise<UpdateProfileResponse> {
+  return fetchJson(
+    "/api/profile/me",
+    (raw) => UpdateProfileResponseSchema.parse(raw),
+    {
+      method: "PATCH",
+      headers: buildHeaders(token, true),
+      body: JSON.stringify(patch)
     }
   );
 }
@@ -92,19 +174,26 @@ export async function getPresetApi(idOrCode: string): Promise<PresetRecord> {
 }
 
 export async function createPresetApi(
-  definition: GameDefinition
-): Promise<PresetRecord> {
+  definition: GameDefinition,
+  token?: string | null
+): Promise<{ preset: PresetRecord; newlyUnlocked: CosmeticCatalogItem[] }> {
   return fetchJson(
     "/api/presets",
     (raw) => {
       if (raw === null || typeof raw !== "object" || !("preset" in raw)) {
         throw new Error("Missing preset field");
       }
-      return PresetRecordSchema.parse((raw as { preset: unknown }).preset);
+      const obj = raw as { preset: unknown; newlyUnlocked?: unknown };
+      return {
+        preset: PresetRecordSchema.parse(obj.preset),
+        newlyUnlocked: CosmeticCatalogItemSchema.array()
+          .default([])
+          .parse(obj.newlyUnlocked)
+      };
     },
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildHeaders(token, true),
       body: JSON.stringify({ definition })
     }
   );
@@ -112,7 +201,8 @@ export async function createPresetApi(
 
 export async function updatePresetApi(
   id: string,
-  definition: GameDefinition
+  definition: GameDefinition,
+  token?: string | null
 ): Promise<PresetRecord> {
   return fetchJson(
     `/api/presets/${encodeURIComponent(id)}`,
@@ -124,14 +214,15 @@ export async function updatePresetApi(
     },
     {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: buildHeaders(token, true),
       body: JSON.stringify({ definition })
     }
   );
 }
 
 export async function deletePresetApi(
-  id: string
+  id: string,
+  token?: string | null
 ): Promise<{ deleted: boolean; id: string }> {
   return fetchJson(
     `/api/presets/${encodeURIComponent(id)}`,
@@ -147,7 +238,8 @@ export async function deletePresetApi(
       return raw as { deleted: boolean; id: string };
     },
     {
-      method: "DELETE"
+      method: "DELETE",
+      headers: buildHeaders(token, false)
     }
   );
 }

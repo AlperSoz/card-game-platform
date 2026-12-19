@@ -16,7 +16,9 @@ const SAMPLE_PRESETS: PresetSummary[] = [
     maxPlayers: 6,
     houseRules: [],
     createdAt: null,
-    updatedAt: null
+    updatedAt: null,
+    authorPlayerId: null,
+    authorDisplayName: null
   },
   {
     id: "turbo_custom",
@@ -30,7 +32,9 @@ const SAMPLE_PRESETS: PresetSummary[] = [
     maxPlayers: 4,
     houseRules: [],
     createdAt: "2026-12-18T00:00:00.000Z",
-    updatedAt: "2026-12-18T00:00:00.000Z"
+    updatedAt: "2026-12-18T00:00:00.000Z",
+    authorPlayerId: null,
+    authorDisplayName: null
   }
 ];
 

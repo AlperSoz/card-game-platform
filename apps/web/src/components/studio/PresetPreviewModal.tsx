@@ -24,6 +24,7 @@ import { PlayingCard } from "../cards/PlayingCard.js";
 
 interface PresetPreviewModalProps {
   preset: PresetRecord | null;
+  currentPlayerId?: string | null;
   onClose: () => void;
   onHostRoom: (presetId: string) => void;
   onPlaytestWithBots?: (presetId: string) => void;
@@ -90,6 +91,7 @@ function formatPlayModeLabel(mode: PresetRecord["definition"]["playRules"]["mode
 
 export function PresetPreviewModal({
   preset,
+  currentPlayerId = null,
   onClose,
   onHostRoom,
   onPlaytestWithBots,
@@ -113,6 +115,14 @@ export function PresetPreviewModal({
   if (!preset) return null;
 
   const { definition } = preset;
+  const isOwnedByViewer =
+    preset.source === "custom" &&
+    preset.authorPlayerId !== null &&
+    currentPlayerId !== null &&
+    preset.authorPlayerId === currentPlayerId;
+  const canEditPreset =
+    preset.source === "custom" &&
+    (preset.authorPlayerId === null || isOwnedByViewer);
   const totalCards = countTotalDeckCards(definition);
   const sampleCards = sampleRepresentativeCards(definition.deck.cards, 6).map(
     cardTemplateToPreviewInstance
@@ -166,6 +176,19 @@ export function PresetPreviewModal({
               <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-primary)]">
                 {formatPlayModeLabel(definition.playRules.mode)}
               </span>
+              {isOwnedByViewer && (
+                <span className="rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
+                  Yours
+                </span>
+              )}
+              {preset.source === "custom" && preset.authorDisplayName && (
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  By{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {preset.authorDisplayName}
+                  </strong>
+                </span>
+              )}
             </div>
 
             <h2
@@ -340,7 +363,7 @@ export function PresetPreviewModal({
               <span>Clone & Edit in Studio</span>
             </button>
 
-            {preset.source === "custom" && onEdit && (
+            {canEditPreset && onEdit && (
               <button
                 type="button"
                 onClick={() => onEdit(preset.id)}

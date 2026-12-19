@@ -14,21 +14,39 @@ import {
 } from "./sound.js";
 
 const SESSION_KEY = `${BRAND.storagePrefix}:session`;
+const ACCOUNT_SESSION_KEY = `${BRAND.storagePrefix}:accountSession`;
 const DISPLAY_NAME_KEY = `${BRAND.storagePrefix}:displayName`;
 const THEME_KEY = `${BRAND.storagePrefix}:theme`;
 const SOUND_KEY = `${BRAND.storagePrefix}:sound`;
 
+function parseStoredSessionFrom(
+  storage: Storage,
+  key: string
+): GuestSession | null {
+  const raw = storage.getItem(key);
+  if (!raw) return null;
+  const parsedJson: unknown = JSON.parse(raw);
+  const parsed = GuestSessionSchema.safeParse(parsedJson);
+  if (!parsed.success) {
+    storage.removeItem(key);
+    return null;
+  }
+  return parsed.data;
+}
+
 export function loadStoredSession(): GuestSession | null {
   try {
-    const raw = window.sessionStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsedJson: unknown = JSON.parse(raw);
-    const parsed = GuestSessionSchema.safeParse(parsedJson);
-    if (!parsed.success) {
-      window.sessionStorage.removeItem(SESSION_KEY);
-      return null;
-    }
-    return parsed.data;
+    const tabSession = parseStoredSessionFrom(
+      window.sessionStorage,
+      SESSION_KEY
+    );
+    if (tabSession) return tabSession;
+  } catch {
+    // Ignore sessionStorage errors and try localStorage.
+  }
+
+  try {
+    return parseStoredSessionFrom(window.localStorage, ACCOUNT_SESSION_KEY);
   } catch {
     return null;
   }
@@ -40,11 +58,24 @@ export function saveStoredSession(session: GuestSession): void {
   } catch {
     // Ignore storage quota errors in restricted webviews.
   }
+
+  try {
+    if (session.accountKind === "registered") {
+      window.localStorage.setItem(ACCOUNT_SESSION_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // Ignore storage quota errors in restricted webviews.
+  }
 }
 
 export function clearStoredSession(): void {
   try {
     window.sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage access errors.
+  }
+  try {
+    window.localStorage.removeItem(ACCOUNT_SESSION_KEY);
   } catch {
     // Ignore storage access errors.
   }

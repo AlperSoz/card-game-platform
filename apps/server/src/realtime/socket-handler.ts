@@ -29,6 +29,7 @@ import { ZodError, type ZodTypeAny } from "zod";
 import { createGuestSession, verifySessionToken } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
 import type { RoomManager } from "../rooms/room-manager.js";
+import type { StorageRepository } from "../storage/repository.js";
 
 export interface SocketData {
   session?: GuestSession;
@@ -103,7 +104,8 @@ function requireSession(
 export function registerSocketHandlers(
   io: TaloServer,
   roomManager: RoomManager,
-  config: ServerConfig
+  config: ServerConfig,
+  storage?: StorageRepository
 ): void {
   roomManager.setCallbacks({
     onRoomUpdated(room) {
@@ -229,10 +231,17 @@ export function registerSocketHandlers(
       socket.data.session = {
         playerId: payload.playerId,
         displayName: payload.displayName,
-        token
+        token,
+        accountKind: payload.accountKind ?? "guest",
+        username: payload.username ?? null
       };
     } else if (displayName !== undefined) {
-      socket.data.session = createGuestSession(displayName, config.tokenSecret);
+      const guest = createGuestSession(displayName, config.tokenSecret);
+      storage?.upsertGuestUser({
+        playerId: guest.playerId,
+        displayName: guest.displayName
+      });
+      socket.data.session = guest;
     }
 
     next();
@@ -310,10 +319,16 @@ export function registerSocketHandlers(
         session = {
           playerId: verified.playerId,
           displayName: verified.displayName,
-          token: payload.token
+          token: payload.token,
+          accountKind: verified.accountKind ?? "guest",
+          username: verified.username ?? null
         };
       } else {
         session = createGuestSession(payload.displayName!, config.tokenSecret);
+        storage?.upsertGuestUser({
+          playerId: session.playerId,
+          displayName: session.displayName
+        });
       }
 
       const readyPayload = bindSessionAndSync(socket, session);

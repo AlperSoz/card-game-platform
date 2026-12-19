@@ -32,13 +32,17 @@ import { RoomLobbyView } from "../src/views/RoomLobbyView.js";
 const HOST_SESSION: GuestSession = {
   playerId: "p1",
   displayName: "HostAlper",
-  token: "tok-1"
+  token: "tok-1",
+  accountKind: "guest",
+  username: null
 };
 
 const SPEC_SESSION: GuestSession = {
   playerId: "spec_1",
   displayName: "WatcherBesa",
-  token: "tok-spec"
+  token: "tok-spec",
+  accountKind: "guest",
+  username: null
 };
 
 const BASE_ROOM: RoomSnapshot = {
@@ -114,7 +118,9 @@ describe("Phase 9 — Social Multiplayer UI", () => {
           maxPlayers: 6,
           houseRules: MURLAN_PRESET.houseRules,
           createdAt: null,
-          updatedAt: null
+          updatedAt: null,
+          authorPlayerId: null,
+          authorDisplayName: null
         }
       ],
       lobbies: [],

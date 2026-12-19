@@ -120,6 +120,7 @@ export interface RoomManagerOptions {
   lobbyDisconnectGraceMs: number;
   botTurnDelayMs?: number | undefined;
   turnTimerScaleMs?: number | undefined;
+  onMatchResultSaved?: ((result: MatchResult) => void) | undefined;
   callbacks?: RoomManagerCallbacks;
 }
 
@@ -1105,6 +1106,7 @@ export class RoomManager {
       this.clearBotTimer(room);
       this.clearHumanTurnTimer(room, true);
       this.storage.saveMatchResult(room.roomId, applied.matchResult);
+      this.options.onMatchResultSaved?.(applied.matchResult);
       const finalStates = perPlayerStates;
 
       room.status = "lobby";

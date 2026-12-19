@@ -4,6 +4,7 @@ import {
   LayoutGrid,
   LogOut,
   Palette,
+  ShieldCheck,
   Sparkles,
   Wifi,
   WifiOff
@@ -21,7 +22,11 @@ export function TopBar() {
   const activeMainView = useAppStore((s) => s.activeMainView);
   const setActiveMainView = useAppStore((s) => s.setActiveMainView);
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
+  const openProfileDrawer = useAppStore((s) => s.openProfileDrawer);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const signOut = useAppStore((s) => s.signOut);
+
+  const isRegistered = session?.accountKind === "registered";
 
   const inMatchView = matchState !== null || postMatchResult !== null;
   const showMainNav = Boolean(session && !room && !inMatchView);
@@ -151,26 +156,51 @@ export function TopBar() {
             <span className="hidden md:inline">Theme</span>
           </button>
 
+          {session && !isRegistered && !room && !inMatchView && (
+            <button
+              type="button"
+              onClick={() => openAuthModal("upgrade")}
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 md:inline-flex"
+              title="Upgrade guest session to save progress"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Save Progress</span>
+            </button>
+          )}
+
           {session && (
-            <div className="flex min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs sm:gap-2 sm:px-3">
+            <button
+              type="button"
+              onClick={openProfileDrawer}
+              title={
+                isRegistered && session.username
+                  ? `Open profile (@${session.username})`
+                  : "Open profile & unlock progress"
+              }
+              aria-label="Open Profile"
+              className="flex min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs transition hover:border-[var(--accent-primary)]/50 sm:gap-2 sm:px-3"
+            >
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dotClass}`}
                 aria-hidden="true"
               />
-              <StatusIcon
-                className={`hidden h-3.5 w-3.5 shrink-0 sm:block ${statusMeta.textClass}`}
-                aria-hidden="true"
-              />
-              <span className="hidden text-[var(--text-muted)] md:inline">
-                {statusMeta.label}
+              {isRegistered ? (
+                <ShieldCheck
+                  className="hidden h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)] sm:block"
+                  aria-hidden="true"
+                />
+              ) : (
+                <StatusIcon
+                  className={`hidden h-3.5 w-3.5 shrink-0 sm:block ${statusMeta.textClass}`}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="max-w-[68px] truncate font-medium text-[var(--text-primary)] sm:max-w-[140px]">
+                {isRegistered && session.username
+                  ? `@${session.username}`
+                  : session.displayName}
               </span>
-              <span className="hidden text-[var(--border-subtle)] md:inline">
-                ·
-              </span>
-              <span className="max-w-[72px] truncate font-medium text-[var(--text-primary)] sm:max-w-[160px]">
-                {session.displayName}
-              </span>
-            </div>
+            </button>
           )}
 
           {session && !room && (
@@ -178,11 +208,13 @@ export function TopBar() {
               type="button"
               onClick={signOut}
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)] sm:px-2.5"
-              title="Switch guest name"
-              aria-label="Switch Name"
+              title={isRegistered ? "Sign out" : "Switch guest name"}
+              aria-label={isRegistered ? "Sign Out" : "Switch Name"}
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Switch Name</span>
+              <span className="hidden lg:inline">
+                {isRegistered ? "Sign Out" : "Switch Name"}
+              </span>
             </button>
           )}
         </div>

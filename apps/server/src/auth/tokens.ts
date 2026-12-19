@@ -1,11 +1,19 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { DisplayNameSchema, type GuestSession } from "@talo/protocol";
+import {
+  AccountKindSchema,
+  DisplayNameSchema,
+  type AccountKind,
+  type GuestSession
+} from "@talo/protocol";
+import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
 const SessionTokenPayloadSchema = z.object({
   playerId: z.string().min(1),
   displayName: DisplayNameSchema,
-  issuedAt: z.number().int().nonnegative()
+  issuedAt: z.number().int().nonnegative(),
+  accountKind: AccountKindSchema.optional(),
+  username: z.string().nullable().optional()
 });
 
 export type SessionTokenPayload = z.infer<typeof SessionTokenPayloadSchema>;
@@ -65,24 +73,70 @@ export function verifySessionToken(
   }
 }
 
+export function createSessionForUser(
+  input: {
+    playerId: string;
+    displayName: string;
+    accountKind: AccountKind;
+    username: string | null;
+  },
+  secret: string
+): GuestSession {
+  const displayName = DisplayNameSchema.parse(input.displayName);
+  const token = signSessionToken(
+    {
+      playerId: input.playerId,
+      displayName,
+      issuedAt: Date.now(),
+      accountKind: input.accountKind,
+      username: input.username
+    },
+    secret
+  );
+
+  return {
+    playerId: input.playerId,
+    displayName,
+    token,
+    accountKind: input.accountKind,
+    username: input.username
+  };
+}
+
 export function createGuestSession(
   rawDisplayName: string,
   secret: string
 ): GuestSession {
   const displayName = DisplayNameSchema.parse(rawDisplayName);
   const playerId = `usr_${randomUUID()}`;
-  const token = signSessionToken(
+  return createSessionForUser(
     {
       playerId,
       displayName,
-      issuedAt: Date.now()
+      accountKind: "guest",
+      username: null
     },
     secret
   );
+}
 
-  return {
-    playerId,
-    displayName,
-    token
-  };
+export function extractBearerToken(
+  request: Pick<FastifyRequest, "headers">
+): string | null {
+  const header = request.headers.authorization;
+  if (typeof header !== "string") return null;
+  const trimmed = header.trim();
+  if (trimmed.length <= 7) return null;
+  if (!trimmed.slice(0, 7).toLowerCase().startsWith("bearer ")) return null;
+  const token = trimmed.slice(7).trim();
+  return token.length > 0 ? token : null;
+}
+
+export function extractSessionFromRequest(
+  request: Pick<FastifyRequest, "headers">,
+  tokenSecret: string
+): SessionTokenPayload | null {
+  const token = extractBearerToken(request);
+  if (!token) return null;
+  return verifySessionToken(token, tokenSecret);
 }

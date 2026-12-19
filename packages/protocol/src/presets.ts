@@ -21,7 +21,9 @@ export const PresetSummarySchema = z.object({
   maxPlayers: z.number().int().min(1),
   houseRules: HouseRuleDefinitionSchema.array(),
   createdAt: z.string().min(1).nullable(),
-  updatedAt: z.string().min(1).nullable()
+  updatedAt: z.string().min(1).nullable(),
+  authorPlayerId: z.string().nullable().default(null),
+  authorDisplayName: z.string().nullable().default(null)
 });
 export type PresetSummary = z.infer<typeof PresetSummarySchema>;
 

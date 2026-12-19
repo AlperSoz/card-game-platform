@@ -1,15 +1,52 @@
 export {
+  AccountKindSchema,
+  AuthSessionProfileResponseSchema,
   CreateGuestSessionRequestSchema,
   CreateGuestSessionResponseSchema,
   DisplayNameSchema,
   GuestSessionSchema,
+  LoginAccountRequestSchema,
+  PasswordSchema,
+  ProfileCosmeticsSchema,
+  ProfileMeResponseSchema,
+  RegisterAccountRequestSchema,
   SocketAuthHandshakeSchema,
+  UpdateProfileRequestSchema,
+  UpdateProfileResponseSchema,
+  UsernameSchema,
+  UserProfileSchema,
+  UserProfileStatsSchema,
+  type AccountKind,
+  type AuthSessionProfileResponse,
   type CreateGuestSessionRequest,
   type CreateGuestSessionResponse,
   type DisplayName,
   type GuestSession,
-  type SocketAuthHandshake
+  type LoginAccountRequest,
+  type Password,
+  type ProfileCosmetics,
+  type ProfileMeResponse,
+  type RegisterAccountRequest,
+  type SocketAuthHandshake,
+  type UpdateProfileRequest,
+  type UpdateProfileResponse,
+  type Username,
+  type UserProfile,
+  type UserProfileStats
 } from "./auth.js";
+
+export {
+  CosmeticCatalogItemSchema,
+  CosmeticCategorySchema,
+  CosmeticMilestoneMetricSchema,
+  CosmeticUnlockProgressSchema,
+  CosmeticUnlockRuleSchema,
+  type CosmeticCatalogItem,
+  type CosmeticCategory,
+  type CosmeticMilestoneMetric,
+  type CosmeticUnlockProgress,
+  type CosmeticUnlockRule
+} from "./cosmetics.js";
 
 export {
   CreatePresetRequestSchema,
