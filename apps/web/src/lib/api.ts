@@ -2,9 +2,12 @@ import type { GameDefinition } from "@talo/engine";
 import {
   CreateGuestSessionResponseSchema,
   ListLobbiesResponseSchema,
+  ListMatchResultsResponseSchema,
   ListPresetsResponseSchema,
+  MatchResultRecordSchema,
   PresetRecordSchema,
   type CreateGuestSessionResponse,
+  type MatchResultRecord,
   type PresetRecord,
   type PresetSummary,
   type PublicLobbySummary
@@ -154,4 +157,37 @@ export async function listLobbiesApi(): Promise<PublicLobbySummary[]> {
     ListLobbiesResponseSchema.parse(raw)
   );
   return res.lobbies;
+}
+
+export async function listMatchResultsApi(options?: {
+  presetId?: string | undefined;
+  limit?: number | undefined;
+}): Promise<MatchResultRecord[]> {
+  const params = new URLSearchParams();
+  if (options?.presetId && options.presetId !== "all") {
+    params.set("presetId", options.presetId);
+  }
+  params.set("limit", String(options?.limit ?? 100));
+  const query = params.toString();
+  const res = await fetchJson(
+    `/api/matches/results${query ? `?${query}` : ""}`,
+    (raw) => ListMatchResultsResponseSchema.parse(raw)
+  );
+  return res.results;
+}
+
+export async function getMatchResultApi(
+  matchId: string
+): Promise<MatchResultRecord> {
+  return fetchJson(
+    `/api/matches/results/${encodeURIComponent(matchId)}`,
+    (raw) => {
+      if (raw === null || typeof raw !== "object" || !("result" in raw)) {
+        throw new Error("Missing result field");
+      }
+      return MatchResultRecordSchema.parse(
+        (raw as { result: unknown }).result
+      );
+    }
+  );
 }

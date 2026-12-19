@@ -16,6 +16,7 @@ import {
 import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import type { ClientGameIntent, RoomSnapshot } from "@talo/protocol";
+import { useTableShortcuts } from "../../hooks/useTableShortcuts.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 import { getDisplayInitials } from "../table/OpponentSeat.js";
@@ -26,6 +27,7 @@ interface BlackjackTableProps {
   room: RoomSnapshot | null;
   definition: GameDefinition | null;
   isSubmitting: boolean;
+  shortcutsEnabled?: boolean | undefined;
   onSubmitIntent: (intent: ClientGameIntent) => Promise<boolean>;
 }
 
@@ -63,6 +65,7 @@ export function BlackjackTable({
   room,
   definition,
   isSubmitting,
+  shortcutsEnabled = true,
   onSubmitIntent
 }: BlackjackTableProps) {
   const casino = state.casino;
@@ -146,12 +149,56 @@ export function BlackjackTable({
   const waitingForOthersNextHand =
     state.phase === "hand_settlement" && (viewerSeat?.hasConfirmedNextHand ?? false);
 
+  useTableShortcuts({
+    disabled: !shortcutsEnabled || isSubmitting,
+    onConfirm: () => {
+      if (
+        state.phase === "betting" &&
+        !viewerSeat?.isEliminated &&
+        !(viewerSeat && viewerSeat.currentBet > 0) &&
+        betAmount >= minBet &&
+        betAmount <= maxBetAllowed
+      ) {
+        void onSubmitIntent({ type: "place_bet", amount: betAmount });
+      } else if (
+        state.phase === "hand_settlement" &&
+        !waitingForOthersNextHand &&
+        !(viewerSeat?.isEliminated ?? false)
+      ) {
+        void onSubmitIntent({ type: "next_hand" });
+      }
+    },
+    onKey: (lower) => {
+      if (!isViewerTurn) return false;
+      if (lower === "h") {
+        void onSubmitIntent({ type: "blackjack_action", action: "hit" });
+        return true;
+      }
+      if (lower === "s") {
+        void onSubmitIntent({ type: "blackjack_action", action: "stand" });
+        return true;
+      }
+      if (lower === "d" && canDouble) {
+        void onSubmitIntent({
+          type: "blackjack_action",
+          action: "double_down"
+        });
+        return true;
+      }
+      if (lower === "x" && canSplit) {
+        void onSubmitIntent({ type: "blackjack_action", action: "split" });
+        return true;
+      }
+      return false;
+    }
+  });
+
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-2.5 py-1">
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-2 py-0.5">
       {/* Main Blackjack Oval Felt */}
-      <div className="table-felt table-felt-rim relative flex flex-1 flex-col items-center justify-between gap-2.5 rounded-[36px] px-4 py-3 sm:rounded-[64px] sm:px-6 sm:py-4">
+      <div className="table-felt table-felt-rim relative flex flex-1 flex-col items-center justify-between gap-1.5 rounded-[36px] px-4 py-2.5 sm:rounded-[60px] sm:px-6 sm:py-3">
         {/* Dealer Zone */}
-        <div className="flex flex-col items-center gap-1.5">
+        <div className="flex flex-col items-center gap-1">
           <div className="flex flex-wrap items-center justify-center gap-2">
             <span className="rounded-full border border-[var(--accent-primary)]/45 bg-[var(--bg-canvas)]/70 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
               Dealer
@@ -164,7 +211,7 @@ export function BlackjackTable({
             </span>
           </div>
 
-          <div className="flex min-h-[112px] items-center justify-center gap-2">
+          <div className="flex min-h-[104px] items-center justify-center gap-2">
             {bj.dealerVisibleCards.length === 0 ? (
               <div className="flex gap-2 opacity-40">
                 <CardBack size="md" />
@@ -288,7 +335,7 @@ export function BlackjackTable({
           <motion.div
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--bg-surface)]/95 px-4 py-2 text-center shadow-2xl"
+            className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--bg-surface)]/95 px-4 py-1.5 text-center shadow-2xl"
           >
             <p className="font-['Space_Grotesk'] text-sm font-bold text-[var(--accent-primary)] sm:text-base">
               {casino.settlement.headline}
@@ -314,7 +361,7 @@ export function BlackjackTable({
                 return (
                   <div
                     key={hand.handId}
-                    className={`flex flex-col items-center gap-1.5 rounded-2xl border p-2.5 transition ${
+                    className={`flex flex-col items-center gap-1 rounded-2xl border p-2 transition ${
                       isActive
                         ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 shadow-[0_0_24px_rgba(229,184,105,0.22)]"
                         : "border-[var(--border-subtle)]/70 bg-[var(--bg-canvas)]/35"
@@ -340,7 +387,10 @@ export function BlackjackTable({
                           animate={{ opacity: 1, y: 0, scale: 1 }}
                           transition={{ delay: cIdx * 0.06 }}
                         >
-                          <PlayingCard card={card} size="lg" />
+                          <PlayingCard
+                            card={card}
+                            size={otherPlayers.length > 0 ? "md" : "lg"}
+                          />
                         </motion.div>
                       ))}
                     </div>
@@ -375,8 +425,8 @@ export function BlackjackTable({
       </div>
 
       {/* Bottom Contextual Action / Betting Bar */}
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 p-3 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-3 py-2.5 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5">
           <div className="flex items-center gap-2.5">
             <ChipBadge
               amount={viewerSeat?.chips ?? 0}
@@ -453,6 +503,12 @@ export function BlackjackTable({
               >
                 <span>Deal · {formatChips(betAmount)}</span>
                 <ArrowRight className="h-4 w-4" />
+                <kbd
+                  aria-hidden="true"
+                  className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+                >
+                  ↵
+                </kbd>
               </button>
             </div>
           )
@@ -471,6 +527,12 @@ export function BlackjackTable({
             >
               <span>Next Hand</span>
               <ArrowRight className="h-4 w-4" />
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+              >
+                ↵
+              </kbd>
             </button>
           </div>
         ) : (
@@ -485,6 +547,12 @@ export function BlackjackTable({
             >
               <PlusCircle className="h-4 w-4" />
               <span>Hit</span>
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+              >
+                H
+              </kbd>
             </button>
 
             <button
@@ -500,6 +568,12 @@ export function BlackjackTable({
             >
               <Hand className="h-4 w-4" />
               <span>Stand</span>
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+              >
+                S
+              </kbd>
             </button>
 
             <button
@@ -515,6 +589,12 @@ export function BlackjackTable({
             >
               <CopyPlus className="h-4 w-4" />
               <span>Double Down</span>
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+              >
+                D
+              </kbd>
             </button>
 
             <button
@@ -530,6 +610,12 @@ export function BlackjackTable({
             >
               <Split className="h-4 w-4" />
               <span>Split</span>
+              <kbd
+                aria-hidden="true"
+                className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+              >
+                X
+              </kbd>
             </button>
           </div>
         )}

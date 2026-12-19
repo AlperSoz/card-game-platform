@@ -3,6 +3,8 @@ import { ArrowDownAZ, ArrowUpAZ, Eraser, Palette, Spade } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { HandSortMode } from "../../lib/hand-utils.js";
+import { playSoundEffect } from "../../lib/sound.js";
+import { useAppStore } from "../../store/useAppStore.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 
 interface PlayerHandProps {
@@ -32,6 +34,38 @@ export function PlayerHand({
 }: PlayerHandProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(960);
+  const [isDragging, setIsDragging] = useState(false);
+  const sound = useAppStore((s) => s.sound);
+
+  // Drag-swipe multi-card selection state (fast combo building in Murlan, etc.)
+  const dragModeRef = useRef<"select" | "deselect" | null>(null);
+  const dragStartCardRef = useRef<string | null>(null);
+  const dragStartSelectedRef = useRef<boolean>(false);
+  const dragMovedRef = useRef<boolean>(false);
+  const dragTouchedRef = useRef<Set<string>>(new Set());
+  const suppressNextClickRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const handlePointerEnd = () => {
+      if (dragModeRef.current !== null && dragMovedRef.current) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+      }
+      dragModeRef.current = null;
+      dragStartCardRef.current = null;
+      dragMovedRef.current = false;
+      dragTouchedRef.current.clear();
+      setIsDragging(false);
+    };
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
+    return () => {
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
+    };
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -174,7 +208,11 @@ export function PlayerHand({
                 size: "lg",
                 selected,
                 highlighted: isOpeningRequired || isExchangeHighlight,
-                onClick: () => onToggleCard(card.instanceId)
+                onClick: () => {
+                  if (suppressNextClickRef.current) return;
+                  playSoundEffect("card_select", sound);
+                  onToggleCard(card.instanceId);
+                }
               };
               if (badgeText !== undefined) {
                 cardProps.badge = badgeText;
@@ -185,9 +223,41 @@ export function PlayerHand({
                   key={card.instanceId}
                   layout
                   className="shrink-0"
+                  onPointerDown={(e) => {
+                    if (e.button !== undefined && e.button !== 0) return;
+                    dragModeRef.current = selected ? "deselect" : "select";
+                    dragStartCardRef.current = card.instanceId;
+                    dragStartSelectedRef.current = selected;
+                    dragMovedRef.current = false;
+                    dragTouchedRef.current = new Set([card.instanceId]);
+                    setIsDragging(true);
+                  }}
+                  onPointerEnter={() => {
+                    const mode = dragModeRef.current;
+                    if (!mode || dragTouchedRef.current.has(card.instanceId)) {
+                      return;
+                    }
+                    const wantSelected = mode === "select";
+                    if (!dragMovedRef.current) {
+                      dragMovedRef.current = true;
+                      suppressNextClickRef.current = true;
+                      const startId = dragStartCardRef.current;
+                      if (
+                        startId &&
+                        dragStartSelectedRef.current !== wantSelected
+                      ) {
+                        onToggleCard(startId);
+                      }
+                    }
+                    dragTouchedRef.current.add(card.instanceId);
+                    if (selected !== wantSelected) {
+                      playSoundEffect("card_select", sound);
+                      onToggleCard(card.instanceId);
+                    }
+                  }}
                   style={{
                     marginLeft: idx === 0 ? 0 : `${overlapPx}px`,
-                    zIndex: selected ? 40 + idx : idx + 1,
+                    zIndex: isDragging ? idx + 1 : selected ? 40 + idx : idx + 1,
                     transformOrigin: "bottom center"
                   }}
                   animate={{
@@ -196,7 +266,7 @@ export function PlayerHand({
                   }}
                   whileHover={{
                     y: selected ? -28 : arcDrop - 12,
-                    zIndex: 60
+                    zIndex: isDragging ? idx + 1 : 60
                   }}
                   transition={{ type: "spring", stiffness: 380, damping: 26 }}
                 >

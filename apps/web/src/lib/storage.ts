@@ -8,9 +8,15 @@ import {
   type ThemePreferences
 } from "../config/themes.js";
 
+import {
+  DEFAULT_SOUND_PREFERENCES,
+  type SoundPreferences
+} from "./sound.js";
+
 const SESSION_KEY = `${BRAND.storagePrefix}:session`;
 const DISPLAY_NAME_KEY = `${BRAND.storagePrefix}:displayName`;
 const THEME_KEY = `${BRAND.storagePrefix}:theme`;
+const SOUND_KEY = `${BRAND.storagePrefix}:sound`;
 
 export function loadStoredSession(): GuestSession | null {
   try {
@@ -88,6 +94,38 @@ export function loadStoredThemePreferences(): ThemePreferences {
 export function saveStoredThemePreferences(prefs: ThemePreferences): void {
   try {
     window.localStorage.setItem(THEME_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+}
+
+export function loadStoredSoundPreferences(): SoundPreferences {
+  try {
+    const raw = window.localStorage.getItem(SOUND_KEY);
+    if (!raw) return { ...DEFAULT_SOUND_PREFERENCES };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return { ...DEFAULT_SOUND_PREFERENCES };
+    }
+    const candidate = parsed as Record<string, unknown>;
+    const muted =
+      typeof candidate.muted === "boolean"
+        ? candidate.muted
+        : DEFAULT_SOUND_PREFERENCES.muted;
+    const rawVolume = candidate.volume;
+    const volume =
+      typeof rawVolume === "number" && Number.isFinite(rawVolume)
+        ? Math.max(0, Math.min(1, rawVolume))
+        : DEFAULT_SOUND_PREFERENCES.volume;
+    return { muted, volume };
+  } catch {
+    return { ...DEFAULT_SOUND_PREFERENCES };
+  }
+}
+
+export function saveStoredSoundPreferences(prefs: SoundPreferences): void {
+  try {
+    window.localStorage.setItem(SOUND_KEY, JSON.stringify(prefs));
   } catch {
     // Ignore storage access errors in restricted webviews.
   }

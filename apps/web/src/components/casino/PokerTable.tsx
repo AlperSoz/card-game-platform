@@ -3,6 +3,7 @@ import { ArrowRight, Bot, Trophy } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import type { ClientGameIntent, RoomSnapshot } from "@talo/protocol";
+import { useTableShortcuts } from "../../hooks/useTableShortcuts.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 import { getDisplayInitials } from "../table/OpponentSeat.js";
@@ -12,6 +13,7 @@ interface PokerTableProps {
   state: PlayerViewState;
   room: RoomSnapshot | null;
   isSubmitting: boolean;
+  shortcutsEnabled?: boolean | undefined;
   onSubmitIntent: (intent: ClientGameIntent) => Promise<boolean>;
 }
 
@@ -19,6 +21,7 @@ export function PokerTable({
   state,
   room,
   isSubmitting,
+  shortcutsEnabled = true,
   onSubmitIntent
 }: PokerTableProps) {
   const casino = state.casino;
@@ -117,6 +120,45 @@ export function PokerTable({
       });
     }
   };
+
+  useTableShortcuts({
+    disabled: !shortcutsEnabled || isSubmitting,
+    onConfirm: () => {
+      if (
+        state.phase === "hand_settlement" &&
+        !waitingForNextHand &&
+        !(viewerSeat?.isEliminated ?? false)
+      ) {
+        void onSubmitIntent({ type: "next_hand" });
+      }
+    },
+    onKey: (lower) => {
+      if (!isViewerTurn) return false;
+      if (lower === "f") {
+        void onSubmitIntent({ type: "poker_action", action: "fold" });
+        return true;
+      }
+      if (lower === "c") {
+        if (canCheck) {
+          void onSubmitIntent({ type: "poker_action", action: "check" });
+          return true;
+        }
+        if (canCall) {
+          void onSubmitIntent({ type: "poker_action", action: "call" });
+          return true;
+        }
+      }
+      if (lower === "r" && canRaiseOrBet && maxTotalBet >= minBetOrRaise) {
+        handleBetOrRaise();
+        return true;
+      }
+      if (lower === "a" && canRaiseOrBet && maxTotalBet >= minBetOrRaise) {
+        setQuickSize(maxTotalBet);
+        return true;
+      }
+      return false;
+    }
+  });
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-4 py-2">
@@ -422,6 +464,12 @@ export function PokerTable({
               >
                 <span>Next Hand</span>
                 <ArrowRight className="h-4 w-4" />
+                <kbd
+                  aria-hidden="true"
+                  className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+                >
+                  ↵
+                </kbd>
               </button>
             </div>
           ) : (
@@ -433,9 +481,15 @@ export function PokerTable({
                   onClick={() =>
                     void onSubmitIntent({ type: "poker_action", action: "fold" })
                   }
-                  className="rounded-xl border border-[var(--status-danger)]/45 bg-[var(--status-danger)]/10 px-4 py-2.5 text-xs font-bold text-[var(--status-danger)] transition hover:bg-[var(--status-danger)]/20 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/45 bg-[var(--status-danger)]/10 px-4 py-2.5 text-xs font-bold text-[var(--status-danger)] transition hover:bg-[var(--status-danger)]/20 disabled:cursor-not-allowed disabled:opacity-35"
                 >
-                  Fold
+                  <span>Fold</span>
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+                  >
+                    F
+                  </kbd>
                 </button>
 
                 {canCheck ? (
@@ -448,9 +502,15 @@ export function PokerTable({
                         action: "check"
                       })
                     }
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-5 py-2.5 text-xs font-bold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:opacity-40"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-5 py-2.5 text-xs font-bold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:opacity-40"
                   >
-                    Check
+                    <span>Check</span>
+                    <kbd
+                      aria-hidden="true"
+                      className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+                    >
+                      C
+                    </kbd>
                   </button>
                 ) : (
                   <button
@@ -462,11 +522,19 @@ export function PokerTable({
                         action: "call"
                       })
                     }
-                    className="rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 px-5 py-2.5 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/24 disabled:cursor-not-allowed disabled:opacity-35"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 px-5 py-2.5 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/24 disabled:cursor-not-allowed disabled:opacity-35"
                   >
-                    {toCall >= (viewerSeat?.chips ?? 0) && toCall > 0
-                      ? `Call All-In (${formatChips(viewerSeat?.chips ?? 0)})`
-                      : `Call ${formatChips(toCall)}`}
+                    <span>
+                      {toCall >= (viewerSeat?.chips ?? 0) && toCall > 0
+                        ? `Call All-In (${formatChips(viewerSeat?.chips ?? 0)})`
+                        : `Call ${formatChips(toCall)}`}
+                    </span>
+                    <kbd
+                      aria-hidden="true"
+                      className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+                    >
+                      C
+                    </kbd>
                   </button>
                 )}
               </div>
@@ -507,9 +575,15 @@ export function PokerTable({
                     <button
                       type="button"
                       onClick={() => setQuickSize(maxTotalBet)}
-                      className="rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-2 py-1 text-[11px] font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger)]/20"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-2 py-1 text-[11px] font-semibold text-[var(--status-danger)] hover:bg-[var(--status-danger)]/20"
                     >
-                      All-In
+                      <span>All-In</span>
+                      <kbd
+                        aria-hidden="true"
+                        className="hidden rounded border border-current/25 px-1 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+                      >
+                        A
+                      </kbd>
                     </button>
                   </div>
 
@@ -528,13 +602,21 @@ export function PokerTable({
                     type="button"
                     disabled={isSubmitting}
                     onClick={handleBetOrRaise}
-                    className="shrink-0 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-40"
                   >
-                    {betTarget >= maxTotalBet
-                      ? `All-In ${formatChips(maxTotalBet)}`
-                      : poker.currentBetToMatch === 0
-                        ? `Bet ${formatChips(betTarget)}`
-                        : `Raise to ${formatChips(betTarget)}`}
+                    <span>
+                      {betTarget >= maxTotalBet
+                        ? `All-In ${formatChips(maxTotalBet)}`
+                        : poker.currentBetToMatch === 0
+                          ? `Bet ${formatChips(betTarget)}`
+                          : `Raise to ${formatChips(betTarget)}`}
+                    </span>
+                    <kbd
+                      aria-hidden="true"
+                      className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+                    >
+                      R
+                    </kbd>
                   </button>
                 </div>
               )}

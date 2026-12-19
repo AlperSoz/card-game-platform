@@ -109,6 +109,12 @@ export function ActionBar({
                   ? "Drew Card"
                   : "Draw Card"}
             </span>
+            <kbd
+              aria-hidden="true"
+              className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+            >
+              D
+            </kbd>
           </button>
         )}
 
@@ -124,6 +130,12 @@ export function ActionBar({
         >
           <Ban className="h-3.5 w-3.5" />
           <span>Pass</span>
+          <kbd
+            aria-hidden="true"
+            className="hidden rounded border border-current/25 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-75 sm:inline-flex"
+          >
+            P
+          </kbd>
         </button>
 
         <button
@@ -136,6 +148,12 @@ export function ActionBar({
           <span>
             Play{selectedCount > 0 ? ` (${selectedCount})` : ""}
           </span>
+          <kbd
+            aria-hidden="true"
+            className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+          >
+            ↵
+          </kbd>
         </button>
       </div>
     </div>

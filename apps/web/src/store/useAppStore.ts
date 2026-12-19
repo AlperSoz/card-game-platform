@@ -9,6 +9,7 @@ import type {
   BotDifficulty,
   ClientGameIntent,
   GuestSession,
+  MatchResultRecord,
   PresetRecord,
   PresetSummary,
   PublicLobbySummary,
@@ -23,6 +24,7 @@ import {
   deletePresetApi,
   getPresetApi,
   listLobbiesApi,
+  listMatchResultsApi,
   listPresetsApi,
   updatePresetApi
 } from "../lib/api.js";
@@ -53,13 +55,20 @@ import {
   clearStoredSession,
   loadRememberedDisplayName,
   loadStoredSession,
+  loadStoredSoundPreferences,
   loadStoredThemePreferences,
   readInviteCodeFromUrl,
   readPresetCodeFromUrl,
   saveRememberedDisplayName,
   saveStoredSession,
+  saveStoredSoundPreferences,
   saveStoredThemePreferences
 } from "../lib/storage.js";
+import {
+  playEventsAudio,
+  playSoundEffect,
+  type SoundPreferences
+} from "../lib/sound.js";
 import {
   applyFeltCssVariables,
   DEFAULT_THEME_PREFERENCES,
@@ -91,7 +100,7 @@ export interface PostMatchState {
   finalState: PlayerViewState;
 }
 
-export type MainView = "lobbies" | "casino" | "studio";
+export type MainView = "lobbies" | "casino" | "studio" | "history";
 export type PlaytestOrigin = "builder" | "studio" | "casino" | null;
 
 export interface BuilderSession {
@@ -138,12 +147,20 @@ interface AppState {
   theme: ThemePreferences;
   isThemeDrawerOpen: boolean;
 
+  sound: SoundPreferences;
+  matchHistory: MatchResultRecord[];
+  isLoadingHistory: boolean;
+
   setTableFelt: (feltId: TableFeltId) => void;
   setCardBack: (cardBackId: CardBackId) => void;
   setCardFace: (cardFaceId: CardFaceId) => void;
   resetThemeToDefault: () => void;
   openThemeDrawer: () => void;
   closeThemeDrawer: () => void;
+
+  toggleSoundMuted: () => void;
+  setSoundVolume: (volume: number) => void;
+  refreshMatchHistory: (presetId?: string) => Promise<void>;
 
   initializeApp: () => Promise<void>;
   enterAsGuest: (displayName: string) => Promise<boolean>;
@@ -399,23 +416,47 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: matchId,
         postMatchResult: null,
         selectedCardIds: [],
-        recentEvents: events.slice(-15)
+        recentEvents: events.slice(-80)
       });
+      const didBecomeTurn =
+        state.phase === "playing" &&
+        state.currentTurnPlayerId === state.viewerPlayerId;
+      playEventsAudio(events, state.viewerPlayerId, didBecomeTurn, get().sound);
       void get().ensurePresetDefinition(state.presetId);
     });
 
     socket.on("match:state", ({ matchId, state, events }) => {
+      const prevState = get().matchState;
+      const wasViewerTurn =
+        prevState?.phase === "playing" &&
+        prevState.currentTurnPlayerId === state.viewerPlayerId;
+      const isViewerTurnNow =
+        state.phase === "playing" &&
+        state.currentTurnPlayerId === state.viewerPlayerId;
       const handIdSet = new Set(state.viewerHand.map((c) => c.instanceId));
       set((prev) => ({
         matchState: state,
         activeMatchId: matchId,
         selectedCardIds: prev.selectedCardIds.filter((id) => handIdSet.has(id)),
-        recentEvents: [...prev.recentEvents, ...events].slice(-20)
+        recentEvents: [...prev.recentEvents, ...events].slice(-80)
       }));
+      playEventsAudio(
+        events,
+        state.viewerPlayerId,
+        !wasViewerTurn && isViewerTurnNow,
+        get().sound
+      );
       void get().ensurePresetDefinition(state.presetId);
     });
 
     socket.on("match:ended", ({ matchResult, finalState }) => {
+      const viewerPlacement = matchResult.placements.find(
+        (p) => p.playerId === finalState.viewerPlayerId
+      );
+      playSoundEffect(
+        viewerPlacement?.placement === 1 ? "win" : "loss_fold",
+        get().sound
+      );
       set({
         postMatchResult: { matchResult, finalState },
         matchState: null,
@@ -423,6 +464,7 @@ export const useAppStore = create<AppState>((set, get) => {
         selectedCardIds: [],
         isSubmittingIntent: false
       });
+      void get().refreshMatchHistory();
     });
 
     socket.on("match:aborted", ({ reason }) => {
@@ -485,6 +527,45 @@ export const useAppStore = create<AppState>((set, get) => {
 
     theme: loadStoredThemePreferences(),
     isThemeDrawerOpen: false,
+
+    sound: loadStoredSoundPreferences(),
+    matchHistory: [],
+    isLoadingHistory: false,
+
+    toggleSoundMuted() {
+      const current = get().sound;
+      const next: SoundPreferences = { ...current, muted: !current.muted };
+      saveStoredSoundPreferences(next);
+      set({ sound: next });
+      if (!next.muted && next.volume > 0) {
+        playSoundEffect("card_select", next);
+      }
+    },
+
+    setSoundVolume(volume) {
+      const clamped = Number.isFinite(volume)
+        ? Math.max(0, Math.min(1, volume))
+        : 0.7;
+      const next: SoundPreferences = {
+        muted: clamped <= 0 ? true : false,
+        volume: clamped
+      };
+      saveStoredSoundPreferences(next);
+      set({ sound: next });
+    },
+
+    async refreshMatchHistory(presetId) {
+      set({ isLoadingHistory: true });
+      try {
+        const results = await listMatchResultsApi({
+          presetId,
+          limit: 100
+        });
+        set({ matchHistory: results, isLoadingHistory: false });
+      } catch {
+        set({ isLoadingHistory: false });
+      }
+    },
 
     setTableFelt(feltId) {
       const next: ThemePreferences = { ...get().theme, feltId };
@@ -652,6 +733,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setActiveMainView(view) {
       set({ activeMainView: view });
+      if (view === "history") {
+        void get().refreshMatchHistory();
+      }
     },
 
     openHostModalForPreset(presetId) {
@@ -914,6 +998,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       const res = await emitLobbyCreate(activeSocket, payload);
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not create room",
@@ -943,6 +1028,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       const res = await emitLobbyJoin(activeSocket, payload);
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not join room",
@@ -966,6 +1052,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyLeave(activeSocket);
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not leave room",
@@ -991,6 +1078,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyLeave(activeSocket);
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not leave room",
@@ -1017,6 +1105,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbySetReady(activeSocket, { isReady });
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Ready update failed",
@@ -1029,6 +1118,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyUpdateHouseRules(activeSocket, { overrides });
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "House rule update failed",
@@ -1041,6 +1131,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyChangePreset(activeSocket, { presetId });
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not switch game",
@@ -1053,6 +1144,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyKick(activeSocket, { targetPlayerId });
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Kick failed",
@@ -1065,6 +1157,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyAddBot(activeSocket, { difficulty });
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not add bot",
@@ -1077,6 +1170,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return;
       const res = await emitLobbyRemoveBot(activeSocket, { botPlayerId });
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Could not remove bot",
@@ -1089,6 +1183,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!activeSocket) return false;
       const res = await emitLobbyStartMatch(activeSocket, {});
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title: "Cannot start match",
@@ -1198,6 +1293,7 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ isSubmittingIntent: false });
 
       if (!res.ok) {
+        playSoundEffect("error", get().sound);
         pushToast({
           tone: "error",
           title:

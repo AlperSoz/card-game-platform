@@ -1,32 +1,64 @@
 import {
+  BookOpen,
   DoorOpen,
   Palette,
   RotateCcw,
   RotateCw,
-  SlidersHorizontal,
+  ScrollText,
   X
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
-import { BlackjackTable } from "../components/casino/BlackjackTable.js";
-import { PokerTable } from "../components/casino/PokerTable.js";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { SoundControl } from "../components/layout/SoundControl.js";
 import { ActionBar } from "../components/table/ActionBar.js";
 import { CardExchangePanel } from "../components/table/CardExchangePanel.js";
 import { CenterPile } from "../components/table/CenterPile.js";
 import { MatchResultsOverlay } from "../components/table/MatchResultsOverlay.js";
 import { OpponentSeat } from "../components/table/OpponentSeat.js";
 import { PlayerHand } from "../components/table/PlayerHand.js";
+import type { TableInfoTab } from "../components/table/TableInfoDrawer.js";
 import { WildPickerModal } from "../components/table/WildPickerModal.js";
+import { useTableShortcuts } from "../hooks/useTableShortcuts.js";
 import {
+  formatActivityLogEntry,
   getDeclarationChoices,
   getHighestRankCardIds,
   getOpeningRequiredCardId,
   getWildDeclarationTarget,
   isColorOnlyHand,
   orderOpponentsRelativeToViewer,
-  sortHand
+  sortHand,
+  type HandSortMode
 } from "../lib/hand-utils.js";
 import { useAppStore } from "../store/useAppStore.js";
+
+const BlackjackTable = lazy(() =>
+  import("../components/casino/BlackjackTable.js").then((m) => ({
+    default: m.BlackjackTable
+  }))
+);
+
+const PokerTable = lazy(() =>
+  import("../components/casino/PokerTable.js").then((m) => ({
+    default: m.PokerTable
+  }))
+);
+
+const TableInfoDrawer = lazy(() =>
+  import("../components/table/TableInfoDrawer.js").then((m) => ({
+    default: m.TableInfoDrawer
+  }))
+);
+
+const SORT_CYCLE: readonly HandSortMode[] = ["rank_asc", "rank_desc", "suit"];
+
+function TableLoadingFallback() {
+  return (
+    <div className="flex flex-1 items-center justify-center py-12 text-xs text-[var(--text-muted)]">
+      Preparing table…
+    </div>
+  );
+}
 
 export function MatchTableView() {
   const room = useAppStore((s) => s.room);
@@ -39,6 +71,7 @@ export function MatchTableView() {
   const isSubmittingIntent = useAppStore((s) => s.isSubmittingIntent);
   const playtestOrigin = useAppStore((s) => s.playtestOrigin);
   const builderSession = useAppStore((s) => s.builderSession);
+  const isThemeDrawerOpen = useAppStore((s) => s.isThemeDrawerOpen);
 
   const toggleCardSelection = useAppStore((s) => s.toggleCardSelection);
   const setSelectedCardIds = useAppStore((s) => s.setSelectedCardIds);
@@ -51,11 +84,12 @@ export function MatchTableView() {
     (s) => s.leaveRoomAndReturnToBuilder
   );
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
+  const toggleSoundMuted = useAppStore((s) => s.toggleSoundMuted);
 
   const [wildPickerTarget, setWildPickerTarget] = useState<
     "color" | "suit" | null
   >(null);
-  const [showRulesPopover, setShowRulesPopover] = useState(false);
+  const [tableInfoTab, setTableInfoTab] = useState<TableInfoTab | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
 
   const displayState = matchState ?? postMatchResult?.finalState ?? null;
@@ -90,6 +124,15 @@ export function MatchTableView() {
     [displayState]
   );
 
+  const logCount = useMemo(() => {
+    if (!displayState) return 0;
+    let count = 0;
+    for (const ev of recentEvents) {
+      if (formatActivityLogEntry(ev, displayState.players)) count += 1;
+    }
+    return count;
+  }, [recentEvents, displayState]);
+
   const wildRemainingCounts = useMemo(() => {
     if (!displayState || !wildPickerTarget) return undefined;
     const selectedSet = new Set(selectedCardIds);
@@ -115,18 +158,113 @@ export function MatchTableView() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showLeaveConfirm]);
 
+  const isCasinoMode = Boolean(displayState?.casino);
+  const isAnyModalOpen =
+    showLeaveConfirm ||
+    isThemeDrawerOpen ||
+    tableInfoTab !== null ||
+    wildPickerTarget !== null ||
+    postMatchResult !== null;
+
+  const isViewerTurn = Boolean(
+    displayState &&
+      displayState.phase === "playing" &&
+      displayState.currentTurnPlayerId === displayState.viewerPlayerId
+  );
+
+  const selectedCards = useMemo(
+    () =>
+      displayState
+        ? displayState.viewerHand.filter((c) =>
+            selectedCardIds.includes(c.instanceId)
+          )
+        : [],
+    [displayState, selectedCardIds]
+  );
+
+  const handlePlayClick = () => {
+    if (selectedCardIds.length === 0) return;
+    const target = getWildDeclarationTarget(selectedCards, definition);
+    if (target) {
+      setWildPickerTarget(target);
+      return;
+    }
+    void submitIntent({
+      type: "play_cards",
+      cardIds: selectedCardIds
+    });
+  };
+
+  useTableShortcuts({
+    disabled:
+      showLeaveConfirm ||
+      isThemeDrawerOpen ||
+      wildPickerTarget !== null ||
+      postMatchResult !== null,
+    onToggleMute: toggleSoundMuted,
+    onToggleLog: () =>
+      setTableInfoTab((cur) => (cur === "log" ? null : "log")),
+    onToggleShortcuts: () =>
+      setTableInfoTab((cur) => (cur === "shortcuts" ? null : "shortcuts")),
+    onEscape: () => {
+      if (tableInfoTab !== null) {
+        setTableInfoTab(null);
+      } else if (selectedCardIds.length > 0) {
+        clearSelectedCards();
+      }
+    },
+    onConfirm:
+      !isCasinoMode && tableInfoTab === null && displayState
+        ? () => {
+            if (isSubmittingIntent) return;
+            if (displayState.phase === "card_exchange") {
+              const activeExchange = displayState.pendingExchanges.find(
+                (ex) =>
+                  (ex.step === "low_gives_highest" &&
+                    ex.lowPlayerId === displayState.viewerPlayerId) ||
+                  (ex.step === "high_returns_any" &&
+                    ex.highPlayerId === displayState.viewerPlayerId)
+              );
+              if (
+                activeExchange &&
+                selectedCardIds.length === activeExchange.count
+              ) {
+                void submitIntent({
+                  type: "exchange_cards",
+                  cardIds: selectedCardIds
+                });
+              }
+            } else if (isViewerTurn && selectedCardIds.length > 0) {
+              handlePlayClick();
+            }
+          }
+        : undefined,
+    onKey:
+      !isCasinoMode && tableInfoTab === null && displayState
+        ? (lower) => {
+            if (lower === "s") {
+              const idx = SORT_CYCLE.indexOf(handSortMode);
+              setHandSortMode(SORT_CYCLE[(idx + 1) % SORT_CYCLE.length]!);
+              return true;
+            }
+            if (isSubmittingIntent || !isViewerTurn) return false;
+            if (lower === "p") {
+              void submitIntent({ type: "pass" });
+              return true;
+            }
+            if (lower === "d") {
+              void submitIntent({ type: "draw_card" });
+              return true;
+            }
+            return false;
+          }
+        : undefined
+  });
+
   if (!displayState) return null;
 
-  const isCasinoMode = Boolean(displayState.casino);
   const canReturnToBuilder =
     playtestOrigin === "builder" && builderSession !== null;
-
-  const selectedCards = displayState.viewerHand.filter((c) =>
-    selectedCardIds.includes(c.instanceId)
-  );
-  const isViewerTurn =
-    displayState.phase === "playing" &&
-    displayState.currentTurnPlayerId === displayState.viewerPlayerId;
 
   const openingRequiredCardId = getOpeningRequiredCardId(
     displayState,
@@ -145,19 +283,6 @@ export function MatchTableView() {
   const exchangeHighestIds = activeLowExchange
     ? getHighestRankCardIds(displayState.viewerHand, activeLowExchange.count)
     : [];
-
-  const handlePlayClick = () => {
-    if (selectedCardIds.length === 0) return;
-    const target = getWildDeclarationTarget(selectedCards, definition);
-    if (target) {
-      setWildPickerTarget(target);
-      return;
-    }
-    void submitIntent({
-      type: "play_cards",
-      cardIds: selectedCardIds
-    });
-  };
 
   const handleWildSelect = (choice: string) => {
     if (!wildPickerTarget) return;
@@ -192,13 +317,11 @@ export function MatchTableView() {
     return lobbyPlayer ? lobbyPlayer.isConnected : true;
   };
 
-  const appliedRuleEntries = Object.entries(displayState.houseRulesApplied);
-
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col justify-between bg-[var(--bg-canvas)] px-3 pb-3 pt-3 sm:px-6">
       {/* Compact Table HUD */}
-      <div className="relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-4 py-2">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <span className="font-['Space_Grotesk'] text-sm font-bold text-[var(--accent-primary)]">
             {displayState.presetName}
           </span>
@@ -227,85 +350,81 @@ export function MatchTableView() {
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <SoundControl compact />
+
+          <button
+            type="button"
+            onClick={() =>
+              setTableInfoTab((cur) => (cur === "log" ? null : "log"))
+            }
+            aria-label="Activity Log"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
+          >
+            <ScrollText className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="hidden sm:inline">Log</span>
+            {logCount > 0 && (
+              <span className="rounded-full bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-[var(--accent-primary)]">
+                {logCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setTableInfoTab((cur) => (cur === "rules" ? null : "rules"))
+            }
+            aria-label="Rules"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+            <span className="hidden sm:inline">Rules</span>
+          </button>
+
           <button
             type="button"
             onClick={openThemeDrawer}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
             aria-label="Table Appearance"
           >
             <Palette className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span className="hidden sm:inline">Theme</span>
           </button>
 
-          {appliedRuleEntries.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowRulesPopover((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-              <span>Rules</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={handleLeaveClick}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--status-danger)]/50 hover:text-[var(--status-danger)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--status-danger)]/50 hover:text-[var(--status-danger)] sm:px-2.5"
           >
             <DoorOpen className="h-3.5 w-3.5" />
-            <span>Leave</span>
+            <span className="hidden sm:inline">Leave</span>
           </button>
         </div>
-
-        {showRulesPopover && (
-          <div className="absolute right-4 top-12 z-40 w-64 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 shadow-2xl">
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-primary)]">
-              Active House Rules
-            </p>
-            <ul className="mt-2 space-y-1.5 text-xs">
-              {appliedRuleEntries.map(([key, val]) => {
-                const def = room?.houseRuleDefinitions.find(
-                  (d) => d.id === key
-                );
-                return (
-                  <li
-                    key={key}
-                    className="flex items-center justify-between gap-2 text-[var(--text-muted)]"
-                  >
-                    <span className="truncate">{def?.label ?? key}</span>
-                    <span className="font-mono font-semibold text-[var(--text-primary)]">
-                      {typeof val === "boolean"
-                        ? val
-                          ? "On"
-                          : "Off"
-                        : String(val)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
       </div>
 
       {/* Mode-Specific Table Arena */}
       {displayState.casino?.mode === "blackjack_table" ? (
-        <BlackjackTable
-          state={displayState}
-          room={room}
-          definition={definition}
-          isSubmitting={isSubmittingIntent}
-          onSubmitIntent={submitIntent}
-        />
+        <Suspense fallback={<TableLoadingFallback />}>
+          <BlackjackTable
+            state={displayState}
+            room={room}
+            definition={definition}
+            isSubmitting={isSubmittingIntent}
+            shortcutsEnabled={!isAnyModalOpen}
+            onSubmitIntent={submitIntent}
+          />
+        </Suspense>
       ) : displayState.casino?.mode === "betting_showdown" ? (
-        <PokerTable
-          state={displayState}
-          room={room}
-          isSubmitting={isSubmittingIntent}
-          onSubmitIntent={submitIntent}
-        />
+        <Suspense fallback={<TableLoadingFallback />}>
+          <PokerTable
+            state={displayState}
+            room={room}
+            isSubmitting={isSubmittingIntent}
+            shortcutsEnabled={!isAnyModalOpen}
+            onSubmitIntent={submitIntent}
+          />
+        </Suspense>
       ) : (
         <>
           {/* Classic Oval Felt Arena + Opponents */}
@@ -384,6 +503,18 @@ export function MatchTableView() {
           </div>
         </>
       )}
+
+      <Suspense fallback={null}>
+        <TableInfoDrawer
+          activeTab={tableInfoTab}
+          onChangeTab={setTableInfoTab}
+          onClose={() => setTableInfoTab(null)}
+          state={displayState}
+          definition={definition}
+          room={room}
+          recentEvents={recentEvents}
+        />
+      </Suspense>
 
       <WildPickerModal
         isOpen={wildPickerTarget !== null}

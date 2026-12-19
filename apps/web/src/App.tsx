@@ -1,6 +1,5 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { ConnectionBanner } from "./components/layout/ConnectionBanner.js";
-import { ThemePickerDrawer } from "./components/layout/ThemePickerDrawer.js";
 import { ToastStack } from "./components/layout/ToastStack.js";
 import { TopBar } from "./components/layout/TopBar.js";
 import { CreateRoomModal } from "./components/lobby/CreateRoomModal.js";
@@ -11,13 +10,44 @@ import {
   preloadThemeAssets
 } from "./config/themes.js";
 import { useAppStore } from "./store/useAppStore.js";
-import { CasinoFloorView } from "./views/CasinoFloorView.js";
-import { GameBuilderView } from "./views/GameBuilderView.js";
 import { GuestEntryView } from "./views/GuestEntryView.js";
 import { LobbyBrowserView } from "./views/LobbyBrowserView.js";
 import { MatchTableView } from "./views/MatchTableView.js";
-import { PresetLibraryView } from "./views/PresetLibraryView.js";
 import { RoomLobbyView } from "./views/RoomLobbyView.js";
+
+const CasinoFloorView = lazy(() =>
+  import("./views/CasinoFloorView.js").then((m) => ({
+    default: m.CasinoFloorView
+  }))
+);
+const PresetLibraryView = lazy(() =>
+  import("./views/PresetLibraryView.js").then((m) => ({
+    default: m.PresetLibraryView
+  }))
+);
+const GameBuilderView = lazy(() =>
+  import("./views/GameBuilderView.js").then((m) => ({
+    default: m.GameBuilderView
+  }))
+);
+const MatchHistoryView = lazy(() =>
+  import("./views/MatchHistoryView.js").then((m) => ({
+    default: m.MatchHistoryView
+  }))
+);
+const ThemePickerDrawer = lazy(() =>
+  import("./components/layout/ThemePickerDrawer.js").then((m) => ({
+    default: m.ThemePickerDrawer
+  }))
+);
+
+function ViewLoadingFallback() {
+  return (
+    <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center">
+      <p className="text-xs text-[var(--text-muted)]">Loading view…</p>
+    </div>
+  );
+}
 
 export function App() {
   const session = useAppStore((s) => s.session);
@@ -55,7 +85,9 @@ export function App() {
       <TopBar />
       <ConnectionBanner />
       <ToastStack />
-      <ThemePickerDrawer />
+      <Suspense fallback={null}>
+        <ThemePickerDrawer />
+      </Suspense>
 
       {isBootstrapping ? (
         <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center">
@@ -75,13 +107,17 @@ export function App() {
       ) : room ? (
         <RoomLobbyView />
       ) : activeMainView === "casino" ? (
-        <CasinoFloorView />
+        <Suspense fallback={<ViewLoadingFallback />}>
+          <CasinoFloorView />
+        </Suspense>
+      ) : activeMainView === "history" ? (
+        <Suspense fallback={<ViewLoadingFallback />}>
+          <MatchHistoryView />
+        </Suspense>
       ) : activeMainView === "studio" ? (
-        builderSession ? (
-          <GameBuilderView />
-        ) : (
-          <PresetLibraryView />
-        )
+        <Suspense fallback={<ViewLoadingFallback />}>
+          {builderSession ? <GameBuilderView /> : <PresetLibraryView />}
+        </Suspense>
       ) : (
         <LobbyBrowserView />
       )}

@@ -269,16 +269,54 @@ export function getOpeningRequiredCardId(
   return null;
 }
 
-export function formatEngineEventMessage(
+export type ActivityLogTone = "play" | "bomb" | "bet" | "settlement" | "system";
+
+export interface ActivityLogEntry {
+  text: string;
+  tone: ActivityLogTone;
+}
+
+function formatEffectLabel(effectType: string): string {
+  switch (effectType) {
+    case "skip_next":
+      return "Skip";
+    case "reverse_direction":
+      return "Reverse";
+    case "force_draw":
+      return "Forced Draw";
+    case "choose_suit":
+      return "Color/Suit Pick";
+    case "wild":
+      return "Wild";
+    case "clear_pile":
+      return "Clear Pile";
+    case "burn_on_four_of_rank":
+      return "Four-of-a-Kind Burn";
+    default:
+      return effectType;
+  }
+}
+
+export function formatActivityLogEntry(
   event: EngineEvent,
   players: readonly PublicPlayerView[]
-): string | null {
-  const nameOf = (playerId: string) =>
-    players.find((p) => p.playerId === playerId)?.displayName ?? "Player";
+): ActivityLogEntry | null {
+  const nameOf = (playerId: string | null) =>
+    (playerId
+      ? players.find((p) => p.playerId === playerId)?.displayName
+      : undefined) ?? "Player";
 
   switch (event.type) {
+    case "match_started":
+      return {
+        text: `Match started (${event.playerIds.length} players)`,
+        tone: "system"
+      };
     case "round_started":
-      return `Round ${event.roundNumber} started · ${nameOf(event.leaderPlayerId)} leads`;
+      return {
+        text: `Round ${event.roundNumber} started · ${nameOf(event.leaderPlayerId)} leads`,
+        tone: "system"
+      };
     case "cards_played": {
       const cardNames =
         event.cards.length <= 2
@@ -290,35 +328,153 @@ export function formatEngineEventMessage(
         : event.declaredSuit
           ? ` → ${formatSuitSymbol(event.declaredSuit)}`
           : "";
-      return `${nameOf(event.playerId)} played ${cardNames}${comboText}${decl}`;
+      const isBomb = isBombCombo(event.combo);
+      return {
+        text: `${nameOf(event.playerId)} played ${cardNames}${comboText}${decl}`,
+        tone: isBomb ? "bomb" : "play"
+      };
     }
     case "player_passed":
-      return `${nameOf(event.playerId)} passed`;
+      return { text: `${nameOf(event.playerId)} passed`, tone: "system" };
     case "card_drawn":
-      return `${nameOf(event.playerId)} drew ${event.count} card${event.count === 1 ? "" : "s"}${event.fromPenalty ? " (penalty)" : ""}`;
+      return {
+        text: `${nameOf(event.playerId)} drew ${event.count} card${event.count === 1 ? "" : "s"}${event.fromPenalty ? " (penalty)" : ""}`,
+        tone: "play"
+      };
     case "trick_cleared":
-      return `Trick cleared · ${nameOf(event.nextLeaderPlayerId)} leads next`;
+      return {
+        text: `Trick cleared · ${nameOf(event.nextLeaderPlayerId)} leads next`,
+        tone: "system"
+      };
     case "pile_reshuffled":
-      return `Reshuffled ${event.cardCount} discard cards into draw pile`;
-    case "exchange_started":
-      return `Round ${event.roundNumber} King / Beggar exchange started`;
-    case "cards_exchanged":
-      return `${nameOf(event.fromPlayerId)} exchanged ${event.count} card${event.count === 1 ? "" : "s"} with ${nameOf(event.toPlayerId)}`;
-    case "player_finished_round":
-      return `${nameOf(event.playerId)} finished #${event.placement}!`;
-    case "round_ended":
-      return `Round ${event.roundNumber} complete`;
-    case "match_started":
-    case "match_ended":
+      return {
+        text: `Reshuffled ${event.cardCount} discard cards into draw pile`,
+        tone: "system"
+      };
     case "effect_triggered":
+      return {
+        text: `${nameOf(event.playerId)} triggered ${formatEffectLabel(event.effectType)}`,
+        tone: "bomb"
+      };
+    case "exchange_started":
+      return {
+        text: `Round ${event.roundNumber} King / Beggar exchange started`,
+        tone: "system"
+      };
+    case "cards_exchanged":
+      return {
+        text: `${nameOf(event.fromPlayerId)} exchanged ${event.count} card${event.count === 1 ? "" : "s"} with ${nameOf(event.toPlayerId)}`,
+        tone: "play"
+      };
+    case "player_finished_round":
+      return {
+        text: `${nameOf(event.playerId)} finished #${event.placement}!`,
+        tone: "settlement"
+      };
+    case "round_ended":
+      return {
+        text: `Round ${event.roundNumber} complete`,
+        tone: "settlement"
+      };
     case "bet_placed":
+      return {
+        text: `${nameOf(event.playerId)} bet ${event.amount} chips`,
+        tone: "bet"
+      };
     case "blackjack_cards_dealt":
-    case "blackjack_action_taken":
+      return {
+        text: `Hand ${event.handNumber} dealt`,
+        tone: "system"
+      };
+    case "blackjack_action_taken": {
+      const actionLabel =
+        event.action === "double_down"
+          ? "doubled down"
+          : event.action === "split"
+            ? "split hand"
+            : event.action === "hit"
+              ? "hit"
+              : "stood";
+      return {
+        text: `${nameOf(event.playerId)} ${actionLabel}`,
+        tone:
+          event.action === "double_down" || event.action === "split"
+            ? "bet"
+            : "play"
+      };
+    }
     case "dealer_revealed":
-    case "poker_blinds_posted":
+      return {
+        text: event.isBlackjack
+          ? "Dealer revealed Blackjack (21)"
+          : event.isBust
+            ? `Dealer busted (${event.dealerTotal})`
+            : `Dealer revealed ${event.dealerTotal}`,
+        tone: "settlement"
+      };
+    case "poker_blinds_posted": {
+      const parts: string[] = [];
+      if (event.smallBlindPlayerId) {
+        parts.push(
+          `${nameOf(event.smallBlindPlayerId)} SB ${event.smallBlindAmount}`
+        );
+      }
+      if (event.bigBlindPlayerId) {
+        parts.push(
+          `${nameOf(event.bigBlindPlayerId)} BB ${event.bigBlindAmount}`
+        );
+      }
+      return {
+        text: `Hand ${event.handNumber} blinds posted${parts.length > 0 ? ` · ${parts.join(", ")}` : ""}`,
+        tone: "bet"
+      };
+    }
     case "poker_street_dealt":
-    case "poker_action_taken":
+      return {
+        text: `${event.streetName} dealt${event.cards.length > 0 ? ` · ${event.cards.map((c) => `${c.rank}${formatSuitSymbol(c.suit)}`).join(" ")}` : ""}`,
+        tone: "play"
+      };
+    case "poker_action_taken": {
+      const verb =
+        event.action === "fold"
+          ? "folded"
+          : event.action === "check"
+            ? "checked"
+            : event.action === "call"
+              ? `called ${event.amount}`
+              : event.action === "bet"
+                ? `bet ${event.amount}`
+                : event.action === "raise"
+                  ? `raised to ${event.amount}`
+                  : `went All-In (${event.amount})`;
+      return {
+        text: `${nameOf(event.playerId)} ${verb}`,
+        tone:
+          event.action === "fold" || event.action === "check"
+            ? "system"
+            : "bet"
+      };
+    }
     case "hand_settled":
-      return null;
+      return {
+        text: `Hand ${event.handNumber}: ${event.headline}`,
+        tone: "settlement"
+      };
+    case "match_ended": {
+      const winner = event.matchResult.placements[0];
+      return {
+        text: winner
+          ? `Match ended · ${winner.displayName} wins!`
+          : "Match ended",
+        tone: "settlement"
+      };
+    }
   }
+}
+
+export function formatEngineEventMessage(
+  event: EngineEvent,
+  players: readonly PublicPlayerView[]
+): string | null {
+  return formatActivityLogEntry(event, players)?.text ?? null;
 }
