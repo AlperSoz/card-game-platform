@@ -354,5 +354,16 @@ export const MURLAN_PRESET: GameDefinition = {
         }
       ]
     }
-  ]
+  ],
+  teamRules: {
+    supported: true,
+    allowedTeamCounts: [2, 3],
+    playersPerTeam: { min: 2, max: 3 },
+    seatingArrangement: "alternating",
+    roundEndCondition: "all_members_of_one_team_out",
+    scoringMode: "combined_team_points",
+    sweepBonus: 2,
+    teammateExchangeMode: "losing_team_to_winning_team",
+    trickControlWhenPartnerFinished: true
+  }
 };

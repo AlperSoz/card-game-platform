@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
+  AdminUpdateUserRoleRequestSchema,
+  ChangePasswordRequestSchema,
   CreateGuestSessionRequestSchema,
   CreatePresetRequestSchema,
+  DeleteMyAccountRequestSchema,
   LoginAccountRequestSchema,
   RegisterAccountRequestSchema,
   UpdatePresetRequestSchema,
-  UpdateProfileRequestSchema
+  UpdateProfileRequestSchema,
+  type AdminUserSummary
 } from "@talo/protocol";
 import type { FastifyInstance } from "fastify";
 import { ZodError, z } from "zod";
@@ -62,6 +66,29 @@ export function registerHttpRoutes(
 ): void {
   const { config, storage, presetService, cosmeticsService, roomManager } =
     deps;
+
+  const isConfiguredAdminUsername = (username: string | null): boolean => {
+    if (!username) return false;
+    return config.adminUsernames.includes(username.trim().toLowerCase());
+  };
+
+  const syncConfiguredAdminRole = (playerId: string): void => {
+    const user = storage.getUserById(playerId);
+    if (
+      user &&
+      user.accountKind === "registered" &&
+      user.role !== "admin" &&
+      isConfiguredAdminUsername(user.username)
+    ) {
+      storage.updateUserRole(playerId, "admin");
+    }
+  };
+
+  const isLiveAdmin = (playerId: string | null | undefined): boolean => {
+    if (!playerId) return false;
+    syncConfiguredAdminRole(playerId);
+    return storage.getUserById(playerId)?.role === "admin";
+  };
 
   app.get("/health", async () => {
     return {
@@ -135,6 +162,7 @@ export function registerHttpRoutes(
       displayName: parsed.data.displayName,
       defaultCosmetics: DEFAULT_EQUIPPED_COSMETICS
     });
+    syncConfiguredAdminRole(targetPlayerId);
 
     const { profile, catalog, newlyUnlocked } =
       cosmeticsService.buildProfileAndCatalog(targetPlayerId);
@@ -143,7 +171,8 @@ export function registerHttpRoutes(
         playerId: profile.playerId,
         displayName: profile.displayName,
         accountKind: "registered",
-        username: profile.username
+        username: profile.username,
+        role: profile.role
       },
       config.tokenSecret
     );
@@ -175,6 +204,7 @@ export function registerHttpRoutes(
       });
     }
 
+    syncConfiguredAdminRole(user.playerId);
     const { profile, catalog, newlyUnlocked } =
       cosmeticsService.buildProfileAndCatalog(user.playerId);
     const session = createSessionForUser(
@@ -182,7 +212,8 @@ export function registerHttpRoutes(
         playerId: profile.playerId,
         displayName: profile.displayName,
         accountKind: "registered",
-        username: profile.username
+        username: profile.username,
+        role: profile.role
       },
       config.tokenSecret
     );
@@ -215,6 +246,7 @@ export function registerHttpRoutes(
       });
     }
 
+    syncConfiguredAdminRole(callerSession.playerId);
     const { profile, catalog, newlyUnlocked } =
       cosmeticsService.buildProfileAndCatalog(callerSession.playerId);
     return { profile, catalog, newlyUnlocked };
@@ -258,12 +290,25 @@ export function registerHttpRoutes(
       const patch: {
         displayName?: string | undefined;
         equippedCosmetics?: typeof nextCosmetics;
+        favoritePresetIds?: string[] | undefined;
       } = {};
       if (parsed.data.displayName !== undefined) {
         patch.displayName = parsed.data.displayName;
       }
       if (nextCosmetics !== undefined) {
         patch.equippedCosmetics = nextCosmetics;
+      }
+      if (parsed.data.favoritePresetIds !== undefined) {
+        const seen = new Set<string>();
+        const normalized: string[] = [];
+        for (const rawId of parsed.data.favoritePresetIds) {
+          const trimmed = rawId.trim();
+          if (trimmed.length > 0 && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            normalized.push(trimmed);
+          }
+        }
+        patch.favoritePresetIds = normalized;
       }
 
       const updated = storage.updateUserProfile(user.playerId, patch);
@@ -284,7 +329,8 @@ export function registerHttpRoutes(
             playerId: profile.playerId,
             displayName: profile.displayName,
             accountKind: profile.accountKind,
-            username: profile.username
+            username: profile.username,
+            role: profile.role
           },
           config.tokenSecret
         );
@@ -301,6 +347,224 @@ export function registerHttpRoutes(
       }
       throw error;
     }
+  });
+
+  app.post("/api/profile/change-password", async (request, reply) => {
+    const callerSession = extractSessionFromRequest(
+      request,
+      config.tokenSecret
+    );
+    if (!callerSession) {
+      return reply.code(401).send({
+        code: "UNAUTHENTICATED",
+        message: "Valid Bearer session token required"
+      });
+    }
+
+    const parsed = ChangePasswordRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send(formatZodError(parsed.error));
+    }
+
+    const user = storage.getUserById(callerSession.playerId);
+    if (!user || user.accountKind !== "registered" || !user.passwordHash) {
+      return reply.code(400).send({
+        code: "GUEST_ACCOUNT",
+        message: "Only registered accounts have a password to change"
+      });
+    }
+
+    if (!verifyPassword(parsed.data.currentPassword, user.passwordHash)) {
+      return reply.code(401).send({
+        code: "INVALID_CREDENTIALS",
+        message: "Current password is incorrect"
+      });
+    }
+
+    storage.updateUserPassword(
+      user.playerId,
+      hashPassword(parsed.data.newPassword)
+    );
+    return { changed: true };
+  });
+
+  app.delete("/api/profile/me", async (request, reply) => {
+    const callerSession = extractSessionFromRequest(
+      request,
+      config.tokenSecret
+    );
+    if (!callerSession) {
+      return reply.code(401).send({
+        code: "UNAUTHENTICATED",
+        message: "Valid Bearer session token required"
+      });
+    }
+
+    const parsed = DeleteMyAccountRequestSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      return reply.code(400).send(formatZodError(parsed.error));
+    }
+
+    const user = storage.getUserById(callerSession.playerId);
+    if (!user) {
+      return { deleted: true };
+    }
+
+    if (user.accountKind === "registered") {
+      if (
+        !parsed.data.password ||
+        !user.passwordHash ||
+        !verifyPassword(parsed.data.password, user.passwordHash)
+      ) {
+        return reply.code(401).send({
+          code: "INVALID_CREDENTIALS",
+          message: "Please confirm your current password to delete your account"
+        });
+      }
+    }
+
+    storage.deleteUser(user.playerId, { deletePresets: false });
+    return { deleted: true };
+  });
+
+  app.get("/api/admin/users", async (request, reply) => {
+    const callerSession = extractSessionFromRequest(
+      request,
+      config.tokenSecret
+    );
+    if (!callerSession) {
+      return reply.code(401).send({
+        code: "UNAUTHENTICATED",
+        message: "Valid Bearer session token required"
+      });
+    }
+    if (!isLiveAdmin(callerSession.playerId)) {
+      return reply.code(403).send({
+        code: "ADMIN_ONLY",
+        message: "Administrator access is required"
+      });
+    }
+
+    const matchCounts = storage.listAllUserMatchCounts();
+    const users: AdminUserSummary[] = storage.listUsers().map((u) => ({
+      playerId: u.playerId,
+      username: u.username,
+      displayName: u.displayName,
+      accountKind: u.accountKind,
+      role: u.role,
+      presetCount: storage.countCustomPresetsByAuthor(u.playerId),
+      matchesPlayed: matchCounts[u.playerId] ?? 0,
+      virtualBankroll: u.virtualBankroll,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt
+    }));
+    return { users };
+  });
+
+  app.patch<{ Params: { playerId: string } }>(
+    "/api/admin/users/:playerId/role",
+    async (request, reply) => {
+      const callerSession = extractSessionFromRequest(
+        request,
+        config.tokenSecret
+      );
+      if (!callerSession) {
+        return reply.code(401).send({
+          code: "UNAUTHENTICATED",
+          message: "Valid Bearer session token required"
+        });
+      }
+      if (!isLiveAdmin(callerSession.playerId)) {
+        return reply.code(403).send({
+          code: "ADMIN_ONLY",
+          message: "Administrator access is required"
+        });
+      }
+
+      const parsed = AdminUpdateUserRoleRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send(formatZodError(parsed.error));
+      }
+
+      const targetId = request.params.playerId;
+      if (targetId === callerSession.playerId && parsed.data.role !== "admin") {
+        return reply.code(400).send({
+          code: "CANNOT_DEMOTE_SELF",
+          message: "You cannot remove your own administrator role"
+        });
+      }
+
+      const target = storage.getUserById(targetId);
+      if (!target) {
+        return reply.code(404).send({
+          code: "USER_NOT_FOUND",
+          message: `User '${targetId}' was not found`
+        });
+      }
+
+      if (target.accountKind !== "registered" && parsed.data.role === "admin") {
+        return reply.code(400).send({
+          code: "GUEST_CANNOT_BE_ADMIN",
+          message: "Only registered accounts can be promoted to admin"
+        });
+      }
+
+      const updated = storage.updateUserRole(targetId, parsed.data.role)!;
+      const matchCounts = storage.listAllUserMatchCounts();
+      const summary: AdminUserSummary = {
+        playerId: updated.playerId,
+        username: updated.username,
+        displayName: updated.displayName,
+        accountKind: updated.accountKind,
+        role: updated.role,
+        presetCount: storage.countCustomPresetsByAuthor(updated.playerId),
+        matchesPlayed: matchCounts[updated.playerId] ?? 0,
+        virtualBankroll: updated.virtualBankroll,
+        createdAt: updated.createdAt,
+        updatedAt: updated.updatedAt
+      };
+      return { user: summary };
+    }
+  );
+
+  app.delete<{
+    Params: { playerId: string };
+    Querystring: { deletePresets?: string };
+  }>("/api/admin/users/:playerId", async (request, reply) => {
+    const callerSession = extractSessionFromRequest(
+      request,
+      config.tokenSecret
+    );
+    if (!callerSession) {
+      return reply.code(401).send({
+        code: "UNAUTHENTICATED",
+        message: "Valid Bearer session token required"
+      });
+    }
+    if (!isLiveAdmin(callerSession.playerId)) {
+      return reply.code(403).send({
+        code: "ADMIN_ONLY",
+        message: "Administrator access is required"
+      });
+    }
+
+    const targetId = request.params.playerId;
+    if (targetId === callerSession.playerId) {
+      return reply.code(400).send({
+        code: "CANNOT_DELETE_SELF",
+        message: "Use Profile settings to delete your own account"
+      });
+    }
+
+    const deletePresets = request.query.deletePresets === "true";
+    const deleted = storage.deleteUser(targetId, { deletePresets });
+    if (!deleted) {
+      return reply.code(404).send({
+        code: "USER_NOT_FOUND",
+        message: `User '${targetId}' was not found`
+      });
+    }
+    return { deleted: true, playerId: targetId, deletePresets };
   });
 
   app.get("/api/presets", async () => {
@@ -381,7 +645,8 @@ export function registerHttpRoutes(
         const updated = presetService.updateCustomPreset(
           request.params.id,
           parsed.data.definition,
-          callerSession?.playerId ?? null
+          callerSession?.playerId ?? null,
+          isLiveAdmin(callerSession?.playerId)
         );
         if (!updated) {
           return reply.code(404).send({
@@ -413,7 +678,8 @@ export function registerHttpRoutes(
       try {
         const deleted = presetService.deleteCustomPreset(
           request.params.id,
-          callerSession?.playerId ?? null
+          callerSession?.playerId ?? null,
+          isLiveAdmin(callerSession?.playerId)
         );
         if (!deleted) {
           return reply.code(404).send({

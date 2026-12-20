@@ -58,7 +58,7 @@ describe("Lobby lifecycle, invite codes, host controls & dynamic house rules", (
       inviteCode: createPrivate.room.inviteCode.toLowerCase()
     });
     expect(joinByCode.ok).toBe(true);
-    if (!joinByCode.ok) return;
+    if (!joinByCode.ok || joinByCode.pendingApproval) return;
     expect(joinByCode.room.players).toHaveLength(2);
 
     // Guest1 toggles ready

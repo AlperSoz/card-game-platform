@@ -1,4 +1,4 @@
-import type { CardTemplate, GameDefinition } from "../schema.js";
+import { DEFAULT_TEAM_RULES, type CardTemplate, type GameDefinition } from "../schema.js";
 
 const SUITS = [
   { id: "spades", label: "Spades", color: "black" },
@@ -175,5 +175,9 @@ export const TEXAS_HOLDEM_PRESET: GameDefinition = {
         }
       ]
     }
-  ]
+  ],
+  teamRules: {
+    ...DEFAULT_TEAM_RULES,
+    supported: false
+  }
 };

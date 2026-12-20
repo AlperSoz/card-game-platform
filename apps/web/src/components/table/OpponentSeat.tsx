@@ -1,6 +1,7 @@
 import type { PublicPlayerView } from "@talo/engine";
 import type { TableReaction, TurnDeadline } from "@talo/protocol";
 import { Award, Ban, Bot, WifiOff } from "lucide-react";
+import { getTeamMeta } from "../../lib/team-utils.js";
 import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
 import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 
@@ -9,6 +10,7 @@ interface OpponentSeatProps {
   isCurrentTurn: boolean;
   isConnected: boolean;
   isBot?: boolean | undefined;
+  isPartner?: boolean | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   reaction?: TableReaction | null | undefined;
 }
@@ -29,10 +31,12 @@ export function OpponentSeat({
   isCurrentTurn,
   isConnected,
   isBot = false,
+  isPartner = false,
   turnDeadline = null,
   reaction = null
 }: OpponentSeatProps) {
   const initials = getDisplayInitials(player.displayName);
+  const teamMeta = getTeamMeta(player.teamId);
   const activeDeadline =
     turnDeadline && turnDeadline.playerId === player.playerId
       ? turnDeadline
@@ -40,10 +44,12 @@ export function OpponentSeat({
 
   return (
     <div
-      className={`relative flex min-w-[156px] max-w-[208px] items-center gap-2.5 rounded-2xl border px-3 py-2.5 transition ${
+      className={`relative flex min-w-[156px] max-w-[214px] items-center gap-2.5 rounded-2xl border px-3 py-2.5 transition ${
         isCurrentTurn
           ? "border-[var(--accent-primary)] bg-[var(--bg-surface)] shadow-[0_0_24px_rgba(229,184,105,0.22)]"
-          : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/92"
+          : teamMeta
+            ? `${teamMeta.ringClass} bg-[var(--bg-surface)]/92`
+            : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/92"
       }`}
     >
       <SeatReactionBubble reaction={reaction} />
@@ -52,7 +58,9 @@ export function OpponentSeat({
         className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
           isCurrentTurn
             ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
-            : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+            : teamMeta
+              ? `${teamMeta.ringClass} bg-[var(--bg-elevated)] ${teamMeta.textClass}`
+              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
         }`}
       >
         {initials}
@@ -82,12 +90,21 @@ export function OpponentSeat({
           </span>
         </div>
 
-        <div className="mt-1 flex items-center gap-1.5 overflow-hidden">
+        <div className="mt-1 flex flex-wrap items-center gap-1 overflow-hidden">
           {/* Card count chip */}
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
             <span className="inline-block h-2.5 w-2 rounded-[2px] border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)]" />
             {player.handCount}
           </span>
+
+          {teamMeta && (
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${teamMeta.badgeClass}`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${teamMeta.dotClass}`} />
+              {isPartner ? "Partner" : teamMeta.shortLabel}
+            </span>
+          )}
 
           {isBot && (
             <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
@@ -125,6 +142,10 @@ export function OpponentSeat({
           ) : isCurrentTurn ? (
             <span className="text-[10px] font-medium text-[var(--accent-primary)]">
               Acting…
+            </span>
+          ) : isPartner && player.hasPassed && player.finishedPlacement === null ? (
+            <span className="text-[10px] font-medium text-[var(--text-muted)]">
+              Partner passed
             </span>
           ) : (
             <span className="text-[10px] text-transparent" aria-hidden="true">

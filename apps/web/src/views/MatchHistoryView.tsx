@@ -22,6 +22,7 @@ import {
   formatRelativeTime,
   matchIncludesPlayer
 } from "../lib/history-utils.js";
+import { getTeamMeta } from "../lib/team-utils.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 function placementBadgeStyle(placement: number): string {
@@ -109,6 +110,49 @@ function MatchScorecardModal({
         </div>
 
         <div className="space-y-5 overflow-y-auto px-6 py-5">
+          {/* Team Standings (when match used teams) */}
+          {(matchResult.teamPlacements?.length ?? 0) >= 2 && (
+            <div>
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Team Standings
+              </h3>
+              <ul className="mt-2.5 space-y-2">
+                {matchResult.teamPlacements!.map((team) => {
+                  const meta = getTeamMeta(team.teamId);
+                  return (
+                    <li
+                      key={team.teamId}
+                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-xs ${
+                        team.placement === 1
+                          ? meta?.ringClass ??
+                            "border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/10"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold ${placementBadgeStyle(team.placement)}`}
+                        >
+                          {team.placement === 1 && <Crown className="h-3 w-3" />}#
+                          {team.placement}
+                        </span>
+                        <span
+                          className={`h-2 w-2 rounded-full ${meta?.dotClass ?? "bg-[var(--accent-primary)]"}`}
+                        />
+                        <span className="font-bold text-[var(--text-primary)]">
+                          {team.name}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-[var(--text-primary)]">
+                        {team.score} pts
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           {/* Placements Table */}
           <div>
             <h3 className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">

@@ -20,7 +20,8 @@ const GUEST_SESSION: GuestSession = {
   displayName: "AlperGuest",
   token: "tok_guest",
   accountKind: "guest",
-  username: null
+  username: null,
+  role: "user"
 };
 
 const SAMPLE_CATALOG: CosmeticCatalogItem[] = [
@@ -63,6 +64,7 @@ const SAMPLE_PROFILE: UserProfile = {
   displayName: "AlperGuest",
   username: null,
   accountKind: "guest",
+  role: "user",
   createdAt: "2026-12-19T12:00:00.000Z",
   updatedAt: "2026-12-19T12:00:00.000Z",
   equippedCosmetics: {
@@ -72,6 +74,7 @@ const SAMPLE_PROFILE: UserProfile = {
     avatarBadge: null
   },
   unlockedCosmeticIds: ["obsidian-gold"],
+  favoritePresetIds: [],
   virtualBankroll: 1250,
   stats: {
     matchesPlayed: 4,

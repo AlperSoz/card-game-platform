@@ -5,12 +5,24 @@ import type { MatchState } from "./types.js";
 export const MatchPlacementSchema = z.object({
   playerId: z.string().min(1),
   displayName: z.string().min(1),
+  teamId: z.string().min(1).nullable().optional(),
   placement: z.number().int().min(1),
   score: z.number(),
   roundPlacements: z.array(z.number().int().min(1))
 });
 
 export type MatchPlacement = z.infer<typeof MatchPlacementSchema>;
+
+export const TeamPlacementSchema = z.object({
+  teamId: z.string().min(1),
+  name: z.string().min(1),
+  placement: z.number().int().min(1),
+  score: z.number(),
+  playerIds: z.array(z.string().min(1)),
+  roundPlacements: z.array(z.number().int().min(1))
+});
+
+export type TeamPlacement = z.infer<typeof TeamPlacementSchema>;
 
 export const MatchResultSchema = z.object({
   matchId: z.string().min(1),
@@ -21,7 +33,8 @@ export const MatchResultSchema = z.object({
   startedAt: z.string().min(1),
   finishedAt: z.string().min(1),
   roundsPlayed: z.number().int().min(1),
-  placements: MatchPlacementSchema.array().min(1)
+  placements: MatchPlacementSchema.array().min(1),
+  teamPlacements: TeamPlacementSchema.array().optional()
 });
 
 export type MatchResult = z.infer<typeof MatchResultSchema>;
@@ -61,12 +74,13 @@ export function buildMatchResult(state: MatchState): MatchResult {
   const placements: MatchPlacement[] = sorted.map((player, index) => ({
     playerId: player.playerId,
     displayName: player.displayName,
+    teamId: player.teamId ?? null,
     placement: index + 1,
     score: player.score,
     roundPlacements: [...player.roundPlacements]
   }));
 
-  return MatchResultSchema.parse({
+  const rawResult: MatchResult = {
     matchId: state.matchId,
     presetId: state.presetId,
     presetName: state.presetName,
@@ -76,5 +90,36 @@ export function buildMatchResult(state: MatchState): MatchResult {
     finishedAt: state.finishedAt,
     roundsPlayed: state.roundNumber,
     placements
-  });
+  };
+
+  if (state.teams && state.teams.length >= 2) {
+    const sortedTeams = [...state.teams].sort((a, b) => {
+      if (scoringMode === "hand_penalty_sum") {
+        if (a.score !== b.score) return a.score - b.score;
+      } else {
+        if (b.score !== a.score) return b.score - a.score;
+      }
+
+      const aWins = a.roundPlacements.filter((p) => p === 1).length;
+      const bWins = b.roundPlacements.filter((p) => p === 1).length;
+      if (bWins !== aWins) return bWins - aWins;
+
+      const aLast = a.roundPlacements[a.roundPlacements.length - 1] ?? 999;
+      const bLast = b.roundPlacements[b.roundPlacements.length - 1] ?? 999;
+      if (aLast !== bLast) return aLast - bLast;
+
+      return a.teamId.localeCompare(b.teamId);
+    });
+
+    rawResult.teamPlacements = sortedTeams.map((team, idx) => ({
+      teamId: team.teamId,
+      name: team.name,
+      placement: idx + 1,
+      score: team.score,
+      playerIds: [...team.playerIds],
+      roundPlacements: [...team.roundPlacements]
+    }));
+  }
+
+  return MatchResultSchema.parse(rawResult);
 }

@@ -86,7 +86,7 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       asSpectator: true
     });
     expect(joinWatch.ok).toBe(true);
-    if (!joinWatch.ok) return;
+    if (!joinWatch.ok || joinWatch.pendingApproval) return;
     expect(joinWatch.room.spectators).toHaveLength(1);
     expect(joinWatch.room.spectators[0]?.playerId).toBe(
       watcher.ready.session.playerId
@@ -137,7 +137,7 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       roomId: created.room.roomId
     });
     expect(autoWatch.ok).toBe(true);
-    if (!autoWatch.ok) return;
+    if (!autoWatch.ok || autoWatch.pendingApproval) return;
     expect(autoWatch.room.spectators).toHaveLength(1);
     expect(autoWatch.matchState?.matchId).toBe(startedEvent.matchId);
 
@@ -290,7 +290,7 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       inviteCode: created.room.inviteCode
     });
     expect(joinRes.ok).toBe(true);
-    if (!joinRes.ok) return;
+    if (!joinRes.ok || joinRes.pendingApproval) return;
     expect(joinRes.chatMessages).toHaveLength(5);
     expect(joinRes.chatMessages?.[0]?.text).toBe("Message 1");
     expect(joinRes.chatMessages?.[4]?.text).toBe("Message 5");

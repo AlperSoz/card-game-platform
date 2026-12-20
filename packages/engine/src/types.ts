@@ -21,12 +21,22 @@ export interface CardInstance {
 export interface PlayerInput {
   playerId: string;
   displayName: string;
+  teamId?: string | null | undefined;
+}
+
+export interface TeamState {
+  teamId: string;
+  name: string;
+  playerIds: string[];
+  score: number;
+  roundPlacements: number[];
 }
 
 export interface PlayerState {
   playerId: string;
   displayName: string;
   seatIndex: number;
+  teamId?: string | null | undefined;
   hand: CardInstance[];
   hasPassed: boolean;
   finishedPlacement: number | null;
@@ -224,6 +234,7 @@ export interface MatchState {
   turnNumber: number;
   roundTurnNumber: number;
   players: PlayerState[];
+  teams?: TeamState[] | undefined;
   currentTurnIndex: number;
   direction: 1 | -1;
   drawPile: CardInstance[];
@@ -427,6 +438,7 @@ export interface PublicPlayerView {
   playerId: string;
   displayName: string;
   seatIndex: number;
+  teamId?: string | null | undefined;
   handCount: number;
   hasPassed: boolean;
   finishedPlacement: number | null;
@@ -458,6 +470,7 @@ export interface PlayerViewState {
   viewerPlayerId: string;
   viewerHand: CardInstance[];
   players: PublicPlayerView[];
+  teams?: TeamState[] | undefined;
   currentTurnPlayerId: string | null;
   direction: 1 | -1;
   drawPileCount: number;

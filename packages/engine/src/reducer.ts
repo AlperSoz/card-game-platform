@@ -33,8 +33,85 @@ import type {
   PendingExchange,
   PlayerInput,
   PlayerIntent,
-  PlayerState
+  PlayerState,
+  TeamState
 } from "./types.js";
+
+function resolveTeamDisplayName(teamId: string): string {
+  switch (teamId) {
+    case "team_a":
+      return "Team Gold";
+    case "team_b":
+      return "Team Sapphire";
+    case "team_c":
+      return "Team Emerald";
+    default:
+      return teamId
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+}
+
+function getCanonicalTeamOrder(teamIds: Iterable<string>): string[] {
+  const rank = (id: string) => {
+    if (id === "team_a") return 0;
+    if (id === "team_b") return 1;
+    if (id === "team_c") return 2;
+    return 10;
+  };
+  return Array.from(new Set(teamIds)).sort((a, b) => {
+    const diff = rank(a) - rank(b);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
+}
+
+function hasActiveTeams(state: MatchState): boolean {
+  return (state.teams?.length ?? 0) >= 2;
+}
+
+function findTrickClearNextLeaderIndex(
+  state: MatchState,
+  lastPlayedIdx: number,
+  fallbackFromIdx: number
+): number {
+  if (lastPlayedIdx >= 0) {
+    const lastPlayer = state.players[lastPlayedIdx];
+    if (lastPlayer && lastPlayer.finishedPlacement === null) {
+      return lastPlayedIdx;
+    }
+
+    if (
+      lastPlayer &&
+      lastPlayer.teamId &&
+      hasActiveTeams(state) &&
+      state.definition.teamRules.trickControlWhenPartnerFinished
+    ) {
+      const hasActiveTeammate = state.players.some(
+        (p) =>
+          p.finishedPlacement === null &&
+          p.playerId !== lastPlayer.playerId &&
+          p.teamId === lastPlayer.teamId
+      );
+      if (hasActiveTeammate) {
+        return findNextPlayerIndex(
+          state.players,
+          lastPlayedIdx,
+          state.direction,
+          (p) =>
+            p.finishedPlacement === null && p.teamId === lastPlayer.teamId
+        );
+      }
+    }
+  }
+
+  const fromIdx = lastPlayedIdx >= 0 ? lastPlayedIdx : fallbackFromIdx;
+  return findNextPlayerIndex(
+    state.players,
+    fromIdx,
+    state.direction,
+    (p) => p.finishedPlacement === null
+  );
+}
 
 function createEmptyTrick(): ActiveTrick {
   return {
@@ -235,7 +312,8 @@ function buildPendingExchanges(
   definition: GameDefinition,
   players: readonly PlayerState[],
   roundNumber: number,
-  previousRoundFinishedOrder: readonly string[]
+  previousRoundFinishedOrder: readonly string[],
+  teams?: readonly TeamState[]
 ): PendingExchange[] {
   if (
     roundNumber <= 1 ||
@@ -243,6 +321,67 @@ function buildPendingExchanges(
     previousRoundFinishedOrder.length < 2
   ) {
     return [];
+  }
+
+  const isTeamMatch = (teams?.length ?? 0) >= 2;
+  if (isTeamMatch && teams) {
+    const exchangeMode = definition.teamRules.teammateExchangeMode;
+    if (exchangeMode === "none") {
+      return [];
+    }
+    if (exchangeMode === "losing_team_to_winning_team") {
+      const rankedTeams = [...teams].sort((a, b) => {
+        const aLast = a.roundPlacements[a.roundPlacements.length - 1] ?? 999;
+        const bLast = b.roundPlacements[b.roundPlacements.length - 1] ?? 999;
+        return aLast - bLast;
+      });
+      const winningTeam = rankedTeams[0];
+      const losingTeam = rankedTeams[rankedTeams.length - 1];
+      if (!winningTeam || !losingTeam || winningTeam.teamId === losingTeam.teamId) {
+        return [];
+      }
+
+      const orderIndex = new Map(
+        previousRoundFinishedOrder.map((id, idx) => [id, idx])
+      );
+      const winners = [...winningTeam.playerIds].sort(
+        (a, b) => (orderIndex.get(a) ?? 999) - (orderIndex.get(b) ?? 999)
+      );
+      const losers = [...losingTeam.playerIds].sort(
+        (a, b) => (orderIndex.get(b) ?? -1) - (orderIndex.get(a) ?? -1)
+      );
+
+      const exchanges: PendingExchange[] = [];
+      const tiers = definition.roundRules.betweenRoundsExchange.tiers;
+      for (let i = 0; i < tiers.length; i++) {
+        const tier = tiers[i]!;
+        if (players.length < tier.minPlayers) continue;
+        const highPlayerId = winners[i];
+        const lowPlayerId = losers[i];
+        if (!highPlayerId || !lowPlayerId || highPlayerId === lowPlayerId) {
+          continue;
+        }
+        const highPlayer = players.find((p) => p.playerId === highPlayerId);
+        const lowPlayer = players.find((p) => p.playerId === lowPlayerId);
+        if (!highPlayer || !lowPlayer) continue;
+        if (
+          highPlayer.hand.length < tier.count ||
+          lowPlayer.hand.length < tier.count
+        ) {
+          continue;
+        }
+        exchanges.push({
+          id: `ex-r${roundNumber}-${i}`,
+          highPlayerId,
+          lowPlayerId,
+          count: tier.count,
+          step: "low_gives_highest",
+          transferredToHigh: [],
+          returnedToLow: []
+        });
+      }
+      return exchanges;
+    }
   }
 
   const exchanges: PendingExchange[] = [];
@@ -297,6 +436,7 @@ export interface CreateMatchOptions {
   seed: number | string;
   startedAt?: string;
   houseRulesApplied?: Record<string, HouseRuleValue>;
+  teamAssignments?: Record<string, string> | undefined;
 }
 
 export function createMatch(
@@ -315,6 +455,17 @@ export function createMatch(
     );
   }
 
+  const hasTeamAssignments =
+    (options.teamAssignments !== undefined &&
+      Object.keys(options.teamAssignments).length > 0) ||
+    playersInput.some((p) => p.teamId !== undefined && p.teamId !== null);
+
+  if (hasTeamAssignments && !definition.teamRules.supported) {
+    throw new Error(
+      `Team play is not supported for '${definition.meta.name}'`
+    );
+  }
+
   if (definition.playRules.mode === "blackjack_table") {
     return createBlackjackMatchState(definition, playersInput, options);
   }
@@ -323,23 +474,113 @@ export function createMatch(
     return createPokerMatchState(definition, playersInput, options);
   }
 
-  const seenPlayerIds = new Set<string>();
-  const players: PlayerState[] = playersInput.map((input, seatIndex) => {
-    if (seenPlayerIds.has(input.playerId)) {
+  const seenInputIds = new Set<string>();
+  for (const input of playersInput) {
+    if (seenInputIds.has(input.playerId)) {
       throw new Error(`Duplicate playerId '${input.playerId}'`);
     }
-    seenPlayerIds.add(input.playerId);
-    return {
+    seenInputIds.add(input.playerId);
+  }
+
+  let orderedInputs: Array<{
+    playerId: string;
+    displayName: string;
+    teamId: string | null;
+  }>;
+  const teams: TeamState[] = [];
+
+  if (hasTeamAssignments) {
+    if (!definition.teamRules.supported) {
+      throw new Error(
+        `Team play is not supported by '${definition.meta.name}'`
+      );
+    }
+
+    const grouped = new Map<
+      string,
+      Array<{ playerId: string; displayName: string; teamId: string }>
+    >();
+
+    for (const input of playersInput) {
+      const assigned =
+        options.teamAssignments?.[input.playerId] ?? input.teamId ?? null;
+      if (!assigned) {
+        throw new Error(
+          `Player '${input.displayName}' is missing a team assignment`
+        );
+      }
+      const bucket = grouped.get(assigned) ?? [];
+      bucket.push({
+        playerId: input.playerId,
+        displayName: input.displayName,
+        teamId: assigned
+      });
+      grouped.set(assigned, bucket);
+    }
+
+    const teamOrder = getCanonicalTeamOrder(grouped.keys());
+    if (
+      teamOrder.length < 2 ||
+      !definition.teamRules.allowedTeamCounts.includes(teamOrder.length)
+    ) {
+      throw new Error(
+        `Team count ${teamOrder.length} is not allowed (expected: ${definition.teamRules.allowedTeamCounts.join(", ")})`
+      );
+    }
+
+    const expectedSize = grouped.get(teamOrder[0]!)?.length ?? 0;
+    if (
+      expectedSize < definition.teamRules.playersPerTeam.min ||
+      expectedSize > definition.teamRules.playersPerTeam.max
+    ) {
+      throw new Error(
+        `Each team must have ${definition.teamRules.playersPerTeam.min}-${definition.teamRules.playersPerTeam.max} players`
+      );
+    }
+
+    for (const teamId of teamOrder) {
+      const members = grouped.get(teamId) ?? [];
+      if (members.length !== expectedSize) {
+        throw new Error("Teams must have an equal number of players");
+      }
+    }
+
+    orderedInputs = [];
+    for (let slot = 0; slot < expectedSize; slot++) {
+      for (const teamId of teamOrder) {
+        const member = grouped.get(teamId)![slot]!;
+        orderedInputs.push(member);
+      }
+    }
+
+    for (const teamId of teamOrder) {
+      teams.push({
+        teamId,
+        name: resolveTeamDisplayName(teamId),
+        playerIds: grouped.get(teamId)!.map((m) => m.playerId),
+        score: 0,
+        roundPlacements: []
+      });
+    }
+  } else {
+    orderedInputs = playersInput.map((input) => ({
       playerId: input.playerId,
       displayName: input.displayName,
-      seatIndex,
-      hand: [],
-      hasPassed: false,
-      finishedPlacement: null,
-      score: 0,
-      roundPlacements: []
-    };
-  });
+      teamId: null
+    }));
+  }
+
+  const players: PlayerState[] = orderedInputs.map((input, seatIndex) => ({
+    playerId: input.playerId,
+    displayName: input.displayName,
+    seatIndex,
+    teamId: input.teamId,
+    hand: [],
+    hasPassed: false,
+    finishedPlacement: null,
+    score: 0,
+    roundPlacements: []
+  }));
 
   const initialRng = normalizeSeed(options.seed);
   const dealt = dealRound(definition, players, initialRng);
@@ -368,6 +609,7 @@ export function createMatch(
     turnNumber: 0,
     roundTurnNumber: 0,
     players,
+    teams,
     currentTurnIndex: leader.leaderIndex,
     direction: definition.turnOrder.initialDirection,
     drawPile: dealt.drawPile,
@@ -887,17 +1129,57 @@ function finalizeRoundAndAdvance(
 
   // Apply scoring and record placements
   const scoringMode = def.roundRules.scoring.mode;
+  const roundPointsByPlayer = new Map<string, number>();
   for (const player of state.players) {
     const placement = player.finishedPlacement ?? totalPlayers;
     player.roundPlacements.push(placement);
+    let roundPoints = 0;
     if (scoringMode === "placement_points") {
-      player.score += Math.max(0, totalPlayers - placement);
+      roundPoints = Math.max(0, totalPlayers - placement);
     } else if (scoringMode === "wins_only") {
-      player.score += placement === 1 ? 1 : 0;
+      roundPoints = placement === 1 ? 1 : 0;
     } else {
-      const penalty = player.hand.reduce((acc, c) => acc + c.rankValue, 0);
-      player.score += penalty;
+      roundPoints = player.hand.reduce((acc, c) => acc + c.rankValue, 0);
     }
+    player.score += roundPoints;
+    roundPointsByPlayer.set(player.playerId, roundPoints);
+  }
+
+  if (state.teams && state.teams.length >= 2) {
+    const roundTeamScores: Array<{ team: TeamState; roundPoints: number; swept: boolean }> = [];
+    for (const team of state.teams) {
+      const members = state.players.filter((p) => p.teamId === team.teamId);
+      let teamRoundPoints = members.reduce(
+        (sum, member) => sum + (roundPointsByPlayer.get(member.playerId) ?? 0),
+        0
+      );
+      const teamSize = members.length;
+      const swept =
+        scoringMode !== "hand_penalty_sum" &&
+        teamSize > 0 &&
+        members.every(
+          (m) => (m.finishedPlacement ?? totalPlayers) <= teamSize
+        );
+      if (swept && def.teamRules.sweepBonus > 0) {
+        teamRoundPoints += def.teamRules.sweepBonus;
+      }
+      team.score += teamRoundPoints;
+      roundTeamScores.push({ team, roundPoints: teamRoundPoints, swept });
+    }
+
+    roundTeamScores.sort((a, b) => {
+      if (scoringMode === "hand_penalty_sum") {
+        if (a.roundPoints !== b.roundPoints) return a.roundPoints - b.roundPoints;
+      } else {
+        if (b.roundPoints !== a.roundPoints) return b.roundPoints - a.roundPoints;
+      }
+      if (a.swept !== b.swept) return a.swept ? -1 : 1;
+      return a.team.teamId.localeCompare(b.team.teamId);
+    });
+
+    roundTeamScores.forEach((entry, idx) => {
+      entry.team.roundPlacements.push(idx + 1);
+    });
   }
 
   events.push({
@@ -934,7 +1216,8 @@ function finalizeRoundAndAdvance(
     def,
     state.players,
     state.roundNumber,
-    state.previousRoundFinishedOrder
+    state.previousRoundFinishedOrder,
+    state.teams
   );
 
   if (exchanges.length > 0) {
@@ -1212,8 +1495,20 @@ export function applyIntent(
         (p) => p.finishedPlacement === null
       );
 
+      const oneTeamCompletelyOut =
+        hasActiveTeams(next) &&
+        next.definition.teamRules.roundEndCondition ===
+          "all_members_of_one_team_out" &&
+        next.teams!.some((team) =>
+          team.playerIds.every((id) => {
+            const member = next.players.find((p) => p.playerId === id);
+            return member !== undefined && member.finishedPlacement !== null;
+          })
+        );
+
       const roundShouldEnd =
         next.definition.roundRules.endCondition === "single_winner" ||
+        oneTeamCompletelyOut ||
         remainingActive.length <= 1;
 
       if (roundShouldEnd) {
@@ -1233,12 +1528,7 @@ export function applyIntent(
       const nextLeaderIdx =
         currentPlayer.finishedPlacement === null
           ? currentIndex
-          : findNextPlayerIndex(
-              next.players,
-              currentIndex,
-              next.direction,
-              (p) => p.finishedPlacement === null
-            );
+          : findTrickClearNextLeaderIndex(next, currentIndex, currentIndex);
       next.currentTurnIndex = nextLeaderIdx;
       events.push({
         type: "trick_cleared",
@@ -1259,11 +1549,10 @@ export function applyIntent(
 
       if (eligibleOthers.length === 0) {
         movePileToDiscard(next);
-        const nextLeaderIdx = findNextPlayerIndex(
-          next.players,
+        const nextLeaderIdx = findTrickClearNextLeaderIndex(
+          next,
           currentIndex,
-          next.direction,
-          (p) => p.finishedPlacement === null
+          currentIndex
         );
         next.currentTurnIndex = nextLeaderIdx;
         events.push({
@@ -1348,21 +1637,11 @@ export function applyIntent(
         );
         movePileToDiscard(next);
 
-        let nextLeaderIdx: number;
-        if (
-          lastPlayedIdx >= 0 &&
-          next.players[lastPlayedIdx]!.finishedPlacement === null
-        ) {
-          nextLeaderIdx = lastPlayedIdx;
-        } else {
-          const fromIdx = lastPlayedIdx >= 0 ? lastPlayedIdx : currentIndex;
-          nextLeaderIdx = findNextPlayerIndex(
-            next.players,
-            fromIdx,
-            next.direction,
-            (p) => p.finishedPlacement === null
-          );
-        }
+        const nextLeaderIdx = findTrickClearNextLeaderIndex(
+          next,
+          lastPlayedIdx,
+          currentIndex
+        );
 
         next.currentTurnIndex = nextLeaderIdx;
         events.push({

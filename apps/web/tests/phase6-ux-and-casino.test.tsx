@@ -90,7 +90,8 @@ describe("Phase 6 Track A UX fixes & Track B Casino tables", () => {
         displayName: "Alper",
         token: "tok",
         accountKind: "guest",
-        username: null
+        username: null,
+        role: "user"
       },
       presets: PRESET_SUMMARIES
     });

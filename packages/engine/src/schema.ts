@@ -98,6 +98,56 @@ export type MatchTopPlayRules = z.infer<typeof MatchTopPlayRulesSchema>;
 export const PresetCategorySchema = z.enum(["classic", "casino"]);
 export type PresetCategory = z.infer<typeof PresetCategorySchema>;
 
+export const TeamRoundEndConditionSchema = z.enum([
+  "all_members_of_one_team_out",
+  "all_but_one_player"
+]);
+export type TeamRoundEndCondition = z.infer<typeof TeamRoundEndConditionSchema>;
+
+export const TeamScoringModeSchema = z.enum(["combined_team_points"]);
+export type TeamScoringMode = z.infer<typeof TeamScoringModeSchema>;
+
+export const TeammateExchangeModeSchema = z.enum([
+  "none",
+  "losing_team_to_winning_team",
+  "individual"
+]);
+export type TeammateExchangeMode = z.infer<typeof TeammateExchangeModeSchema>;
+
+export const TeamRulesSchema = z.object({
+  supported: z.boolean().default(false),
+  allowedTeamCounts: z.array(z.number().int().min(2).max(4)).min(1).default([2]),
+  playersPerTeam: z
+    .object({
+      min: z.number().int().min(2).max(4),
+      max: z.number().int().min(2).max(4)
+    })
+    .default({ min: 2, max: 3 }),
+  seatingArrangement: z.enum(["alternating"]).default("alternating"),
+  roundEndCondition: TeamRoundEndConditionSchema.default(
+    "all_members_of_one_team_out"
+  ),
+  scoringMode: TeamScoringModeSchema.default("combined_team_points"),
+  sweepBonus: z.number().int().min(0).max(20).default(0),
+  teammateExchangeMode: TeammateExchangeModeSchema.default(
+    "losing_team_to_winning_team"
+  ),
+  trickControlWhenPartnerFinished: z.boolean().default(true)
+});
+export type TeamRules = z.infer<typeof TeamRulesSchema>;
+
+export const DEFAULT_TEAM_RULES: TeamRules = {
+  supported: false,
+  allowedTeamCounts: [2],
+  playersPerTeam: { min: 2, max: 3 },
+  seatingArrangement: "alternating",
+  roundEndCondition: "all_members_of_one_team_out",
+  scoringMode: "combined_team_points",
+  sweepBonus: 0,
+  teammateExchangeMode: "losing_team_to_winning_team",
+  trickControlWhenPartnerFinished: true
+};
+
 export const BlackjackTablePlayRulesSchema = z.object({
   mode: z.literal("blackjack_table"),
   startingChips: z.number().int().min(10).default(1000),
@@ -306,9 +356,18 @@ export const GameDefinitionSchema = z
         ])
       })
     }),
-    houseRules: HouseRuleDefinitionSchema.array().default([])
+    houseRules: HouseRuleDefinitionSchema.array().default([]),
+    teamRules: TeamRulesSchema.default(DEFAULT_TEAM_RULES)
   })
   .superRefine((def, ctx) => {
+    if (def.teamRules.playersPerTeam.max < def.teamRules.playersPerTeam.min) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["teamRules", "playersPerTeam", "max"],
+        message: "teamRules.playersPerTeam.max must be >= min"
+      });
+    }
+
     if (def.meta.maxPlayers < def.meta.minPlayers) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

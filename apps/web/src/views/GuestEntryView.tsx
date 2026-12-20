@@ -1,4 +1,4 @@
-import { ArrowRight, ShieldCheck, Sparkles, Ticket, User } from "lucide-react";
+import { AlertCircle, ArrowRight, ShieldCheck, Sparkles, Ticket, User } from "lucide-react";
 import { motion } from "motion/react";
 import { useState, type FormEvent } from "react";
 import { BRAND } from "../config/brand.js";
@@ -9,6 +9,8 @@ type EntryTab = "guest" | "login" | "register";
 export function GuestEntryView() {
   const rememberedDisplayName = useAppStore((s) => s.rememberedDisplayName);
   const isAuthenticating = useAppStore((s) => s.isAuthenticating);
+  const authError = useAppStore((s) => s.authError);
+  const clearAuthError = useAppStore((s) => s.clearAuthError);
   const pendingInviteCode = useAppStore((s) => s.pendingInviteCode);
   const pendingPresetCode = useAppStore((s) => s.pendingPresetCode);
   const enterAsGuest = useAppStore((s) => s.enterAsGuest);
@@ -114,7 +116,10 @@ export function GuestEntryView() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id);
+                  if (authError) clearAuthError();
+                }}
                 className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
                   active
                     ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow-sm"
@@ -182,7 +187,10 @@ export function GuestEntryView() {
                 autoComplete="username"
                 required
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  if (authError) clearAuthError();
+                }}
                 placeholder="e.g. arber_99"
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
               />
@@ -204,7 +212,10 @@ export function GuestEntryView() {
                 autoFocus={tab === "guest"}
                 required
                 value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  if (authError) clearAuthError();
+                }}
                 placeholder="e.g. Arber"
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
               />
@@ -229,7 +240,10 @@ export function GuestEntryView() {
                 }
                 required
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (authError) clearAuthError();
+                }}
                 placeholder={
                   tab === "login"
                     ? "Enter your password"
@@ -237,6 +251,16 @@ export function GuestEntryView() {
                 }
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
               />
+            </div>
+          )}
+
+          {authError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)]/50 bg-[var(--status-danger)]/12 px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger)]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{authError}</span>
             </div>
           )}
 

@@ -5,6 +5,7 @@ import {
   chooseBotIntent,
   COLOR_RUSH_PRESET,
   createMatch,
+  DEFAULT_TEAM_RULES,
   MURLAN_PRESET,
   validateIntent,
   type BotDifficulty,
@@ -162,7 +163,8 @@ describe("chooseBotIntent (100% data-driven AI bot engine)", () => {
         betweenRoundsExchange: { enabled: false, tiers: [] },
         scoring: { mode: "placement_points" }
       },
-      houseRules: []
+      houseRules: [],
+      teamRules: { ...DEFAULT_TEAM_RULES }
     };
 
     const result = simulateFullBotMatch(customSuitGame, 2, 99, "casual");

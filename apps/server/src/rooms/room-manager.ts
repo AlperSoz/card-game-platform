@@ -16,9 +16,12 @@ import {
 } from "@talo/engine";
 import type {
   BotDifficulty,
+  ChatChannel,
   ChatMessage,
   ClientGameIntent,
+  LobbyJoinAckPayload,
   LobbyPlayer,
+  PendingJoinRequest,
   ProtocolError,
   PublicLobbySummary,
   QuickReactionId,
@@ -27,6 +30,7 @@ import type {
   RoomVisibility,
   Spectator,
   TableReaction,
+  TeamId,
   TurnDeadline,
   TurnTimerSeconds
 } from "@talo/protocol";
@@ -61,9 +65,30 @@ export interface PerPlayerViewEntry {
 }
 
 export interface RoomManagerCallbacks {
+  onPublicLobbiesChanged?: () => void;
   onRoomUpdated?: (room: RoomSnapshot) => void;
   onPlayerKicked?: (
     roomId: string,
+    targetPlayerId: string,
+    targetSocketId: string | null,
+    reason: string
+  ) => void;
+  onJoinRequest?: (
+    roomId: string,
+    hostSocketId: string | null,
+    request: PendingJoinRequest
+  ) => void;
+  onJoinRequestApproved?: (
+    roomId: string,
+    targetPlayerId: string,
+    targetSocketId: string | null,
+    room: RoomSnapshot,
+    matchState: PlayerViewState | null,
+    chatMessages: ChatMessage[]
+  ) => void;
+  onJoinRequestDenied?: (
+    roomId: string,
+    roomName: string,
     targetPlayerId: string,
     targetSocketId: string | null,
     reason: string
@@ -111,7 +136,11 @@ export interface RoomManagerCallbacks {
     displayName: string,
     actionSummary: string
   ) => void;
-  onChatMessage?: (roomId: string, message: ChatMessage) => void;
+  onChatMessage?: (
+    roomId: string,
+    message: ChatMessage,
+    recipientSocketIds?: string[]
+  ) => void;
   onTableReaction?: (roomId: string, reaction: TableReaction) => void;
 }
 
@@ -120,6 +149,7 @@ export interface RoomManagerOptions {
   lobbyDisconnectGraceMs: number;
   botTurnDelayMs?: number | undefined;
   turnTimerScaleMs?: number | undefined;
+  pokerAutoNextHandMs?: number | undefined;
   onMatchResultSaved?: ((result: MatchResult) => void) | undefined;
   callbacks?: RoomManagerCallbacks;
 }
@@ -136,6 +166,7 @@ interface InternalPlayer {
   disconnectTimer: ReturnType<typeof setTimeout> | null;
   isBot: boolean;
   botDifficulty: BotDifficulty | null;
+  teamId: TeamId | null;
 }
 
 interface InternalSpectator {
@@ -145,6 +176,14 @@ interface InternalSpectator {
   socketId: string | null;
   joinedAt: string;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
+}
+
+interface InternalPendingJoinRequest {
+  playerId: string;
+  displayName: string;
+  requestedAt: string;
+  asSpectator: boolean;
+  socketId: string | null;
 }
 
 interface InternalRoom {
@@ -157,13 +196,18 @@ interface InternalRoom {
   presetId: string;
   baseDefinition: GameDefinition;
   effectiveDefinition: GameDefinition;
+  teamsEnabled: boolean;
   houseRuleOverrides: Record<string, HouseRuleValue>;
   houseRulesApplied: Record<string, HouseRuleValue>;
   players: InternalPlayer[];
   spectators: InternalSpectator[];
+  kickedPlayerIds: Set<string>;
+  bannedPlayerIds: Set<string>;
+  pendingJoinRequests: Map<string, InternalPendingJoinRequest>;
   turnTimerSeconds: TurnTimerSeconds;
   activeTurnDeadline: TurnDeadline | null;
   humanTurnTimer: ReturnType<typeof setTimeout> | null;
+  pokerAutoAdvanceTimer: ReturnType<typeof setTimeout> | null;
   chatMessages: ChatMessage[];
   chatRateTimestamps: Map<string, number[]>;
   reactionRateTimestamps: Map<string, number>;
@@ -202,6 +246,7 @@ export class RoomManager {
   private readonly playerRoomIndex = new Map<string, string>();
   private readonly botTurnDelayMs: number;
   private readonly turnTimerScaleMs: number;
+  private readonly pokerAutoNextHandMs: number;
   private callbacks: RoomManagerCallbacks;
 
   constructor(
@@ -211,6 +256,7 @@ export class RoomManager {
   ) {
     this.botTurnDelayMs = options.botTurnDelayMs ?? 650;
     this.turnTimerScaleMs = options.turnTimerScaleMs ?? 1000;
+    this.pokerAutoNextHandMs = options.pokerAutoNextHandMs ?? 3200;
     this.callbacks = options.callbacks ?? {};
   }
 
@@ -263,6 +309,7 @@ export class RoomManager {
           playerCount: room.players.length,
           spectatorCount: room.spectators.length,
           turnTimerSeconds: room.turnTimerSeconds,
+          teamsEnabled: room.teamsEnabled,
           minPlayers: room.effectiveDefinition.meta.minPlayers,
           maxPlayers: room.effectiveDefinition.meta.maxPlayers,
           hostDisplayName: host?.displayName ?? "Host",
@@ -326,7 +373,8 @@ export class RoomManager {
       socketId,
       disconnectTimer: null,
       isBot: false,
-      botDifficulty: null
+      botDifficulty: null,
+      teamId: null
     };
 
     const requestedBots = Math.max(0, input.botCount ?? 0);
@@ -350,13 +398,18 @@ export class RoomManager {
       presetId: preset.id,
       baseDefinition: preset.definition,
       effectiveDefinition: appliedResult.definition,
+      teamsEnabled: false,
       houseRuleOverrides: overrides,
       houseRulesApplied: appliedResult.applied,
       players: [hostPlayer],
       spectators: [],
+      kickedPlayerIds: new Set(),
+      bannedPlayerIds: new Set(),
+      pendingJoinRequests: new Map(),
       turnTimerSeconds: resolvedTurnTimer,
       activeTurnDeadline: null,
       humanTurnTimer: null,
+      pokerAutoAdvanceTimer: null,
       chatMessages: [],
       chatRateTimestamps: new Map(),
       reactionRateTimestamps: new Map(),
@@ -379,6 +432,9 @@ export class RoomManager {
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return { ok: true, room: snapshot };
   }
 
@@ -390,11 +446,7 @@ export class RoomManager {
       inviteCode?: string | undefined;
       asSpectator?: boolean | undefined;
     }
-  ): ManagerResult<{
-    room: RoomSnapshot;
-    matchState: PlayerViewState | null;
-    chatMessages: ChatMessage[];
-  }> {
+  ): ManagerResult<LobbyJoinAckPayload> {
     let targetRoomId: string | undefined;
     if (input.roomId) {
       targetRoomId = input.roomId;
@@ -437,7 +489,7 @@ export class RoomManager {
         ok: true,
         room: snapshot,
         matchState,
-        chatMessages: [...room.chatMessages]
+        chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
       };
     }
 
@@ -458,7 +510,46 @@ export class RoomManager {
         ok: true,
         room: snapshot,
         matchState,
-        chatMessages: [...room.chatMessages]
+        chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
+      };
+    }
+
+    if (room.bannedPlayerIds.has(player.playerId)) {
+      return err(
+        "BANNED_FROM_ROOM",
+        "You have been blocked from rejoining this room."
+      );
+    }
+
+    if (room.kickedPlayerIds.has(player.playerId)) {
+      const requestedAt = new Date().toISOString();
+      const pending: InternalPendingJoinRequest = {
+        playerId: player.playerId,
+        displayName: player.displayName,
+        requestedAt,
+        asSpectator: input.asSpectator === true || room.status === "in_match",
+        socketId
+      };
+      room.pendingJoinRequests.set(player.playerId, pending);
+
+      const host = room.players.find((p) => p.playerId === room.hostPlayerId);
+      const publicRequest: PendingJoinRequest = {
+        playerId: pending.playerId,
+        displayName: pending.displayName,
+        requestedAt: pending.requestedAt,
+        asSpectator: pending.asSpectator
+      };
+      this.callbacks.onJoinRequest?.(
+        room.roomId,
+        host?.socketId ?? null,
+        publicRequest
+      );
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      return {
+        ok: true,
+        pendingApproval: true,
+        roomId: room.roomId,
+        roomName: room.name
       };
     }
 
@@ -479,11 +570,14 @@ export class RoomManager {
         ? filterStateForPlayer(room.matchState, player.playerId)
         : null;
       this.callbacks.onRoomUpdated?.(snapshot);
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
       return {
         ok: true,
         room: snapshot,
         matchState,
-        chatMessages: [...room.chatMessages]
+        chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
       };
     }
 
@@ -502,7 +596,8 @@ export class RoomManager {
       socketId,
       disconnectTimer: null,
       isBot: false,
-      botDifficulty: null
+      botDifficulty: null,
+      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
     };
 
     room.players.push(newPlayer);
@@ -510,11 +605,14 @@ export class RoomManager {
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return {
       ok: true,
       room: snapshot,
       matchState: null,
-      chatMessages: [...room.chatMessages]
+      chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
     };
   }
 
@@ -557,12 +655,16 @@ export class RoomManager {
       socketId: spec.socketId,
       disconnectTimer: null,
       isBot: false,
-      botDifficulty: null
+      botDifficulty: null,
+      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
     });
     this.reindexLobbySeats(room);
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return { ok: true, room: snapshot };
   }
 
@@ -584,12 +686,111 @@ export class RoomManager {
     room.turnTimerSeconds = turnTimerSeconds;
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
+    return { ok: true, room: snapshot };
+  }
+
+  setTeamsEnabled(
+    hostId: string,
+    enabled: boolean
+  ): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.hostPlayerId !== hostId) {
+      return err("HOST_ONLY", "Only the room host can toggle team play");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot change team mode mid-match");
+    }
+    if (enabled && !room.effectiveDefinition.teamRules.supported) {
+      return err(
+        "TEAMS_NOT_SUPPORTED",
+        `Team play is not supported by '${room.effectiveDefinition.meta.name}'`
+      );
+    }
+
+    room.teamsEnabled = enabled;
+    if (enabled) {
+      this.autoBalanceRoomTeamsInternal(room);
+    } else {
+      for (const p of room.players) {
+        p.teamId = null;
+      }
+    }
+
+    const snapshot = this.toRoomSnapshot(room);
+    this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
+    return { ok: true, room: snapshot };
+  }
+
+  assignTeam(
+    requesterId: string,
+    targetPlayerId: string,
+    teamId: TeamId
+  ): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(requesterId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot change teams mid-match");
+    }
+    if (!room.teamsEnabled) {
+      return err("TEAMS_DISABLED", "Enable team play before assigning teams");
+    }
+    const isHost = room.hostPlayerId === requesterId;
+    if (!isHost && requesterId !== targetPlayerId) {
+      return err("HOST_ONLY", "Only the host can move other players between teams");
+    }
+    const allowedTeams = this.getAllowedTeamIdsForRoom(room);
+    if (!allowedTeams.includes(teamId)) {
+      return err(
+        "INVALID_TEAM",
+        `Team '${teamId}' is not allowed for this preset`
+      );
+    }
+    const target = room.players.find((p) => p.playerId === targetPlayerId);
+    if (!target) {
+      return err("PLAYER_NOT_FOUND", "Target player is not seated in this room");
+    }
+    target.teamId = teamId;
+
+    const snapshot = this.toRoomSnapshot(room);
+    this.callbacks.onRoomUpdated?.(snapshot);
+    return { ok: true, room: snapshot };
+  }
+
+  autoBalanceTeams(hostId: string): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.hostPlayerId !== hostId) {
+      return err("HOST_ONLY", "Only the room host can auto-balance teams");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot balance teams mid-match");
+    }
+    if (!room.teamsEnabled) {
+      return err("TEAMS_DISABLED", "Enable team play before balancing teams");
+    }
+    this.autoBalanceRoomTeamsInternal(room);
+    const snapshot = this.toRoomSnapshot(room);
+    this.callbacks.onRoomUpdated?.(snapshot);
     return { ok: true, room: snapshot };
   }
 
   sendChatMessage(
     playerId: string,
-    rawText: string
+    rawText: string,
+    channel: ChatChannel = "all"
   ): ManagerResult<{ message: ChatMessage }> {
     const room = this.getPlayerRoom(playerId);
     if (!room) {
@@ -598,6 +799,25 @@ export class RoomManager {
     const sender = this.findRoomParticipant(room, playerId);
     if (!sender) {
       return err("NOT_IN_ROOM", "You are not a member of this room");
+    }
+
+    let resolvedTeamId: TeamId | null = null;
+    if (channel === "team") {
+      if (sender.isSpectator) {
+        return err(
+          "NOT_SEATED_PLAYER",
+          "Spectators cannot send private team chat messages"
+        );
+      }
+      const seated = room.players.find((p) => p.playerId === playerId);
+      const teamId = seated?.teamId ?? null;
+      if (!teamId || (!room.teamsEnabled && (room.matchState?.teams?.length ?? 0) < 2)) {
+        return err(
+          "TEAMS_DISABLED",
+          "Team chat is only available when assigned to a team"
+        );
+      }
+      resolvedTeamId = teamId;
     }
 
     const trimmed = rawText.trim();
@@ -621,6 +841,8 @@ export class RoomManager {
       senderPlayerId: sender.playerId,
       senderDisplayName: sender.displayName,
       isSpectator: sender.isSpectator,
+      channel,
+      teamId: resolvedTeamId,
       text: trimmed,
       createdAt: new Date(now).toISOString()
     };
@@ -630,7 +852,14 @@ export class RoomManager {
       room.chatMessages.splice(0, room.chatMessages.length - MAX_CHAT_HISTORY);
     }
 
-    this.callbacks.onChatMessage?.(room.roomId, message);
+    if (channel === "team" && resolvedTeamId) {
+      const recipientSocketIds = room.players
+        .filter((p) => p.teamId === resolvedTeamId && p.socketId !== null)
+        .map((p) => p.socketId!);
+      this.callbacks.onChatMessage?.(room.roomId, message, recipientSocketIds);
+    } else {
+      this.callbacks.onChatMessage?.(room.roomId, message);
+    }
     return { ok: true, message };
   }
 
@@ -682,6 +911,9 @@ export class RoomManager {
     // Spectators leaving never abort an active match or transfer host.
     if (this.removeSpectatorFromRoom(room, playerId)) {
       this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
       return { ok: true, leftRoomId: roomId };
     }
 
@@ -712,6 +944,9 @@ export class RoomManager {
 
       if (room.players.some((p) => !p.isBot)) {
         this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+        if (room.visibility === "public") {
+          this.callbacks.onPublicLobbiesChanged?.();
+        }
       } else {
         this.deleteRoom(room);
       }
@@ -719,13 +954,15 @@ export class RoomManager {
     }
 
     this.removePlayerFromRoom(room, playerId);
-    if (!room.players.some((p) => !p.isBot)) {
-      this.deleteRoom(room);
-    } else {
+    if (room.players.some((p) => !p.isBot)) {
       this.reindexLobbySeats(room);
       this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
+    } else {
+      this.deleteRoom(room);
     }
-
     return { ok: true, leftRoomId: roomId };
   }
 
@@ -846,6 +1083,14 @@ export class RoomManager {
     room.effectiveDefinition = appliedResult.definition;
     room.houseRuleOverrides = nextOverrides;
     room.houseRulesApplied = appliedResult.applied;
+    if (!appliedResult.definition.teamRules.supported) {
+      room.teamsEnabled = false;
+      for (const p of room.players) {
+        p.teamId = null;
+      }
+    } else if (room.teamsEnabled) {
+      this.autoBalanceRoomTeamsInternal(room);
+    }
 
     for (const p of room.players) {
       if (!p.isHost && !p.isBot) {
@@ -855,6 +1100,9 @@ export class RoomManager {
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return { ok: true, room: snapshot };
   }
 
@@ -889,6 +1137,9 @@ export class RoomManager {
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return { ok: true, room: snapshot };
   }
 
@@ -917,6 +1168,9 @@ export class RoomManager {
 
     const snapshot = this.toRoomSnapshot(room);
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return { ok: true, room: snapshot };
   }
 
@@ -944,6 +1198,9 @@ export class RoomManager {
     }
 
     const targetSocketId = target.socketId;
+    if (!target.isBot) {
+      room.kickedPlayerIds.add(targetPlayerId);
+    }
     this.removePlayerFromRoom(room, targetPlayerId);
     this.reindexLobbySeats(room);
 
@@ -955,7 +1212,130 @@ export class RoomManager {
       "Removed by room host"
     );
     this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     return { ok: true, room: snapshot };
+  }
+
+  respondToJoinRequest(
+    hostId: string,
+    targetPlayerId: string,
+    approve: boolean
+  ): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.hostPlayerId !== hostId) {
+      return err("HOST_ONLY", "Only the room host can manage join requests");
+    }
+
+    const pending = room.pendingJoinRequests.get(targetPlayerId);
+    if (!pending) {
+      return err(
+        "JOIN_REQUEST_NOT_FOUND",
+        "That rejoin request is no longer pending"
+      );
+    }
+
+    if (!approve) {
+      room.pendingJoinRequests.delete(targetPlayerId);
+      room.kickedPlayerIds.delete(targetPlayerId);
+      room.bannedPlayerIds.add(targetPlayerId);
+
+      const snapshot = this.toRoomSnapshot(room);
+      this.callbacks.onJoinRequestDenied?.(
+        room.roomId,
+        room.name,
+        targetPlayerId,
+        pending.socketId,
+        "You have been blocked from rejoining this room."
+      );
+      this.callbacks.onRoomUpdated?.(snapshot);
+      return { ok: true, room: snapshot };
+    }
+
+    const currentOtherRoom = this.playerRoomIndex.get(targetPlayerId);
+    if (currentOtherRoom && currentOtherRoom !== room.roomId) {
+      room.pendingJoinRequests.delete(targetPlayerId);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      return err(
+        "PLAYER_IN_OTHER_ROOM",
+        "That player is currently in another room"
+      );
+    }
+
+    room.pendingJoinRequests.delete(targetPlayerId);
+    room.kickedPlayerIds.delete(targetPlayerId);
+
+    const joinAsSpectator =
+      pending.asSpectator ||
+      room.status === "in_match" ||
+      room.players.length >= room.effectiveDefinition.meta.maxPlayers;
+
+    if (
+      !room.players.some((p) => p.playerId === targetPlayerId) &&
+      !room.spectators.some((s) => s.playerId === targetPlayerId)
+    ) {
+      if (joinAsSpectator) {
+        room.spectators.push({
+          playerId: pending.playerId,
+          displayName: pending.displayName,
+          isConnected: pending.socketId !== null,
+          socketId: pending.socketId,
+          joinedAt: new Date().toISOString(),
+          disconnectTimer: null
+        });
+      } else {
+        room.players.push({
+          playerId: pending.playerId,
+          displayName: pending.displayName,
+          seatIndex: room.players.length,
+          isHost: false,
+          isReady: false,
+          isConnected: pending.socketId !== null,
+          disconnectedAt: null,
+          socketId: pending.socketId,
+          disconnectTimer: null,
+          isBot: false,
+          botDifficulty: null,
+          teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
+        });
+        this.reindexLobbySeats(room);
+      }
+      this.playerRoomIndex.set(targetPlayerId, room.roomId);
+    }
+
+    const snapshot = this.toRoomSnapshot(room);
+    const matchState = room.matchState
+      ? filterStateForPlayer(room.matchState, targetPlayerId)
+      : null;
+
+    this.callbacks.onJoinRequestApproved?.(
+      room.roomId,
+      targetPlayerId,
+      pending.socketId,
+      snapshot,
+      matchState,
+      this.filterChatMessagesForPlayer(room, targetPlayerId)
+    );
+    this.callbacks.onRoomUpdated?.(snapshot);
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
+    return { ok: true, room: snapshot };
+  }
+
+  cancelJoinRequest(playerId: string, roomId: string): ManagerResult {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return { ok: true };
+    }
+    if (room.pendingJoinRequests.delete(playerId)) {
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    }
+    return { ok: true };
   }
 
   startMatch(
@@ -1015,21 +1395,92 @@ export class RoomManager {
     }
 
     this.reindexLobbySeats(room);
+
+    let teamAssignments: Record<string, string> | undefined;
+    let matchPlayerInputs: Array<{
+      playerId: string;
+      displayName: string;
+      teamId?: string | null;
+    }> = room.players.map((p) => ({
+      playerId: p.playerId,
+      displayName: p.displayName
+    }));
+
+    if (room.teamsEnabled) {
+      if (!appliedResult.definition.teamRules.supported) {
+        return err(
+          "TEAMS_NOT_SUPPORTED",
+          `Team play is not supported by '${appliedResult.definition.meta.name}'`
+        );
+      }
+      const allowedTeams = this.getAllowedTeamIdsForRoom(room);
+      const grouped = new Map<string, InternalPlayer[]>();
+      for (const p of room.players) {
+        if (!p.teamId || !allowedTeams.includes(p.teamId)) {
+          return err(
+            "UNBALANCED_TEAMS",
+            `Assign '${p.displayName}' to a valid team before starting`
+          );
+        }
+        const bucket = grouped.get(p.teamId) ?? [];
+        bucket.push(p);
+        grouped.set(p.teamId, bucket);
+      }
+      const teamOrder = allowedTeams.filter((id) => (grouped.get(id)?.length ?? 0) > 0);
+      if (
+        teamOrder.length < 2 ||
+        !appliedResult.definition.teamRules.allowedTeamCounts.includes(
+          teamOrder.length
+        )
+      ) {
+        return err(
+          "UNBALANCED_TEAMS",
+          `Teams need ${appliedResult.definition.teamRules.allowedTeamCounts.join(" or ")} active teams`
+        );
+      }
+      const expectedSize = grouped.get(teamOrder[0]!)!.length;
+      const minPerTeam = appliedResult.definition.teamRules.playersPerTeam.min;
+      const maxPerTeam = appliedResult.definition.teamRules.playersPerTeam.max;
+      if (expectedSize < minPerTeam || expectedSize > maxPerTeam) {
+        return err(
+          "UNBALANCED_TEAMS",
+          `Each team must have ${minPerTeam}–${maxPerTeam} players (currently ${expectedSize})`
+        );
+      }
+      for (const teamId of teamOrder) {
+        const count = grouped.get(teamId)!.length;
+        if (count !== expectedSize) {
+          return err(
+            "UNBALANCED_TEAMS",
+            "Teams must have equal player counts before starting"
+          );
+        }
+      }
+
+      teamAssignments = {};
+      matchPlayerInputs = [];
+      for (let slot = 0; slot < expectedSize; slot++) {
+        for (const teamId of teamOrder) {
+          const member = grouped.get(teamId)![slot]!;
+          teamAssignments[member.playerId] = teamId;
+          matchPlayerInputs.push({
+            playerId: member.playerId,
+            displayName: member.displayName,
+            teamId
+          });
+        }
+      }
+    }
+
     const matchId = `match_${randomUUID()}`;
     let created: ReturnType<typeof createMatch>;
     try {
-      created = createMatch(
-        appliedResult.definition,
-        room.players.map((p) => ({
-          playerId: p.playerId,
-          displayName: p.displayName
-        })),
-        {
-          matchId,
-          seed: seed ?? randomUUID(),
-          houseRulesApplied: appliedResult.applied
-        }
-      );
+      created = createMatch(appliedResult.definition, matchPlayerInputs, {
+        matchId,
+        seed: seed ?? randomUUID(),
+        houseRulesApplied: appliedResult.applied,
+        ...(teamAssignments ? { teamAssignments } : {})
+      });
     } catch (error) {
       return err(
         "MATCH_START_FAILED",
@@ -1053,9 +1504,31 @@ export class RoomManager {
       created.events
     );
     this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
     this.scheduleNextBotAction(room);
     this.scheduleHumanTurnTimer(room);
     return { ok: true, matchId };
+  }
+
+  rematch(hostId: string): ManagerResult<{ matchId: string }> {
+    const room = this.getPlayerRoom(hostId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.hostPlayerId !== hostId) {
+      return err("HOST_ONLY", "Only the room host can start a rematch");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "A match is already active in this room");
+    }
+    for (const p of room.players) {
+      if (p.isConnected) {
+        p.isReady = true;
+      }
+    }
+    return this.startMatch(hostId);
   }
 
   submitIntent(
@@ -1086,6 +1559,10 @@ export class RoomManager {
       return err("NO_ACTIVE_MATCH", "No match is currently active in this room");
     }
 
+    const prevPhase = room.matchState.phase;
+    const prevCommunityCount =
+      room.matchState.casino?.poker?.communityCards.length ?? 0;
+
     const applied = applyIntent(room.matchState, engineIntent);
     if (!applied.ok) {
       return err(applied.code, applied.message);
@@ -1105,6 +1582,7 @@ export class RoomManager {
     if (applied.matchResult) {
       this.clearBotTimer(room);
       this.clearHumanTurnTimer(room, true);
+      this.clearPokerAutoAdvanceTimer(room);
       this.storage.saveMatchResult(room.roomId, applied.matchResult);
       this.options.onMatchResultSaved?.(applied.matchResult);
       const finalStates = perPlayerStates;
@@ -1124,12 +1602,40 @@ export class RoomManager {
         finalStates
       );
       this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
 
       return {
         ok: true,
         events: applied.events,
         matchResult: applied.matchResult
       };
+    }
+
+    if (
+      applied.state.casino?.mode === "betting_showdown" &&
+      applied.state.phase === "hand_settlement"
+    ) {
+      if (prevPhase !== "hand_settlement" && this.pokerAutoNextHandMs > 0) {
+        this.clearPokerAutoAdvanceTimer(room);
+        const poker = applied.state.casino.poker;
+        const newCommunityCount = poker?.communityCards.length ?? 0;
+        const isMultiStreetAllInRunout =
+          (poker?.allInPlayerIds.length ?? 0) > 0 &&
+          newCommunityCount > prevCommunityCount &&
+          (newCommunityCount - prevCommunityCount >= 2 ||
+            (prevCommunityCount === 0 && newCommunityCount === 5));
+        const delayMs = isMultiStreetAllInRunout
+          ? Math.round(this.pokerAutoNextHandMs * 1.875)
+          : this.pokerAutoNextHandMs;
+        const expectedRound = applied.state.roundNumber;
+        room.pokerAutoAdvanceTimer = setTimeout(() => {
+          this.executePokerAutoAdvance(room.roomId, matchId, expectedRound);
+        }, delayMs);
+      }
+    } else {
+      this.clearPokerAutoAdvanceTimer(room);
     }
 
     this.scheduleNextBotAction(room);
@@ -1141,6 +1647,15 @@ export class RoomManager {
   }
 
   handleSocketDisconnect(playerId: string, socketId: string): void {
+    // Clean up any stale pending join requests held by the disconnecting socket.
+    for (const candidate of this.rooms.values()) {
+      const pending = candidate.pendingJoinRequests.get(playerId);
+      if (pending && pending.socketId === socketId) {
+        candidate.pendingJoinRequests.delete(playerId);
+        this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(candidate));
+      }
+    }
+
     const room = this.getPlayerRoom(playerId);
     if (!room) return;
 
@@ -1229,7 +1744,7 @@ export class RoomManager {
         roomId: room.roomId,
         room: snapshot,
         matchState,
-        chatMessages: [...room.chatMessages]
+        chatMessages: this.filterChatMessagesForPlayer(room, playerId)
       };
     }
 
@@ -1250,7 +1765,7 @@ export class RoomManager {
         roomId: room.roomId,
         room: snapshot,
         matchState,
-        chatMessages: [...room.chatMessages]
+        chatMessages: this.filterChatMessagesForPlayer(room, playerId)
       };
     }
 
@@ -1262,6 +1777,7 @@ export class RoomManager {
     for (const room of this.rooms.values()) {
       this.clearBotTimer(room);
       this.clearHumanTurnTimer(room, false);
+      this.clearPokerAutoAdvanceTimer(room);
       for (const player of room.players) {
         this.clearPlayerTimer(player);
       }
@@ -1298,7 +1814,8 @@ export class RoomManager {
       socketId: null,
       disconnectTimer: null,
       isBot: true,
-      botDifficulty: difficulty
+      botDifficulty: difficulty,
+      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
     };
   }
 
@@ -1306,6 +1823,51 @@ export class RoomManager {
     if (room.botTurnTimer !== null) {
       clearTimeout(room.botTurnTimer);
       room.botTurnTimer = null;
+    }
+  }
+
+  private clearPokerAutoAdvanceTimer(room: InternalRoom): void {
+    if (room.pokerAutoAdvanceTimer !== null) {
+      clearTimeout(room.pokerAutoAdvanceTimer);
+      room.pokerAutoAdvanceTimer = null;
+    }
+  }
+
+  private executePokerAutoAdvance(
+    roomId: string,
+    expectedMatchId: string,
+    expectedRoundNumber: number
+  ): void {
+    const room = this.rooms.get(roomId);
+    if (!room) return;
+    room.pokerAutoAdvanceTimer = null;
+
+    if (
+      room.status !== "in_match" ||
+      room.activeMatchId !== expectedMatchId ||
+      !room.matchState ||
+      room.matchState.phase !== "hand_settlement" ||
+      room.matchState.roundNumber !== expectedRoundNumber ||
+      room.matchState.casino?.mode !== "betting_showdown"
+    ) {
+      return;
+    }
+
+    const unconfirmedIds = room.matchState.casino.seats
+      .filter((s) => !s.isEliminated && !s.hasConfirmedNextHand)
+      .map((s) => s.playerId);
+
+    for (const playerId of unconfirmedIds) {
+      if (
+        room.status !== "in_match" ||
+        room.activeMatchId !== expectedMatchId ||
+        !room.matchState ||
+        room.matchState.phase !== "hand_settlement" ||
+        room.matchState.roundNumber !== expectedRoundNumber
+      ) {
+        break;
+      }
+      this.applyMatchIntent(room, { type: "next_hand", playerId });
     }
   }
 
@@ -1337,6 +1899,13 @@ export class RoomManager {
     }
 
     if (state.phase === "hand_settlement" && state.casino) {
+      // Skip human shot-clock during Texas Hold'em automatic post-hand advance.
+      if (
+        state.casino.mode === "betting_showdown" &&
+        this.pokerAutoNextHandMs > 0
+      ) {
+        return null;
+      }
       for (const seat of state.casino.seats) {
         if (!seat.isEliminated && !seat.hasConfirmedNextHand) {
           const internal = room.players.find((p) => p.playerId === seat.playerId);
@@ -1834,6 +2403,7 @@ export class RoomManager {
   private resetRoomToLobbyAfterAbort(room: InternalRoom): void {
     this.clearBotTimer(room);
     this.clearHumanTurnTimer(room, true);
+    this.clearPokerAutoAdvanceTimer(room);
     room.status = "lobby";
     room.activeMatchId = null;
     room.matchState = null;
@@ -1853,6 +2423,17 @@ export class RoomManager {
   private deleteRoom(room: InternalRoom): void {
     this.clearBotTimer(room);
     this.clearHumanTurnTimer(room, false);
+    this.clearPokerAutoAdvanceTimer(room);
+    for (const pending of room.pendingJoinRequests.values()) {
+      this.callbacks.onJoinRequestDenied?.(
+        room.roomId,
+        room.name,
+        pending.playerId,
+        pending.socketId,
+        "Room closed because all players left"
+      );
+    }
+    room.pendingJoinRequests.clear();
     for (const p of room.players) {
       this.clearPlayerTimer(p);
       this.playerRoomIndex.delete(p.playerId);
@@ -1869,8 +2450,61 @@ export class RoomManager {
         );
       }
     }
+    const wasPublic = room.visibility === "public";
     this.inviteIndex.delete(room.inviteCode);
     this.rooms.delete(room.roomId);
+    if (wasPublic) {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
+  }
+
+  private getAllowedTeamIdsForRoom(room: InternalRoom): TeamId[] {
+    const allowedCounts = room.effectiveDefinition.teamRules.allowedTeamCounts;
+    const maxTeams = allowedCounts.length > 0 ? Math.max(...allowedCounts) : 2;
+    const base: TeamId[] = ["team_a", "team_b", "team_c"];
+    return base.slice(0, Math.min(base.length, Math.max(2, maxTeams)));
+  }
+
+  private pickLeastPopulatedTeam(room: InternalRoom): TeamId {
+    const teamIds = this.getAllowedTeamIdsForRoom(room);
+    const activeCount =
+      room.effectiveDefinition.teamRules.allowedTeamCounts.includes(3) &&
+      room.players.length >= 5
+        ? 3
+        : 2;
+    const candidates = teamIds.slice(0, activeCount);
+    let bestTeam = candidates[0] ?? "team_a";
+    let bestCount = Number.POSITIVE_INFINITY;
+    for (const id of candidates) {
+      const count = room.players.filter((p) => p.teamId === id).length;
+      if (count < bestCount) {
+        bestCount = count;
+        bestTeam = id;
+      }
+    }
+    return bestTeam;
+  }
+
+  private autoBalanceRoomTeamsInternal(room: InternalRoom): void {
+    const allowedCounts = room.effectiveDefinition.teamRules.allowedTeamCounts;
+    const teamCount =
+      allowedCounts.includes(3) && room.players.length === 6 ? 3 : 2;
+    const teamIds = this.getAllowedTeamIdsForRoom(room).slice(0, teamCount);
+    room.players.forEach((player, idx) => {
+      player.teamId = teamIds[idx % teamIds.length] ?? "team_a";
+    });
+  }
+
+  private filterChatMessagesForPlayer(
+    room: InternalRoom,
+    playerId: string
+  ): ChatMessage[] {
+    const seated = room.players.find((p) => p.playerId === playerId);
+    const viewerTeamId = seated?.teamId ?? null;
+    return room.chatMessages.filter((msg) => {
+      if (msg.channel !== "team") return true;
+      return Boolean(viewerTeamId && msg.teamId === viewerTeamId);
+    });
   }
 
   private buildPerPlayerViews(
@@ -1906,7 +2540,8 @@ export class RoomManager {
       isConnected: p.isConnected,
       disconnectedAt: p.disconnectedAt,
       isBot: p.isBot,
-      botDifficulty: p.botDifficulty
+      botDifficulty: p.botDifficulty,
+      teamId: p.teamId
     }));
 
     const spectators: Spectator[] = room.spectators.map((s) => ({
@@ -1914,6 +2549,15 @@ export class RoomManager {
       displayName: s.displayName,
       isConnected: s.isConnected,
       joinedAt: s.joinedAt
+    }));
+
+    const pendingJoinRequests: PendingJoinRequest[] = Array.from(
+      room.pendingJoinRequests.values()
+    ).map((req) => ({
+      playerId: req.playerId,
+      displayName: req.displayName,
+      requestedAt: req.requestedAt,
+      asSpectator: req.asSpectator
     }));
 
     return {
@@ -1929,11 +2573,16 @@ export class RoomManager {
       category: room.effectiveDefinition.meta.category ?? "classic",
       minPlayers: room.effectiveDefinition.meta.minPlayers,
       maxPlayers: room.effectiveDefinition.meta.maxPlayers,
+      teamsSupported: room.effectiveDefinition.teamRules.supported,
+      teamsEnabled: room.teamsEnabled,
+      allowedTeamCounts: [...room.effectiveDefinition.teamRules.allowedTeamCounts],
+      playersPerTeam: { ...room.effectiveDefinition.teamRules.playersPerTeam },
       houseRuleDefinitions: room.baseDefinition.houseRules,
       houseRuleOverrides: { ...room.houseRuleOverrides },
       houseRulesApplied: { ...room.houseRulesApplied },
       players,
       spectators,
+      pendingJoinRequests,
       turnTimerSeconds: room.turnTimerSeconds,
       activeTurnDeadline: room.activeTurnDeadline,
       activeMatchId: room.activeMatchId,

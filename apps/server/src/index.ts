@@ -2,8 +2,8 @@ import { createServer } from "./server.js";
 
 async function main(): Promise<void> {
   if (!process.env.TALO_TOKEN_SECRET) {
-    console.warn(
-      "[talo/server] TALO_TOKEN_SECRET is not set; using an ephemeral secret for this process."
+    console.info(
+      "[talo/server] TALO_TOKEN_SECRET is not set; using persisted secret from SQLite server_meta."
     );
   }
 

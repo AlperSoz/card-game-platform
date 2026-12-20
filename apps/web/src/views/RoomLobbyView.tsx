@@ -22,8 +22,10 @@ import { useEffect, useState } from "react";
 import type { HouseRuleValue } from "@talo/engine";
 import { TURN_TIMER_OPTIONS, type BotDifficulty } from "@talo/protocol";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
+import { PendingJoinRequestsBanner } from "../components/lobby/PendingJoinRequestsBanner.js";
 import { RoomChatPanel } from "../components/social/RoomChatPanel.js";
 import { buildInviteShareUrl } from "../lib/storage.js";
+import { getAllowedTeamIds, getTeamMeta } from "../lib/team-utils.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 export function RoomLobbyView() {
@@ -35,11 +37,15 @@ export function RoomLobbyView() {
   const setReady = useAppStore((s) => s.setReady);
   const takeSeat = useAppStore((s) => s.takeSeat);
   const setTurnTimer = useAppStore((s) => s.setTurnTimer);
+  const setTeamsEnabled = useAppStore((s) => s.setTeamsEnabled);
+  const assignTeam = useAppStore((s) => s.assignTeam);
+  const autoBalanceTeams = useAppStore((s) => s.autoBalanceTeams);
   const sendChatMessage = useAppStore((s) => s.sendChatMessage);
   const setChatOpen = useAppStore((s) => s.setChatOpen);
   const updateHouseRules = useAppStore((s) => s.updateHouseRules);
   const changePreset = useAppStore((s) => s.changePreset);
   const kickPlayer = useAppStore((s) => s.kickPlayer);
+  const respondJoinRequest = useAppStore((s) => s.respondJoinRequest);
   const addBot = useAppStore((s) => s.addBot);
   const removeBot = useAppStore((s) => s.removeBot);
   const startMatch = useAppStore((s) => s.startMatch);
@@ -65,12 +71,45 @@ export function RoomLobbyView() {
     room.players.length >= room.minPlayers &&
     room.players.length <= room.maxPlayers;
 
+  const allowedTeamIds = getAllowedTeamIds(room.allowedTeamCounts ?? [2]);
+  let teamValidationError: string | null = null;
+  if (room.teamsEnabled) {
+    const teamCounts = new Map<string, number>();
+    let missingTeam = false;
+    for (const p of room.players) {
+      if (!p.teamId) {
+        missingTeam = true;
+      } else {
+        teamCounts.set(p.teamId, (teamCounts.get(p.teamId) ?? 0) + 1);
+      }
+    }
+    const activeCounts = Array.from(teamCounts.values());
+    const minPerTeam = room.playersPerTeam?.min ?? 2;
+    const maxPerTeam = room.playersPerTeam?.max ?? 3;
+    if (missingTeam) {
+      teamValidationError = "Assign every player to a team before starting";
+    } else if (
+      activeCounts.length < 2 ||
+      !(room.allowedTeamCounts ?? [2]).includes(activeCounts.length)
+    ) {
+      teamValidationError = `Need ${(room.allowedTeamCounts ?? [2]).join(" or ")} balanced teams to start`;
+    } else if (
+      activeCounts.some((c) => c < minPerTeam || c > maxPerTeam)
+    ) {
+      teamValidationError = `Each team must have ${minPerTeam}–${maxPerTeam} players`;
+    } else if (new Set(activeCounts).size > 1) {
+      teamValidationError = "Teams must be even before starting — click Auto-Balance";
+    }
+  }
+
   const canStartMatch =
-    isHost && enoughPlayers && !disconnected && !unready;
+    isHost && enoughPlayers && !disconnected && !unready && !teamValidationError;
 
   let startDisabledReason: string | null = null;
   if (!enoughPlayers) {
     startDisabledReason = `Need ${room.minPlayers}–${room.maxPlayers} players to start (${room.players.length} seated)`;
+  } else if (teamValidationError) {
+    startDisabledReason = teamValidationError;
   } else if (disconnected) {
     startDisabledReason = `Waiting for ${disconnected.displayName} to reconnect`;
   } else if (unready) {
@@ -185,6 +224,17 @@ export function RoomLobbyView() {
         </div>
       </div>
 
+      {isHost && room.pendingJoinRequests.length > 0 && (
+        <div className="mt-4">
+          <PendingJoinRequestsBanner
+            requests={room.pendingJoinRequests}
+            onRespond={(targetId, approve) =>
+              void respondJoinRequest(targetId, approve)
+            }
+          />
+        </div>
+      )}
+
       {room.lastMatchResult && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-4 py-2.5 text-xs text-[var(--text-primary)]">
           <div className="flex items-center gap-2">
@@ -218,20 +268,75 @@ export function RoomLobbyView() {
               </span>
             </div>
 
+            {room.teamsSupported && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3 py-2">
+                <div
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
+                  role="group"
+                  aria-label="Room team mode"
+                >
+                  <button
+                    type="button"
+                    disabled={!isHost}
+                    aria-pressed={!room.teamsEnabled}
+                    onClick={() => void setTeamsEnabled(false)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      !room.teamsEnabled
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                    }`}
+                  >
+                    Free-for-All
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isHost}
+                    aria-pressed={room.teamsEnabled}
+                    onClick={() => void setTeamsEnabled(true)}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      room.teamsEnabled
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-60"
+                    }`}
+                  >
+                    Teams
+                  </button>
+                </div>
+
+                {room.teamsEnabled && isHost && (
+                  <button
+                    type="button"
+                    onClick={() => void autoBalanceTeams()}
+                    className="rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20"
+                  >
+                    Auto-Balance
+                  </button>
+                )}
+              </div>
+            )}
+
             <ul className="mt-4 space-y-2.5">
               {[...room.players]
                 .sort((a, b) => a.seatIndex - b.seatIndex)
                 .map((player) => {
                   const isSelf = player.playerId === session.playerId;
+                  const teamMeta = room.teamsEnabled
+                    ? getTeamMeta(player.teamId)
+                    : null;
+                  const canAssignThisPlayer =
+                    room.teamsEnabled && (isHost || isSelf);
                   return (
                     <li
                       key={player.playerId}
-                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${
-                        isSelf
-                          ? "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/8"
-                          : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70"
+                      className={`space-y-2 rounded-xl border px-3.5 py-3 ${
+                        teamMeta
+                          ? `${teamMeta.ringClass} bg-[var(--bg-elevated)]/80`
+                          : isSelf
+                            ? "border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/8"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70"
                       }`}
                     >
+                      <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--accent-primary)]">
                           {player.isBot ? (
@@ -241,13 +346,23 @@ export function RoomLobbyView() {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                               {player.displayName}
                             </span>
                             {isSelf && (
                               <span className="text-[11px] text-[var(--text-muted)]">
                                 (You)
+                              </span>
+                            )}
+                            {teamMeta && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${teamMeta.badgeClass}`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${teamMeta.dotClass}`}
+                                />
+                                {teamMeta.label}
                               </span>
                             )}
                             {player.isBot && (
@@ -312,6 +427,39 @@ export function RoomLobbyView() {
                           </button>
                         )}
                       </div>
+                      </div>
+
+                      {canAssignThisPlayer && (
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)]/60 pt-2">
+                          <span className="text-[10px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                            Team:
+                          </span>
+                          {allowedTeamIds.map((tId) => {
+                            const meta = getTeamMeta(tId)!;
+                            const active = player.teamId === tId;
+                            return (
+                              <button
+                                key={tId}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  void assignTeam(player.playerId, tId)
+                                }
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
+                                  active
+                                    ? meta.activeButtonClass
+                                    : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                }`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${active ? "bg-current" : meta.dotClass}`}
+                                />
+                                {meta.shortLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -542,6 +690,8 @@ export function RoomLobbyView() {
             <RoomChatPanel
               messages={chatMessages}
               viewerPlayerId={session.playerId}
+              teamsEnabled={room.teamsEnabled && Boolean(selfPlayer?.teamId)}
+              viewerTeamId={selfPlayer?.teamId ?? null}
               onSend={sendChatMessage}
               compact
             />

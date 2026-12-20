@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import cors from "@fastify/cors";
 import type { ClientToServerEvents, ServerToClientEvents } from "@talo/protocol";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -36,6 +37,21 @@ export async function createServer(
 ): Promise<TaloServerInstance> {
   const config = resolveServerConfig(overrides);
   const storage = new SqliteStorageRepository(config.dbPath);
+  if (!config.hasExplicitTokenSecret && config.dbPath !== ":memory:") {
+    config.tokenSecret = storage.getOrCreateMeta("token_secret", () =>
+      randomBytes(32).toString("hex")
+    );
+  }
+  storage.pruneStaleGuests(14);
+  const pruneTimer = setInterval(() => {
+    try {
+      storage.pruneStaleGuests(14);
+    } catch {
+      // Ignore periodic cleanup errors.
+    }
+  }, 24 * 60 * 60 * 1000);
+  pruneTimer.unref?.();
+
   const presetService = new PresetService(storage);
   const cosmeticsService = new CosmeticsService(storage);
   const roomManager = new RoomManager(presetService, storage, {
@@ -43,6 +59,7 @@ export async function createServer(
     lobbyDisconnectGraceMs: config.lobbyDisconnectGraceMs,
     botTurnDelayMs: config.botTurnDelayMs,
     turnTimerScaleMs: config.turnTimerScaleMs,
+    pokerAutoNextHandMs: config.pokerAutoNextHandMs,
     onMatchResultSaved(result) {
       for (const placement of result.placements) {
         if (placement.playerId.startsWith("bot_")) continue;
@@ -108,6 +125,7 @@ export async function createServer(
     async close() {
       if (closed) return;
       closed = true;
+      clearInterval(pruneTimer);
       roomManager.dispose();
       await io.close();
       await app.close();

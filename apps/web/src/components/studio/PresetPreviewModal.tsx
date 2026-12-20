@@ -9,6 +9,8 @@ import {
   Link2,
   Play,
   SlidersHorizontal,
+  Star,
+  Trash2,
   Trophy,
   Users,
   X
@@ -25,11 +27,15 @@ import { PlayingCard } from "../cards/PlayingCard.js";
 interface PresetPreviewModalProps {
   preset: PresetRecord | null;
   currentPlayerId?: string | null;
+  isAdmin?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (presetId: string) => void;
   onClose: () => void;
   onHostRoom: (presetId: string) => void;
   onPlaytestWithBots?: (presetId: string) => void;
   onClone: (presetId: string) => void;
   onEdit?: (presetId: string) => void;
+  onDelete?: (presetId: string) => void;
   onNotifyCopy?: (label: string, value: string) => void;
 }
 
@@ -92,14 +98,23 @@ function formatPlayModeLabel(mode: PresetRecord["definition"]["playRules"]["mode
 export function PresetPreviewModal({
   preset,
   currentPlayerId = null,
+  isAdmin = false,
+  isFavorite = false,
+  onToggleFavorite,
   onClose,
   onHostRoom,
   onPlaytestWithBots,
   onClone,
   onEdit,
+  onDelete,
   onNotifyCopy
 }: PresetPreviewModalProps) {
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmingDelete(false);
+  }, [preset?.id]);
 
   useEffect(() => {
     if (!preset) return;
@@ -122,7 +137,7 @@ export function PresetPreviewModal({
     preset.authorPlayerId === currentPlayerId;
   const canEditPreset =
     preset.source === "custom" &&
-    (preset.authorPlayerId === null || isOwnedByViewer);
+    (isAdmin || preset.authorPlayerId === null || isOwnedByViewer);
   const totalCards = countTotalDeckCards(definition);
   const sampleCards = sampleRepresentativeCards(definition.deck.cards, 6).map(
     cardTemplateToPreviewInstance
@@ -202,14 +217,38 @@ export function PresetPreviewModal({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-            aria-label="Close preset preview"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {onToggleFavorite && (
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(preset.id)}
+                aria-label={
+                  isFavorite
+                    ? `Unfavorite ${preset.name}`
+                    : `Favorite ${preset.name}`
+                }
+                aria-pressed={isFavorite}
+                title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                className={`rounded-lg p-1.5 transition hover:bg-[var(--bg-elevated)] ${
+                  isFavorite
+                    ? "text-[var(--accent-primary)]"
+                    : "text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
+                }`}
+              >
+                <Star
+                  className={`h-4 w-4 ${isFavorite ? "fill-[var(--accent-primary)]" : ""}`}
+                />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              aria-label="Close preset preview"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Body */}
@@ -372,6 +411,43 @@ export function PresetPreviewModal({
                 <Edit3 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                 <span>Edit Preset</span>
               </button>
+            )}
+
+            {canEditPreset && onDelete && (
+              confirmingDelete ? (
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/50 bg-[var(--status-danger)]/10 px-2.5 py-1.5">
+                  <span className="text-[11px] font-semibold text-[var(--status-danger)]">
+                    Delete?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmingDelete(false);
+                      onDelete(preset.id);
+                    }}
+                    className="rounded-lg bg-[var(--status-danger)] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:opacity-90"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(true)}
+                  aria-label={`Delete preset ${preset.name}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-3.5 py-2.5 text-xs font-semibold text-[var(--status-danger)] transition hover:bg-[var(--status-danger)]/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              )
             )}
           </div>
 

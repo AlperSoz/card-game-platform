@@ -7,6 +7,7 @@ export {
   ClimbComboPlayRulesSchema,
   ComboKindSchema,
   ComboRuleSchema,
+  DEFAULT_TEAM_RULES,
   ExchangeTierSchema,
   FirstRoundLeaderSchema,
   GameDefinitionSchema,
@@ -17,6 +18,10 @@ export {
   PlayRulesSchema,
   PresetCategorySchema,
   StraightRulesSchema,
+  TeamRoundEndConditionSchema,
+  TeamRulesSchema,
+  TeamScoringModeSchema,
+  TeammateExchangeModeSchema,
   validateGameDefinition,
   type BettingShowdownPlayRules,
   type BettingShowdownStreet,
@@ -35,7 +40,11 @@ export {
   type MatchTopPlayRules,
   type PlayRules,
   type PresetCategory,
-  type StraightRules
+  type StraightRules,
+  type TeamRoundEndCondition,
+  type TeamRules,
+  type TeamScoringMode,
+  type TeammateExchangeMode
 } from "./schema.js";
 
 export type {
@@ -68,6 +77,7 @@ export type {
   PotSlice,
   PublicPlayerView,
   RevealedPokerHand,
+  TeamState,
   TrickPlay,
   VisibleExchangeView
 } from "./types.js";
@@ -85,8 +95,10 @@ export {
   buildMatchResult,
   MatchPlacementSchema,
   MatchResultSchema,
+  TeamPlacementSchema,
   type MatchPlacement,
-  type MatchResult
+  type MatchResult,
+  type TeamPlacement
 } from "./match-result.js";
 export { filterStateForPlayer } from "./visibility.js";
 export {

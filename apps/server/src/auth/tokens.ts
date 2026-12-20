@@ -2,8 +2,10 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   AccountKindSchema,
   DisplayNameSchema,
+  UserRoleSchema,
   type AccountKind,
-  type GuestSession
+  type GuestSession,
+  type UserRole
 } from "@talo/protocol";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -13,7 +15,8 @@ const SessionTokenPayloadSchema = z.object({
   displayName: DisplayNameSchema,
   issuedAt: z.number().int().nonnegative(),
   accountKind: AccountKindSchema.optional(),
-  username: z.string().nullable().optional()
+  username: z.string().nullable().optional(),
+  role: UserRoleSchema.optional()
 });
 
 export type SessionTokenPayload = z.infer<typeof SessionTokenPayloadSchema>;
@@ -79,17 +82,20 @@ export function createSessionForUser(
     displayName: string;
     accountKind: AccountKind;
     username: string | null;
+    role?: UserRole | undefined;
   },
   secret: string
 ): GuestSession {
   const displayName = DisplayNameSchema.parse(input.displayName);
+  const role: UserRole = input.role ?? "user";
   const token = signSessionToken(
     {
       playerId: input.playerId,
       displayName,
       issuedAt: Date.now(),
       accountKind: input.accountKind,
-      username: input.username
+      username: input.username,
+      role
     },
     secret
   );
@@ -99,7 +105,8 @@ export function createSessionForUser(
     displayName,
     token,
     accountKind: input.accountKind,
-    username: input.username
+    username: input.username,
+    role
   };
 }
 

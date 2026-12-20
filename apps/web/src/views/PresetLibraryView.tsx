@@ -12,6 +12,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Trash2,
   Users
 } from "lucide-react";
@@ -19,11 +20,14 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { buildPresetShareUrl } from "../lib/storage.js";
 import { useAppStore } from "../store/useAppStore.js";
 
-type SourceFilter = "all" | "builtin" | "custom";
+type SourceFilter = "all" | "builtin" | "custom" | "favorites";
 
 export interface PresetLibraryViewProps {
   presetsOverride?: readonly PresetSummary[];
   currentPlayerIdOverride?: string | null;
+  isAdminOverride?: boolean;
+  favoritePresetIdsOverride?: readonly string[];
+  onToggleFavorite?: (presetId: string) => void;
   onCreateScratch?: () => void;
   onImportCode?: (code: string) => void;
   onPreviewPreset?: (idOrCode: string) => void;
@@ -37,6 +41,9 @@ export interface PresetLibraryViewProps {
 export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const storePresets = useAppStore((s) => s.presets);
   const storeSession = useAppStore((s) => s.session);
+  const storeProfile = useAppStore((s) => s.profile);
+  const storeFavoriteIds = useAppStore((s) => s.favoritePresetIds);
+  const storeToggleFavorite = useAppStore((s) => s.toggleFavoritePreset);
   const isLoadingPreset = useAppStore((s) => s.isLoadingPreset);
   const refreshCatalog = useAppStore((s) => s.refreshCatalog);
   const openBuilderCreate = useAppStore((s) => s.openBuilderCreate);
@@ -49,10 +56,21 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const pushToast = useAppStore((s) => s.pushToast);
 
   const presets = props.presetsOverride ?? storePresets;
+  const favoritePresetIds = props.favoritePresetIdsOverride ?? storeFavoriteIds;
+  const favoriteSet = useMemo(
+    () => new Set(favoritePresetIds),
+    [favoritePresetIds]
+  );
+  const onToggleFavorite =
+    props.onToggleFavorite ?? ((id: string) => storeToggleFavorite(id));
   const currentPlayerId =
     props.currentPlayerIdOverride !== undefined
       ? props.currentPlayerIdOverride
       : (storeSession?.playerId ?? null);
+  const isAdmin =
+    props.isAdminOverride !== undefined
+      ? props.isAdminOverride
+      : (storeProfile?.role ?? storeSession?.role) === "admin";
   const onCreateScratch = props.onCreateScratch ?? (() => openBuilderCreate());
   const onImportCode =
     props.onImportCode ?? ((code: string) => void openPresetPreview(code));
@@ -86,7 +104,13 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const filteredPresets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return presets.filter((preset) => {
-      if (sourceFilter !== "all" && preset.source !== sourceFilter) {
+      if (sourceFilter === "favorites" && !favoriteSet.has(preset.id)) {
+        return false;
+      }
+      if (
+        (sourceFilter === "builtin" || sourceFilter === "custom") &&
+        preset.source !== sourceFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -97,10 +121,11 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
         (preset.shareCode?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [presets, searchQuery, sourceFilter]);
+  }, [presets, searchQuery, sourceFilter, favoriteSet]);
 
   const builtinCount = presets.filter((p) => p.source === "builtin").length;
   const customCount = presets.filter((p) => p.source === "custom").length;
+  const favoritesCount = presets.filter((p) => favoriteSet.has(p.id)).length;
 
   const handleImportSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -189,22 +214,33 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              { id: "all", label: `All Presets (${presets.length})` },
-              { id: "builtin", label: `Built-in (${builtinCount})` },
-              { id: "custom", label: `Custom (${customCount})` }
+              { id: "all", label: `All Presets (${presets.length})`, star: false },
+              { id: "builtin", label: `Built-in (${builtinCount})`, star: false },
+              { id: "custom", label: `Custom (${customCount})`, star: false },
+              { id: "favorites", label: `Favorites (${favoritesCount})`, star: true }
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setSourceFilter(tab.id)}
-              className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                 sourceFilter === tab.id
                   ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
                   : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
-              {tab.label}
+              {tab.star && (
+                <Star
+                  className={`h-3.5 w-3.5 ${
+                    sourceFilter === tab.id
+                      ? "fill-[var(--accent-primary)] text-[var(--accent-primary)]"
+                      : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{tab.label}</span>
             </button>
           ))}
         </div>
@@ -252,7 +288,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
               preset.authorPlayerId === currentPlayerId;
             const canManagePreset =
               preset.source === "custom" &&
-              (preset.authorPlayerId === null || isOwnedByViewer);
+              (isAdmin || preset.authorPlayerId === null || isOwnedByViewer);
             return (
               <article
                 key={preset.id}
@@ -281,6 +317,34 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                     </div>
 
                     <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(preset.id)}
+                        aria-label={
+                          favoriteSet.has(preset.id)
+                            ? `Unfavorite ${preset.name}`
+                            : `Favorite ${preset.name}`
+                        }
+                        aria-pressed={favoriteSet.has(preset.id)}
+                        title={
+                          favoriteSet.has(preset.id)
+                            ? "Remove from Favorites"
+                            : "Add to Favorites"
+                        }
+                        className={`rounded-md p-1 transition hover:bg-[var(--bg-elevated)] ${
+                          favoriteSet.has(preset.id)
+                            ? "text-[var(--accent-primary)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
+                        }`}
+                      >
+                        <Star
+                          className={`h-3.5 w-3.5 ${
+                            favoriteSet.has(preset.id)
+                              ? "fill-[var(--accent-primary)]"
+                              : ""
+                          }`}
+                        />
+                      </button>
                       <span className="inline-flex items-center gap-1">
                         <Users className="h-3.5 w-3.5" />
                         {preset.minPlayers}–{preset.maxPlayers}

@@ -2,6 +2,7 @@ import {
   applyHouseRules,
   BUILTIN_PRESETS,
   COLOR_RUSH_PRESET,
+  DEFAULT_TEAM_RULES,
   MURLAN_PRESET,
   validateGameDefinition,
   type CardInstance,
@@ -389,7 +390,8 @@ export function createScratchGameDefinition(
         mode: "placement_points"
       }
     },
-    houseRules: []
+    houseRules: [],
+    teamRules: { ...DEFAULT_TEAM_RULES, supported: false }
   };
 }
 
@@ -489,6 +491,7 @@ function mapPathToTab(pathSegments: readonly (string | number)[]): BuilderTabId 
     case "playRules":
       return "play";
     case "roundRules":
+    case "teamRules":
       return "rounds";
     case "houseRules":
       return "house_rules";

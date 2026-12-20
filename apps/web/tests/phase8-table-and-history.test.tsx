@@ -194,7 +194,8 @@ describe("Phase 8 — Audio, Match History, TableInfoDrawer, Shortcuts & Swipe",
         displayName: "Alper",
         token: "tok",
         accountKind: "guest",
-        username: null
+        username: null,
+        role: "user"
       },
       sound: { ...DEFAULT_SOUND_PREFERENCES },
       matchHistory: SAMPLE_RECORDS,
@@ -268,17 +269,18 @@ describe("Phase 8 — Audio, Match History, TableInfoDrawer, Shortcuts & Swipe",
     ).toEqual(["win"]);
   });
 
-  it("computes career stats by playerId or case-insensitive displayName and formats durations", () => {
+  it("computes career stats strictly by playerId (never displayName) and formats durations", () => {
     const me = { playerId: "p1", displayName: "Alper" };
     expect(matchIncludesPlayer(SAMPLE_RECORDS[0]!, me)).toBe(true);
-    expect(matchIncludesPlayer(SAMPLE_RECORDS[1]!, me)).toBe(true);
+    // SAMPLE_RECORDS[1] has playerId "p1-old" with same displayName "alper" -> must NOT match
+    expect(matchIncludesPlayer(SAMPLE_RECORDS[1]!, me)).toBe(false);
     expect(matchIncludesPlayer(SAMPLE_RECORDS[2]!, me)).toBe(false);
 
     const stats = computeCareerStats(SAMPLE_RECORDS, me);
-    expect(stats.matchesPlayed).toBe(2);
+    expect(stats.matchesPlayed).toBe(1);
     expect(stats.wins).toBe(1);
-    expect(stats.winRatePct).toBe(50);
-    expect(stats.podiums).toBe(2);
+    expect(stats.winRatePct).toBe(100);
+    expect(stats.podiums).toBe(1);
     expect(stats.favoritePresetName).toBe("Murlan");
 
     expect(
@@ -347,11 +349,11 @@ describe("Phase 8 — Audio, Match History, TableInfoDrawer, Shortcuts & Swipe",
 
     const { container } = render(<MatchHistoryView />);
     const list = container.querySelector("ul")!;
-    // My Matches shows Murlan & Color Rush, hides Mira's Hold'em match
+    // My Matches strictly matches playerId "p1" (shows Murlan, hides Color Rush for "p1-old" and Mira's Hold'em match)
     expect(list.textContent).toContain("Murlan");
-    expect(list.textContent).toContain("Color Rush");
+    expect(list.textContent).not.toContain("Color Rush");
     expect(list.textContent).not.toContain("Texas Hold'em");
-    expect(screen.getByText(/50%/)).toBeInTheDocument();
+    expect(screen.getByText(/100%/)).toBeInTheDocument();
 
     // Switch to All Tables
     fireEvent.click(screen.getByRole("button", { name: "All Tables" }));
@@ -483,9 +485,10 @@ describe("Phase 8 — Audio, Match History, TableInfoDrawer, Shortcuts & Swipe",
     const w2 = screen.getByRole("button", { name: "4 of Spades" }).parentElement!;
     const w3 = screen.getByRole("button", { name: "5 of Spades" }).parentElement!;
 
-    fireEvent.pointerDown(w1, { button: 0 });
-    fireEvent.pointerOver(w2, { relatedTarget: w1 });
-    fireEvent.pointerOver(w3, { relatedTarget: w2 });
+    fireEvent.pointerDown(w1, { button: 0, clientX: 10 });
+    fireEvent.pointerMove(window, { clientX: 40 });
+    fireEvent.pointerOver(w2, { relatedTarget: w1, clientX: 40 });
+    fireEvent.pointerOver(w3, { relatedTarget: w2, clientX: 80 });
     fireEvent.pointerUp(window);
 
     expect(toggled).toEqual(["c1", "c2", "c3"]);

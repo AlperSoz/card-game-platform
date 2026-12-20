@@ -7,6 +7,9 @@ export type DisplayName = z.infer<typeof DisplayNameSchema>;
 export const AccountKindSchema = z.enum(["guest", "registered"]);
 export type AccountKind = z.infer<typeof AccountKindSchema>;
 
+export const UserRoleSchema = z.enum(["user", "admin"]);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
 export const UsernameSchema = z
   .string()
   .trim()
@@ -42,10 +45,12 @@ export const UserProfileSchema = z.object({
   displayName: DisplayNameSchema,
   username: z.string().min(1).nullable(),
   accountKind: AccountKindSchema,
+  role: UserRoleSchema.default("user"),
   createdAt: z.string().min(1),
   updatedAt: z.string().min(1),
   equippedCosmetics: ProfileCosmeticsSchema,
   unlockedCosmeticIds: z.string().min(1).array(),
+  favoritePresetIds: z.string().min(1).array().default([]),
   virtualBankroll: z.number().int().nonnegative(),
   stats: UserProfileStatsSchema
 });
@@ -56,7 +61,8 @@ export const GuestSessionSchema = z.object({
   displayName: DisplayNameSchema,
   token: z.string().min(1),
   accountKind: AccountKindSchema.default("guest"),
-  username: z.string().nullable().default(null)
+  username: z.string().nullable().default(null),
+  role: UserRoleSchema.default("user")
 });
 export type GuestSession = z.infer<typeof GuestSessionSchema>;
 
@@ -89,7 +95,8 @@ export type LoginAccountRequest = z.infer<typeof LoginAccountRequestSchema>;
 
 export const UpdateProfileRequestSchema = z.object({
   displayName: DisplayNameSchema.optional(),
-  equippedCosmetics: ProfileCosmeticsSchema.partial().optional()
+  equippedCosmetics: ProfileCosmeticsSchema.partial().optional(),
+  favoritePresetIds: z.string().min(1).max(64).array().max(100).optional()
 });
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 
@@ -122,3 +129,44 @@ export const SocketAuthHandshakeSchema = z.object({
   displayName: DisplayNameSchema.optional()
 });
 export type SocketAuthHandshake = z.infer<typeof SocketAuthHandshakeSchema>;
+
+export const AdminUserSummarySchema = z.object({
+  playerId: z.string().min(1),
+  username: z.string().min(1).nullable(),
+  displayName: DisplayNameSchema,
+  accountKind: AccountKindSchema,
+  role: UserRoleSchema,
+  presetCount: z.number().int().nonnegative(),
+  matchesPlayed: z.number().int().nonnegative(),
+  virtualBankroll: z.number().int().nonnegative(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1)
+});
+export type AdminUserSummary = z.infer<typeof AdminUserSummarySchema>;
+
+export const AdminListUsersResponseSchema = z.object({
+  users: AdminUserSummarySchema.array()
+});
+export type AdminListUsersResponse = z.infer<
+  typeof AdminListUsersResponseSchema
+>;
+
+export const AdminUpdateUserRoleRequestSchema = z.object({
+  role: UserRoleSchema
+});
+export type AdminUpdateUserRoleRequest = z.infer<
+  typeof AdminUpdateUserRoleRequestSchema
+>;
+
+export const ChangePasswordRequestSchema = z.object({
+  currentPassword: z.string().min(1).max(72),
+  newPassword: PasswordSchema
+});
+export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
+
+export const DeleteMyAccountRequestSchema = z.object({
+  password: z.string().max(72).optional()
+});
+export type DeleteMyAccountRequest = z.infer<
+  typeof DeleteMyAccountRequestSchema
+>;

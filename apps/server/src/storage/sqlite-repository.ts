@@ -10,7 +10,8 @@ import {
   type AccountKind,
   type MatchResultRecord,
   type PresetRecord,
-  type ProfileCosmetics
+  type ProfileCosmetics,
+  type UserRole
 } from "@talo/protocol";
 import type {
   PlayerCareerStats,
@@ -45,7 +46,9 @@ interface UserRow {
   password_hash: string | null;
   display_name: string;
   account_kind: string;
+  role: string | null;
   equipped_cosmetics_json: string;
+  favorite_preset_ids_json: string | null;
   virtual_bankroll: number;
   created_at: string;
   updated_at: string;
@@ -105,16 +108,41 @@ function parseCosmetics(json: string): ProfileCosmetics {
   return { ...DEFAULT_COSMETICS };
 }
 
+function parseFavoritePresetIds(json: string | null): string[] {
+  if (!json) return [];
+  try {
+    const raw = JSON.parse(json) as unknown;
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of raw) {
+      if (typeof item === "string") {
+        const trimmed = item.trim();
+        if (trimmed.length > 0 && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          result.push(trimmed);
+        }
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
 function mapUserRow(row: UserRow): StoredUserRecord {
   const accountKind: AccountKind =
     row.account_kind === "registered" ? "registered" : "guest";
+  const role: UserRole = row.role === "admin" ? "admin" : "user";
   return {
     playerId: row.player_id,
     username: row.username ?? null,
     passwordHash: row.password_hash ?? null,
     displayName: row.display_name,
     accountKind,
+    role,
     equippedCosmetics: parseCosmetics(row.equipped_cosmetics_json),
+    favoritePresetIds: parseFavoritePresetIds(row.favorite_preset_ids_json),
     virtualBankroll: row.virtual_bankroll,
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -192,10 +220,17 @@ export class SqliteStorageRepository implements StorageRepository {
         password_hash TEXT,
         display_name TEXT NOT NULL,
         account_kind TEXT NOT NULL DEFAULT 'guest',
+        role TEXT NOT NULL DEFAULT 'user',
         equipped_cosmetics_json TEXT NOT NULL,
+        favorite_preset_ids_json TEXT NOT NULL DEFAULT '[]',
         virtual_bankroll INTEGER NOT NULL DEFAULT 1000,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS server_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS user_entitlements (
@@ -227,6 +262,22 @@ export class SqliteStorageRepository implements StorageRepository {
       CREATE INDEX IF NOT EXISTS idx_custom_presets_author
         ON custom_presets (author_player_id);
     `);
+
+    // Safe migration for pre-Phase-11 SQLite databases missing favorite_preset_ids_json
+    const userColumns = this.db
+      .prepare("PRAGMA table_info(users)")
+      .all() as unknown as TableInfoRow[];
+    const userColNames = new Set(userColumns.map((c) => c.name));
+    if (!userColNames.has("favorite_preset_ids_json")) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN favorite_preset_ids_json TEXT NOT NULL DEFAULT '[]';"
+      );
+    }
+    if (!userColNames.has("role")) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';"
+      );
+    }
   }
 
   createPreset(
@@ -357,8 +408,8 @@ export class SqliteStorageRepository implements StorageRepository {
     this.db
       .prepare(`
         INSERT INTO users (
-          player_id, username, password_hash, display_name, account_kind, equipped_cosmetics_json, virtual_bankroll, created_at, updated_at
-        ) VALUES (?, NULL, NULL, ?, 'guest', ?, 1000, ?, ?)
+          player_id, username, password_hash, display_name, account_kind, equipped_cosmetics_json, favorite_preset_ids_json, virtual_bankroll, created_at, updated_at
+        ) VALUES (?, NULL, NULL, ?, 'guest', ?, '[]', 1000, ?, ?)
       `)
       .run(
         input.playerId,
@@ -407,8 +458,8 @@ export class SqliteStorageRepository implements StorageRepository {
       this.db
         .prepare(`
           INSERT INTO users (
-            player_id, username, password_hash, display_name, account_kind, equipped_cosmetics_json, virtual_bankroll, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, 'registered', ?, 1000, ?, ?)
+            player_id, username, password_hash, display_name, account_kind, equipped_cosmetics_json, favorite_preset_ids_json, virtual_bankroll, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, 'registered', ?, '[]', 1000, ?, ?)
         `)
         .run(
           input.playerId,
@@ -430,7 +481,7 @@ export class SqliteStorageRepository implements StorageRepository {
 
   getUserById(playerId: string): StoredUserRecord | null {
     const stmt = this.db.prepare(`
-      SELECT player_id, username, password_hash, display_name, account_kind, equipped_cosmetics_json, virtual_bankroll, created_at, updated_at
+      SELECT player_id, username, password_hash, display_name, account_kind, role, equipped_cosmetics_json, favorite_preset_ids_json, virtual_bankroll, created_at, updated_at
       FROM users
       WHERE player_id = ?
     `);
@@ -440,7 +491,7 @@ export class SqliteStorageRepository implements StorageRepository {
 
   getUserByUsername(username: string): StoredUserRecord | null {
     const stmt = this.db.prepare(`
-      SELECT player_id, username, password_hash, display_name, account_kind, equipped_cosmetics_json, virtual_bankroll, created_at, updated_at
+      SELECT player_id, username, password_hash, display_name, account_kind, role, equipped_cosmetics_json, favorite_preset_ids_json, virtual_bankroll, created_at, updated_at
       FROM users
       WHERE username = ? COLLATE NOCASE
     `);
@@ -448,11 +499,22 @@ export class SqliteStorageRepository implements StorageRepository {
     return row ? mapUserRow(row) : null;
   }
 
+  listUsers(): StoredUserRecord[] {
+    const stmt = this.db.prepare(`
+      SELECT player_id, username, password_hash, display_name, account_kind, role, equipped_cosmetics_json, favorite_preset_ids_json, virtual_bankroll, created_at, updated_at
+      FROM users
+      ORDER BY CASE WHEN account_kind = 'registered' THEN 0 ELSE 1 END ASC, created_at DESC
+    `);
+    const rows = stmt.all() as unknown as UserRow[];
+    return rows.map(mapUserRow);
+  }
+
   updateUserProfile(
     playerId: string,
     patch: {
       displayName?: string | undefined;
       equippedCosmetics?: ProfileCosmetics | undefined;
+      favoritePresetIds?: string[] | undefined;
     }
   ): StoredUserRecord | null {
     const existing = this.getUserById(playerId);
@@ -460,15 +522,25 @@ export class SqliteStorageRepository implements StorageRepository {
 
     const nextDisplayName = patch.displayName ?? existing.displayName;
     const nextCosmetics = patch.equippedCosmetics ?? existing.equippedCosmetics;
+    const nextFavorites =
+      patch.favoritePresetIds !== undefined
+        ? patch.favoritePresetIds
+        : existing.favoritePresetIds;
     const now = new Date().toISOString();
 
     this.db
       .prepare(`
         UPDATE users
-        SET display_name = ?, equipped_cosmetics_json = ?, updated_at = ?
+        SET display_name = ?, equipped_cosmetics_json = ?, favorite_preset_ids_json = ?, updated_at = ?
         WHERE player_id = ?
       `)
-      .run(nextDisplayName, JSON.stringify(nextCosmetics), now, playerId);
+      .run(
+        nextDisplayName,
+        JSON.stringify(nextCosmetics),
+        JSON.stringify(nextFavorites),
+        now,
+        playerId
+      );
 
     if (patch.displayName && patch.displayName !== existing.displayName) {
       this.db
@@ -479,6 +551,97 @@ export class SqliteStorageRepository implements StorageRepository {
     }
 
     return this.getUserById(playerId);
+  }
+
+  updateUserRole(playerId: string, role: UserRole): StoredUserRecord | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare("UPDATE users SET role = ?, updated_at = ? WHERE player_id = ?")
+      .run(role, now, playerId);
+    if (Number(res.changes) === 0) return null;
+    return this.getUserById(playerId);
+  }
+
+  updateUserPassword(playerId: string, passwordHash: string): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        "UPDATE users SET password_hash = ?, updated_at = ? WHERE player_id = ?"
+      )
+      .run(passwordHash, now, playerId);
+    return Number(res.changes) > 0;
+  }
+
+  deleteUser(
+    playerId: string,
+    options: { deletePresets?: boolean | undefined } = {}
+  ): boolean {
+    if (options.deletePresets) {
+      this.db
+        .prepare("DELETE FROM custom_presets WHERE author_player_id = ?")
+        .run(playerId);
+    } else {
+      this.db
+        .prepare(
+          "UPDATE custom_presets SET author_player_id = NULL, author_display_name = NULL WHERE author_player_id = ?"
+        )
+        .run(playerId);
+    }
+    const res = this.db
+      .prepare("DELETE FROM users WHERE player_id = ?")
+      .run(playerId);
+    return Number(res.changes) > 0;
+  }
+
+  pruneStaleGuests(olderThanDays = 14): number {
+    const cutoffIso = new Date(
+      Date.now() - Math.max(1, olderThanDays) * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const matchCounts = this.listAllUserMatchCounts();
+    const candidates = this.db
+      .prepare(`
+        SELECT player_id
+        FROM users
+        WHERE account_kind = 'guest' AND updated_at < ?
+      `)
+      .all(cutoffIso) as unknown as Array<{ player_id: string }>;
+
+    let pruned = 0;
+    for (const row of candidates) {
+      const pid = row.player_id;
+      if ((matchCounts[pid] ?? 0) > 0) continue;
+      if (this.countCustomPresetsByAuthor(pid) > 0) continue;
+      if (this.deleteUser(pid, { deletePresets: false })) {
+        pruned += 1;
+      }
+    }
+    return pruned;
+  }
+
+  getMeta(key: string): string | null {
+    const row = this.db
+      .prepare("SELECT value FROM server_meta WHERE key = ?")
+      .get(key) as { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  setMeta(key: string, value: string): void {
+    this.db
+      .prepare(`
+        INSERT INTO server_meta (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `)
+      .run(key, value);
+  }
+
+  getOrCreateMeta(key: string, generator: () => string): string {
+    const existing = this.getMeta(key);
+    if (existing !== null && existing.length > 0) {
+      return existing;
+    }
+    const created = generator();
+    this.setMeta(key, created);
+    return created;
   }
 
   listUserEntitlements(playerId: string): UserEntitlementRecord[] {
@@ -600,7 +763,12 @@ export class SqliteStorageRepository implements StorageRepository {
       if (!placement) continue;
 
       matchesPlayed += 1;
-      if (placement.placement === 1) {
+      const teamId = placement.teamId ?? null;
+      const teamEntry =
+        teamId && parsed.teamPlacements
+          ? parsed.teamPlacements.find((t) => t.teamId === teamId)
+          : undefined;
+      if (teamEntry ? teamEntry.placement === 1 : placement.placement === 1) {
         wins += 1;
       }
 
@@ -633,6 +801,25 @@ export class SqliteStorageRepository implements StorageRepository {
       winRate,
       favoritePresetName
     };
+  }
+
+  listAllUserMatchCounts(): Record<string, number> {
+    const stmt = this.db.prepare("SELECT result_json FROM match_results");
+    const rows = stmt.all() as unknown as Array<{ result_json: string }>;
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      try {
+        const parsed = MatchResultSchema.parse(
+          JSON.parse(row.result_json) as unknown
+        );
+        for (const p of parsed.placements) {
+          counts[p.playerId] = (counts[p.playerId] ?? 0) + 1;
+        }
+      } catch {
+        continue;
+      }
+    }
+    return counts;
   }
 
   close(): void {

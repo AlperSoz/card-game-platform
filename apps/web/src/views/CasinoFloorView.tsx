@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   Spade,
+  Star,
   Ticket,
   Users
 } from "lucide-react";
@@ -17,6 +18,8 @@ import { useAppStore } from "../store/useAppStore.js";
 
 interface CasinoTableCardProps {
   preset: PresetSummary;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
   onQuickSeat: (botCount: number, difficulty: BotDifficulty) => void;
   onHostTable: () => void;
   onPreview: () => void;
@@ -24,6 +27,8 @@ interface CasinoTableCardProps {
 
 function CasinoGameCard({
   preset,
+  isFavorite,
+  onToggleFavorite,
   onQuickSeat,
   onHostTable,
   onPreview
@@ -48,10 +53,32 @@ function CasinoGameCard({
             <Coins className="h-3 w-3" />
             Virtual Chips
           </span>
-          <span className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)]">
-            <Users className="h-3.5 w-3.5" />
-            {preset.minPlayers}–{preset.maxPlayers} seats
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleFavorite}
+              aria-label={
+                isFavorite
+                  ? `Unfavorite ${preset.name}`
+                  : `Favorite ${preset.name}`
+              }
+              aria-pressed={isFavorite}
+              title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+              className={`rounded-lg p-1.5 transition hover:bg-[var(--bg-elevated)] ${
+                isFavorite
+                  ? "text-[var(--accent-primary)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
+              }`}
+            >
+              <Star
+                className={`h-4 w-4 ${isFavorite ? "fill-[var(--accent-primary)]" : ""}`}
+              />
+            </button>
+            <span className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)]">
+              <Users className="h-3.5 w-3.5" />
+              {preset.minPlayers}–{preset.maxPlayers} seats
+            </span>
+          </div>
         </div>
 
         <h2 className="mt-4 font-['Space_Grotesk'] text-2xl font-bold tracking-tight text-[var(--text-primary)]">
@@ -162,6 +189,8 @@ function CasinoGameCard({
 export function CasinoFloorView() {
   const presets = useAppStore((s) => s.presets);
   const lobbies = useAppStore((s) => s.lobbies);
+  const favoritePresetIds = useAppStore((s) => s.favoritePresetIds);
+  const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
   const isLoadingLobbies = useAppStore((s) => s.isLoadingLobbies);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
   const joinRoom = useAppStore((s) => s.joinRoom);
@@ -175,7 +204,7 @@ export function CasinoFloorView() {
     void refreshLobbies();
     const timer = window.setInterval(() => {
       void refreshLobbies();
-    }, 10_000);
+    }, 15_000);
     return () => window.clearInterval(timer);
   }, [refreshLobbies]);
 
@@ -234,6 +263,8 @@ export function CasinoFloorView() {
           <CasinoGameCard
             key={preset.id}
             preset={preset}
+            isFavorite={favoritePresetIds.includes(preset.id)}
+            onToggleFavorite={() => toggleFavoritePreset(preset.id)}
             onQuickSeat={(botCount, difficulty) =>
               void quickSeatCasino(preset.id, {
                 presetName: preset.name,
@@ -300,6 +331,31 @@ export function CasinoFloorView() {
                         )}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                        <button
+                          type="button"
+                          onClick={() => toggleFavoritePreset(lobby.presetId)}
+                          aria-label={
+                            favoritePresetIds.includes(lobby.presetId)
+                              ? `Unfavorite ${lobby.presetName}`
+                              : `Favorite ${lobby.presetName}`
+                          }
+                          aria-pressed={favoritePresetIds.includes(
+                            lobby.presetId
+                          )}
+                          className={`rounded-md p-1 transition hover:bg-[var(--bg-elevated)] ${
+                            favoritePresetIds.includes(lobby.presetId)
+                              ? "text-[var(--accent-primary)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
+                          }`}
+                        >
+                          <Star
+                            className={`h-3.5 w-3.5 ${
+                              favoritePresetIds.includes(lobby.presetId)
+                                ? "fill-[var(--accent-primary)]"
+                                : ""
+                            }`}
+                          />
+                        </button>
                         <span className="flex items-center gap-1">
                           <Users className="h-3.5 w-3.5" />
                           {lobby.playerCount}/{lobby.maxPlayers}

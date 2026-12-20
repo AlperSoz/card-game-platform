@@ -3,12 +3,17 @@ import type {
   ChatMessage,
   ClientToServerEvents,
   LobbyAddBotPayload,
+  LobbyAssignTeamPayload,
+  LobbyCancelJoinRequestPayload,
   LobbyChangePresetPayload,
   LobbyCreatePayload,
+  LobbyJoinAckPayload,
   LobbyJoinPayload,
   LobbyKickPayload,
   LobbyRemoveBotPayload,
+  LobbyRespondJoinRequestPayload,
   LobbySetReadyPayload,
+  LobbySetTeamsEnabledPayload,
   LobbySetTurnTimerPayload,
   LobbyStartMatchPayload,
   LobbyUpdateHouseRulesPayload,
@@ -83,12 +88,28 @@ export function emitLobbyJoin(
   socket: TaloClientSocket,
   payload: LobbyJoinPayload
 ) {
-  return withAckTimeout<{
-    room: import("@talo/protocol").RoomSnapshot;
-    matchState?: import("@talo/engine").PlayerViewState | null;
-    chatMessages?: ChatMessage[];
-  }>((done) => {
+  return withAckTimeout<LobbyJoinAckPayload>((done) => {
     socket.emit("lobby:join", payload, done);
+  });
+}
+
+export function emitLobbyRespondJoinRequest(
+  socket: TaloClientSocket,
+  payload: LobbyRespondJoinRequestPayload
+) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:respond_join_request", payload, done);
+    }
+  );
+}
+
+export function emitLobbyCancelJoinRequest(
+  socket: TaloClientSocket,
+  payload: LobbyCancelJoinRequestPayload
+) {
+  return withAckTimeout<void>((done) => {
+    socket.emit("lobby:cancel_join_request", payload, done);
   });
 }
 
@@ -208,6 +229,42 @@ export function emitLobbyStartMatch(
   return withAckTimeout<{ matchId: string }>((done) => {
     socket.emit("lobby:start_match", payload ?? {}, done);
   });
+}
+
+export function emitLobbyRematch(socket: TaloClientSocket) {
+  return withAckTimeout<{ matchId: string }>((done) => {
+    socket.emit("lobby:rematch", done);
+  });
+}
+
+export function emitLobbySetTeamsEnabled(
+  socket: TaloClientSocket,
+  payload: LobbySetTeamsEnabledPayload
+) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:set_teams_enabled", payload, done);
+    }
+  );
+}
+
+export function emitLobbyAssignTeam(
+  socket: TaloClientSocket,
+  payload: LobbyAssignTeamPayload
+) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:assign_team", payload, done);
+    }
+  );
+}
+
+export function emitLobbyAutoBalanceTeams(socket: TaloClientSocket) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:auto_balance_teams", done);
+    }
+  );
 }
 
 export function emitMatchIntent(

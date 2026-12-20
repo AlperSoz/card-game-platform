@@ -1,11 +1,20 @@
 import type { CardInstance } from "@talo/engine";
-import { ArrowDownAZ, ArrowUpAZ, Eraser, Palette, Spade } from "lucide-react";
+import {
+  ArrowDownAZ,
+  ArrowUpAZ,
+  CopyCheck,
+  Eraser,
+  Palette,
+  Spade
+} from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HandSortMode } from "../../lib/hand-utils.js";
 import { playSoundEffect } from "../../lib/sound.js";
 import { useAppStore } from "../../store/useAppStore.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
+
+const SWIPE_THRESHOLD_PX = 18;
 
 interface PlayerHandProps {
   cards: readonly CardInstance[];
@@ -16,6 +25,7 @@ interface PlayerHandProps {
   highlightedCardIds?: readonly string[];
   highlightBadge?: string;
   onToggleCard: (cardId: string) => void;
+  onSetSelectedCardIds?: (cardIds: string[]) => void;
   onClearSelection: () => void;
   onChangeSortMode: (mode: HandSortMode) => void;
 }
@@ -29,43 +39,173 @@ export function PlayerHand({
   highlightedCardIds = [],
   highlightBadge,
   onToggleCard,
+  onSetSelectedCardIds,
   onClearSelection,
   onChangeSortMode
 }: PlayerHandProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const cardWrapperRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [containerWidth, setContainerWidth] = useState(960);
   const [isDragging, setIsDragging] = useState(false);
   const sound = useAppStore((s) => s.sound);
 
-  // Drag-swipe multi-card selection state (fast combo building in Murlan, etc.)
-  const dragModeRef = useRef<"select" | "deselect" | null>(null);
-  const dragStartCardRef = useRef<string | null>(null);
-  const dragStartSelectedRef = useRef<boolean>(false);
-  const dragMovedRef = useRef<boolean>(false);
-  const dragTouchedRef = useRef<Set<string>>(new Set());
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+  const selectedRef = useRef(selectedCardIds);
+  selectedRef.current = selectedCardIds;
+  const onToggleCardRef = useRef(onToggleCard);
+  onToggleCardRef.current = onToggleCard;
+  const onSetSelectedRef = useRef(onSetSelectedCardIds);
+  onSetSelectedRef.current = onSetSelectedCardIds;
+  const soundRef = useRef(sound);
+  soundRef.current = sound;
+
+  // Last clicked card index for Shift+Click range selection
+  const lastClickedIdxRef = useRef<number | null>(null);
+
+  // Drag-swipe state gated behind explicit >= 18px horizontal threshold
+  const dragPendingRef = useRef<{
+    mode: "select" | "deselect";
+    startX: number;
+    anchorIdx: number;
+    startCardId: string;
+    snapshotSelected: Set<string>;
+    touchedFallback: Set<string>;
+  } | null>(null);
+  const dragActiveRef = useRef<boolean>(false);
+  const dragLastSpanKeyRef = useRef<string>("");
+  const dragCurrentSetRef = useRef<Set<string> | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
 
+  const applySelectionTarget = useCallback(
+    (nextIds: string[]) => {
+      if (onSetSelectedRef.current) {
+        onSetSelectedRef.current(nextIds);
+        return;
+      }
+      const prevSet = dragCurrentSetRef.current ?? new Set(selectedRef.current);
+      const nextSet = new Set(nextIds);
+      for (const id of prevSet) {
+        if (!nextSet.has(id)) onToggleCardRef.current(id);
+      }
+      for (const id of nextSet) {
+        if (!prevSet.has(id)) onToggleCardRef.current(id);
+      }
+      dragCurrentSetRef.current = nextSet;
+    },
+    []
+  );
+
+  const resolveCardIndexAtClientX = useCallback((clientX: number): number | null => {
+    const list = cardsRef.current;
+    const rects: Array<{ idx: number; left: number; right: number }> = [];
+    for (let i = 0; i < list.length; i++) {
+      const el = cardWrapperRefs.current[i];
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0) {
+        rects.push({ idx: i, left: rect.left, right: rect.right });
+      }
+    }
+    if (rects.length === 0) return null;
+
+    if (clientX < rects[0]!.left) return rects[0]!.idx;
+    for (let i = 0; i < rects.length - 1; i++) {
+      const cur = rects[i]!;
+      const next = rects[i + 1]!;
+      if (clientX >= cur.left && clientX < next.left) {
+        return cur.idx;
+      }
+    }
+    const last = rects[rects.length - 1]!;
+    if (clientX >= last.left) return last.idx;
+    return null;
+  }, []);
+
+  const applySpanSelection = useCallback(
+    (hoverIdx: number) => {
+      const drag = dragPendingRef.current;
+      if (!drag) return;
+      const lo = Math.min(drag.anchorIdx, hoverIdx);
+      const hi = Math.max(drag.anchorIdx, hoverIdx);
+      const spanKey = `${lo}:${hi}`;
+      if (spanKey === dragLastSpanKeyRef.current) return;
+      dragLastSpanKeyRef.current = spanKey;
+
+      const list = cardsRef.current;
+      const nextSet = new Set(drag.snapshotSelected);
+      for (let i = lo; i <= hi; i++) {
+        const c = list[i];
+        if (!c) continue;
+        if (drag.mode === "select") nextSet.add(c.instanceId);
+        else nextSet.delete(c.instanceId);
+      }
+      const nextIds = list
+        .filter((c) => nextSet.has(c.instanceId))
+        .map((c) => c.instanceId);
+      playSoundEffect("card_select", soundRef.current);
+      applySelectionTarget(nextIds);
+    },
+    [applySelectionTarget]
+  );
+
   useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const drag = dragPendingRef.current;
+      if (!drag) return;
+      const dx = Math.abs(e.clientX - drag.startX);
+
+      if (!dragActiveRef.current) {
+        if (!Number.isFinite(dx) || dx < SWIPE_THRESHOLD_PX) return;
+        dragActiveRef.current = true;
+        suppressNextClickRef.current = true;
+        dragLastSpanKeyRef.current = "";
+        setIsDragging(true);
+
+        // Apply initial anchor card immediately once threshold is crossed
+        const anchorCard = cardsRef.current[drag.anchorIdx];
+        if (anchorCard) {
+          drag.touchedFallback.add(anchorCard.instanceId);
+        }
+        const hitIdx = resolveCardIndexAtClientX(e.clientX);
+        if (hitIdx !== null) {
+          applySpanSelection(hitIdx);
+        } else {
+          applySpanSelection(drag.anchorIdx);
+        }
+        return;
+      }
+
+      const hitIdx = resolveCardIndexAtClientX(e.clientX);
+      if (hitIdx !== null) {
+        applySpanSelection(hitIdx);
+      }
+    };
+
     const handlePointerEnd = () => {
-      if (dragModeRef.current !== null && dragMovedRef.current) {
+      const wasActive = dragActiveRef.current;
+      if (wasActive) {
         suppressNextClickRef.current = true;
         window.setTimeout(() => {
           suppressNextClickRef.current = false;
         }, 0);
       }
-      dragModeRef.current = null;
-      dragStartCardRef.current = null;
-      dragMovedRef.current = false;
-      dragTouchedRef.current.clear();
+      dragPendingRef.current = null;
+      dragActiveRef.current = false;
+      dragLastSpanKeyRef.current = "";
+      dragCurrentSetRef.current = null;
       setIsDragging(false);
     };
+
+    window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", handlePointerEnd);
     window.addEventListener("pointercancel", handlePointerEnd);
     return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerEnd);
       window.removeEventListener("pointercancel", handlePointerEnd);
     };
-  }, []);
+  }, [applySpanSelection, resolveCardIndexAtClientX]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -81,9 +221,27 @@ export function PlayerHand({
     return () => ro.disconnect();
   }, []);
 
-  const selectedSet = new Set(selectedCardIds);
-  const highlightedSet = new Set(highlightedCardIds);
+  const selectedSet = useMemo(() => new Set(selectedCardIds), [selectedCardIds]);
+  const highlightedSet = useMemo(
+    () => new Set(highlightedCardIds),
+    [highlightedCardIds]
+  );
   const count = cards.length;
+
+  // Compute quick "Same Rank" utility pill when exactly 1 card is selected
+  const sameRankMatches = useMemo(() => {
+    if (selectedCardIds.length !== 1) return [];
+    const target = cards.find((c) => c.instanceId === selectedCardIds[0]);
+    if (!target) return [];
+    return cards.filter((c) => c.rank === target.rank);
+  }, [cards, selectedCardIds]);
+
+  const handleSelectSameRank = (rank: string) => {
+    const ids = cards.filter((c) => c.rank === rank).map((c) => c.instanceId);
+    if (ids.length === 0) return;
+    playSoundEffect("card_select", sound);
+    applySelectionTarget(ids);
+  };
 
   // Dynamic card overlap based on viewport width and card count so 390px mobile,
   // 768px tablet, and 27-card Murlan hands fit cleanly without clipping.
@@ -159,6 +317,17 @@ export function PlayerHand({
           </button>
         </div>
 
+        {sameRankMatches.length >= 2 && (
+          <button
+            type="button"
+            onClick={() => handleSelectSameRank(sameRankMatches[0]!.rank)}
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-3 py-1.5 text-[11px] font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/22"
+          >
+            <CopyCheck className="h-3 w-3" />
+            <span>Same Rank ({sameRankMatches.length})</span>
+          </button>
+        )}
+
         {selectedCardIds.length > 0 && (
           <button
             type="button"
@@ -169,10 +338,20 @@ export function PlayerHand({
             <span>Clear ({selectedCardIds.length})</span>
           </button>
         )}
+
+        {isDragging && (
+          <span className="rounded-full border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/15 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-hover)]">
+            Swiping…
+          </span>
+        )}
       </div>
 
       {/* Arched Card Fan — generous vertical padding prevents clipping raised/hovered/tilted cards */}
-      <div className="w-full max-w-full overflow-x-auto pb-6 pt-10">
+      <div
+        className={`w-full max-w-full overflow-x-auto pb-6 pt-10 ${
+          isDragging ? "cursor-grabbing select-none" : ""
+        }`}
+      >
         {count === 0 ? (
           <div className="py-8 text-center text-xs text-[var(--text-muted)]">
             No cards remaining in hand.
@@ -196,23 +375,62 @@ export function PlayerHand({
                   ? "Lead"
                   : undefined;
 
+              const handleCardClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+                if (suppressNextClickRef.current) return;
+                playSoundEffect("card_select", sound);
+
+                // Shift+Click toggles the entire contiguous range from the last clicked card
+                if (e.shiftKey && lastClickedIdxRef.current !== null) {
+                  const anchor = Math.max(
+                    0,
+                    Math.min(count - 1, lastClickedIdxRef.current)
+                  );
+                  const lo = Math.min(anchor, idx);
+                  const hi = Math.max(anchor, idx);
+                  const targetSelected = !selected;
+                  const nextSet = new Set(selectedCardIds);
+                  for (let i = lo; i <= hi; i++) {
+                    const c = cards[i];
+                    if (!c) continue;
+                    if (targetSelected) nextSet.add(c.instanceId);
+                    else nextSet.delete(c.instanceId);
+                  }
+                  const nextIds = cards
+                    .filter((c) => nextSet.has(c.instanceId))
+                    .map((c) => c.instanceId);
+                  lastClickedIdxRef.current = idx;
+                  applySelectionTarget(nextIds);
+                  return;
+                }
+
+                lastClickedIdxRef.current = idx;
+                onToggleCard(card.instanceId);
+              };
+
+              const handleCardDoubleClick = () => {
+                if (suppressNextClickRef.current) return;
+                const matching = cards.filter((c) => c.rank === card.rank);
+                if (matching.length >= 2) {
+                  lastClickedIdxRef.current = idx;
+                  handleSelectSameRank(card.rank);
+                }
+              };
+
               const cardProps: {
                 card: CardInstance;
                 size: "lg";
                 selected: boolean;
                 highlighted: boolean;
                 badge?: string;
-                onClick: () => void;
+                onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+                onDoubleClick: () => void;
               } = {
                 card,
                 size: "lg",
                 selected,
                 highlighted: isOpeningRequired || isExchangeHighlight,
-                onClick: () => {
-                  if (suppressNextClickRef.current) return;
-                  playSoundEffect("card_select", sound);
-                  onToggleCard(card.instanceId);
-                }
+                onClick: handleCardClick,
+                onDoubleClick: handleCardDoubleClick
               };
               if (badgeText !== undefined) {
                 cardProps.badge = badgeText;
@@ -221,39 +439,33 @@ export function PlayerHand({
               return (
                 <motion.div
                   key={card.instanceId}
+                  ref={(el) => {
+                    cardWrapperRefs.current[idx] = el;
+                  }}
                   layout
                   className="shrink-0"
                   onPointerDown={(e) => {
                     if (e.button !== undefined && e.button !== 0) return;
-                    dragModeRef.current = selected ? "deselect" : "select";
-                    dragStartCardRef.current = card.instanceId;
-                    dragStartSelectedRef.current = selected;
-                    dragMovedRef.current = false;
-                    dragTouchedRef.current = new Set([card.instanceId]);
-                    setIsDragging(true);
+                    dragPendingRef.current = {
+                      mode: selected ? "deselect" : "select",
+                      startX: e.clientX,
+                      anchorIdx: idx,
+                      startCardId: card.instanceId,
+                      snapshotSelected: new Set(selectedCardIds),
+                      touchedFallback: new Set()
+                    };
+                    dragActiveRef.current = false;
+                    dragLastSpanKeyRef.current = "";
+                    dragCurrentSetRef.current = new Set(selectedCardIds);
                   }}
-                  onPointerEnter={() => {
-                    const mode = dragModeRef.current;
-                    if (!mode || dragTouchedRef.current.has(card.instanceId)) {
-                      return;
-                    }
-                    const wantSelected = mode === "select";
-                    if (!dragMovedRef.current) {
-                      dragMovedRef.current = true;
-                      suppressNextClickRef.current = true;
-                      const startId = dragStartCardRef.current;
-                      if (
-                        startId &&
-                        dragStartSelectedRef.current !== wantSelected
-                      ) {
-                        onToggleCard(startId);
-                      }
-                    }
-                    dragTouchedRef.current.add(card.instanceId);
-                    if (selected !== wantSelected) {
-                      playSoundEffect("card_select", sound);
-                      onToggleCard(card.instanceId);
-                    }
+                  onPointerOver={(e) => {
+                    // Fallback strictly gated on threshold already crossed and zero-rect environments (jsdom)
+                    const drag = dragPendingRef.current;
+                    if (!drag || !dragActiveRef.current) return;
+                    if (resolveCardIndexAtClientX(e.clientX) !== null) return;
+                    if (drag.touchedFallback.has(card.instanceId)) return;
+                    drag.touchedFallback.add(card.instanceId);
+                    applySpanSelection(idx);
                   }}
                   style={{
                     marginLeft: idx === 0 ? 0 : `${overlapPx}px`,

@@ -10,7 +10,8 @@ const HOST_SESSION: GuestSession = {
   displayName: "Alper",
   token: "token_host",
   accountKind: "guest",
-  username: null
+  username: null,
+  role: "user"
 };
 
 const BASE_ROOM: RoomSnapshot = {
@@ -34,6 +35,7 @@ const BASE_ROOM: RoomSnapshot = {
       playerId: "p_host",
       displayName: "Alper",
       seatIndex: 0,
+      teamId: null,
       isHost: true,
       isReady: false,
       isConnected: true,
@@ -45,6 +47,7 @@ const BASE_ROOM: RoomSnapshot = {
       playerId: "bot_1",
       displayName: "Bot Nova",
       seatIndex: 1,
+      teamId: null,
       isHost: false,
       isReady: true,
       isConnected: true,
@@ -55,8 +58,13 @@ const BASE_ROOM: RoomSnapshot = {
   ],
   activeMatchId: null,
   spectators: [],
+  pendingJoinRequests: [],
   turnTimerSeconds: 0,
   activeTurnDeadline: null,
+  teamsSupported: true,
+  teamsEnabled: false,
+  allowedTeamCounts: [2, 3],
+  playersPerTeam: { min: 2, max: 3 },
   lastMatchResult: null,
   createdAt: "2026-12-18T00:00:00.000Z"
 };
@@ -106,7 +114,8 @@ describe("RoomLobbyView AI Bot Controls", () => {
         displayName: "Guest",
         token: "token_guest",
         accountKind: "guest",
-        username: null
+        username: null,
+        role: "user"
       },
       room: {
         ...BASE_ROOM,
@@ -116,6 +125,7 @@ describe("RoomLobbyView AI Bot Controls", () => {
             playerId: "p_guest",
             displayName: "Guest",
             seatIndex: 2,
+            teamId: null,
             isHost: false,
             isReady: false,
             isConnected: true,

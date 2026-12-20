@@ -42,10 +42,19 @@ export function CenterPile({
       ? state.activeTrick.plays[state.activeTrick.plays.length - 2]
       : undefined;
 
-  const lastPlayerName = latestPlay
-    ? (state.players.find((p) => p.playerId === latestPlay.playerId)
-        ?.displayName ?? "Player")
-    : null;
+  const viewerPlayer = state.players.find(
+    (p) => p.playerId === state.viewerPlayerId
+  );
+  const lastPlayPlayer = latestPlay
+    ? state.players.find((p) => p.playerId === latestPlay.playerId)
+    : undefined;
+  const partnerWonTrick = Boolean(
+    (state.teams?.length ?? 0) >= 2 &&
+      viewerPlayer?.teamId &&
+      lastPlayPlayer?.teamId === viewerPlayer.teamId &&
+      lastPlayPlayer.playerId !== viewerPlayer.playerId
+  );
+  const lastPlayerName = lastPlayPlayer?.displayName ?? null;
 
   const drawPileActive = isDrawPileActive(state, definition);
   const canClickDrawPile =
@@ -88,6 +97,11 @@ export function CenterPile({
                 {lastPlayerName}
               </span>
             </span>
+            {partnerWonTrick && (
+              <span className="rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--status-success)]">
+                Partner leads trick
+              </span>
+            )}
             {drawPileActive && (
               <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
                 <Layers className="h-3 w-3 text-[var(--accent-primary)]" />

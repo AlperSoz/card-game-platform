@@ -1,11 +1,15 @@
 import {
   LobbyAddBotPayloadSchema,
+  LobbyAssignTeamPayloadSchema,
+  LobbyCancelJoinRequestPayloadSchema,
   LobbyChangePresetPayloadSchema,
   LobbyCreatePayloadSchema,
   LobbyJoinPayloadSchema,
   LobbyKickPayloadSchema,
   LobbyRemoveBotPayloadSchema,
+  LobbyRespondJoinRequestPayloadSchema,
   LobbySetReadyPayloadSchema,
+  LobbySetTeamsEnabledPayloadSchema,
   LobbySetTurnTimerPayloadSchema,
   LobbyStartMatchPayloadSchema,
   LobbyUpdateHouseRulesPayloadSchema,
@@ -16,12 +20,14 @@ import {
   SocketAuthHandshakeSchema,
   type AckResult,
   type BotDifficulty,
+  type ChatChannel,
   type ClientToServerEvents,
   type GuestSession,
   type ProtocolError,
   type QuickReactionId,
   type ServerToClientEvents,
   type SessionReadyEvent,
+  type TeamId,
   type TurnTimerSeconds
 } from "@talo/protocol";
 import type { DefaultEventsMap, Server, Socket } from "socket.io";
@@ -108,6 +114,9 @@ export function registerSocketHandlers(
   storage?: StorageRepository
 ): void {
   roomManager.setCallbacks({
+    onPublicLobbiesChanged() {
+      io.emit("lobbies:changed");
+    },
     onRoomUpdated(room) {
       io.to(roomChannel(room.roomId)).emit("lobby:state", { room });
     },
@@ -118,6 +127,54 @@ export function registerSocketHandlers(
           targetSocket.emit("lobby:kicked", { roomId, reason });
           void targetSocket.leave(roomChannel(roomId));
         }
+      }
+    },
+    onJoinRequest(roomId, hostSocketId, request) {
+      if (hostSocketId) {
+        const hostSocket = io.sockets.sockets.get(hostSocketId);
+        if (hostSocket) {
+          hostSocket.emit("lobby:join_request", { roomId, request });
+        }
+      }
+    },
+    onJoinRequestApproved(
+      roomId,
+      _targetPlayerId,
+      targetSocketId,
+      room,
+      matchState,
+      chatMessages
+    ) {
+      if (!targetSocketId) return;
+      const targetSocket = io.sockets.sockets.get(targetSocketId);
+      if (!targetSocket) return;
+      void targetSocket.join(roomChannel(roomId));
+      targetSocket.emit("lobby:join_approved", {
+        room,
+        matchState,
+        chatMessages
+      });
+      if (matchState && room.activeMatchId) {
+        targetSocket.emit("match:state", {
+          roomId,
+          matchId: room.activeMatchId,
+          state: matchState,
+          events: []
+        });
+        if (room.activeTurnDeadline) {
+          targetSocket.emit("match:turn_timer", {
+            roomId,
+            matchId: room.activeMatchId,
+            deadline: room.activeTurnDeadline
+          });
+        }
+      }
+    },
+    onJoinRequestDenied(roomId, roomName, _targetPlayerId, targetSocketId, reason) {
+      if (!targetSocketId) return;
+      const targetSocket = io.sockets.sockets.get(targetSocketId);
+      if (targetSocket) {
+        targetSocket.emit("lobby:join_denied", { roomId, roomName, reason });
       }
     },
     onPlayerDisconnected(roomId, playerId, graceExpiresAt) {
@@ -204,7 +261,13 @@ export function registerSocketHandlers(
         actionSummary
       });
     },
-    onChatMessage(roomId, message) {
+    onChatMessage(roomId, message, recipientSocketIds) {
+      if (recipientSocketIds) {
+        for (const socketId of recipientSocketIds) {
+          io.to(socketId).emit("room:chat_message", { message });
+        }
+        return;
+      }
       io.to(roomChannel(roomId)).emit("room:chat_message", { message });
     },
     onTableReaction(roomId, reaction) {
@@ -233,7 +296,8 @@ export function registerSocketHandlers(
         displayName: payload.displayName,
         token,
         accountKind: payload.accountKind ?? "guest",
-        username: payload.username ?? null
+        username: payload.username ?? null,
+        role: payload.role ?? "user"
       };
     } else if (displayName !== undefined) {
       const guest = createGuestSession(displayName, config.tokenSecret);
@@ -321,7 +385,8 @@ export function registerSocketHandlers(
           displayName: verified.displayName,
           token: payload.token,
           accountKind: verified.accountKind ?? "guest",
-          username: verified.username ?? null
+          username: verified.username ?? null,
+          role: verified.role ?? "user"
         };
       } else {
         session = createGuestSession(payload.displayName!, config.tokenSecret);
@@ -381,6 +446,18 @@ export function registerSocketHandlers(
         return;
       }
 
+      if (res.pendingApproval) {
+        if (typeof ack === "function") {
+          ack({
+            ok: true,
+            pendingApproval: true,
+            roomId: res.roomId,
+            roomName: res.roomName
+          });
+        }
+        return;
+      }
+
       void socket.join(roomChannel(res.room.roomId));
       if (res.matchState && res.room.activeMatchId) {
         socket.emit("match:state", {
@@ -401,9 +478,62 @@ export function registerSocketHandlers(
         ack({
           ok: true,
           room: res.room,
-          matchState: res.matchState,
-          chatMessages: res.chatMessages
+          matchState: res.matchState ?? null,
+          chatMessages: res.chatMessages ?? []
         });
+      }
+    });
+
+    socket.on("lobby:respond_join_request", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ targetPlayerId: string; approve: boolean }>(
+        LobbyRespondJoinRequestPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.respondToJoinRequest(
+        session.playerId,
+        payload.targetPlayerId,
+        payload.approve
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:cancel_join_request", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ roomId: string }>(
+        LobbyCancelJoinRequestPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.cancelJoinRequest(
+        session.playerId,
+        payload.roomId
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true });
       }
     });
 
@@ -468,15 +598,17 @@ export function registerSocketHandlers(
       const session = requireSession(socket, ack);
       if (!session) return;
 
-      const payload = parsePayload<{ text: string }>(
-        RoomChatSendPayloadSchema,
-        rawPayload,
-        socket,
-        ack
-      );
+      const payload = parsePayload<{
+        text: string;
+        channel?: ChatChannel | undefined;
+      }>(RoomChatSendPayloadSchema, rawPayload, socket, ack);
       if (!payload) return;
 
-      const res = roomManager.sendChatMessage(session.playerId, payload.text);
+      const res = roomManager.sendChatMessage(
+        session.playerId,
+        payload.text,
+        payload.channel ?? "all"
+      );
       if (!res.ok) {
         respondError(socket, ack, res.error);
         return;
@@ -674,6 +806,87 @@ export function registerSocketHandlers(
 
       if (typeof ack === "function") {
         ack({ ok: true, matchId: res.matchId });
+      }
+    });
+
+    socket.on("lobby:rematch", (ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const res = roomManager.rematch(session.playerId);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, matchId: res.matchId });
+      }
+    });
+
+    socket.on("lobby:set_teams_enabled", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ enabled: boolean }>(
+        LobbySetTeamsEnabledPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const res = roomManager.setTeamsEnabled(
+        session.playerId,
+        payload.enabled
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:assign_team", (rawPayload, ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{
+        targetPlayerId: string;
+        teamId: TeamId;
+      }>(LobbyAssignTeamPayloadSchema, rawPayload, socket, ack);
+      if (!payload) return;
+
+      const res = roomManager.assignTeam(
+        session.playerId,
+        payload.targetPlayerId,
+        payload.teamId
+      );
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:auto_balance_teams", (ack) => {
+      const session = requireSession(socket, ack);
+      if (!session) return;
+
+      const res = roomManager.autoBalanceTeams(session.playerId);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
       }
     });
 

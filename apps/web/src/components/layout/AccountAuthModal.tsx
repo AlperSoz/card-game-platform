@@ -1,4 +1,4 @@
-import { ArrowRight, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowRight, ShieldCheck, Sparkles, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useAppStore } from "../../store/useAppStore.js";
@@ -7,6 +7,8 @@ export function AccountAuthModal() {
   const mode = useAppStore((s) => s.authModalMode);
   const session = useAppStore((s) => s.session);
   const isAuthenticating = useAppStore((s) => s.isAuthenticating);
+  const authError = useAppStore((s) => s.authError);
+  const clearAuthError = useAppStore((s) => s.clearAuthError);
   const closeAuthModal = useAppStore((s) => s.closeAuthModal);
   const openAuthModal = useAppStore((s) => s.openAuthModal);
   const registerAccount = useAppStore((s) => s.registerAccount);
@@ -135,7 +137,10 @@ export function AccountAuthModal() {
               maxLength={20}
               autoComplete="username"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (authError) clearAuthError();
+              }}
               placeholder="e.g. alper_p10"
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
             />
@@ -160,7 +165,10 @@ export function AccountAuthModal() {
                 required
                 maxLength={24}
                 value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  if (authError) clearAuthError();
+                }}
                 placeholder="Shown at the table"
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
               />
@@ -182,11 +190,24 @@ export function AccountAuthModal() {
               maxLength={72}
               autoComplete={isLogin ? "current-password" : "new-password"}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (authError) clearAuthError();
+              }}
               placeholder={isLogin ? "Enter your password" : "At least 8 characters"}
               className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
             />
           </div>
+
+          {authError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[var(--status-danger)]/50 bg-[var(--status-danger)]/12 px-3.5 py-2.5 text-xs font-medium text-[var(--status-danger)]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{authError}</span>
+            </div>
+          )}
 
           <button
             type="submit"

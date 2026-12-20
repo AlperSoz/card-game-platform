@@ -140,7 +140,8 @@ export class PresetService {
   updateCustomPreset(
     id: string,
     rawDefinition: GameDefinition,
-    requesterPlayerId?: string | null
+    requesterPlayerId?: string | null,
+    isAdmin = false
   ): PresetRecord | null {
     if (BUILTIN_PRESETS[id]) {
       throw new PresetServiceError(
@@ -165,6 +166,7 @@ export class PresetService {
     }
 
     if (
+      !isAdmin &&
       existing.authorPlayerId !== null &&
       existing.authorPlayerId !== requesterPlayerId
     ) {
@@ -180,7 +182,8 @@ export class PresetService {
 
   deleteCustomPreset(
     id: string,
-    requesterPlayerId?: string | null
+    requesterPlayerId?: string | null,
+    isAdmin = false
   ): boolean {
     if (BUILTIN_PRESETS[id]) {
       throw new PresetServiceError(
@@ -196,6 +199,7 @@ export class PresetService {
     }
 
     if (
+      !isAdmin &&
       existing.authorPlayerId !== null &&
       existing.authorPlayerId !== requesterPlayerId
     ) {

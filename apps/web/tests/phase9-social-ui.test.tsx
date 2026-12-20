@@ -34,7 +34,8 @@ const HOST_SESSION: GuestSession = {
   displayName: "HostAlper",
   token: "tok-1",
   accountKind: "guest",
-  username: null
+  username: null,
+  role: "user"
 };
 
 const SPEC_SESSION: GuestSession = {
@@ -42,7 +43,8 @@ const SPEC_SESSION: GuestSession = {
   displayName: "WatcherBesa",
   token: "tok-spec",
   accountKind: "guest",
-  username: null
+  username: null,
+  role: "user"
 };
 
 const BASE_ROOM: RoomSnapshot = {
@@ -66,6 +68,7 @@ const BASE_ROOM: RoomSnapshot = {
       playerId: "p1",
       displayName: "HostAlper",
       seatIndex: 0,
+      teamId: null,
       isHost: true,
       isReady: true,
       isConnected: true,
@@ -82,8 +85,13 @@ const BASE_ROOM: RoomSnapshot = {
       joinedAt: "2026-12-19T12:00:00.000Z"
     }
   ],
+  pendingJoinRequests: [],
   turnTimerSeconds: 30,
   activeTurnDeadline: null,
+  teamsSupported: true,
+  teamsEnabled: false,
+  allowedTeamCounts: [2, 3],
+  playersPerTeam: { min: 2, max: 3 },
   activeMatchId: null,
   lastMatchResult: null,
   createdAt: "2026-12-19T12:00:00.000Z"
@@ -96,6 +104,8 @@ const SAMPLE_CHAT: ChatMessage[] = [
     senderPlayerId: "spec_1",
     senderDisplayName: "WatcherBesa",
     isSpectator: true,
+    channel: "all",
+    teamId: null,
     text: "Great lead!",
     createdAt: "2026-12-19T12:01:00.000Z"
   }
@@ -187,6 +197,7 @@ describe("Phase 9 — Social Multiplayer UI", () => {
       playerCount: 3,
       spectatorCount: 2,
       turnTimerSeconds: 20,
+      teamsEnabled: false,
       minPlayers: 2,
       maxPlayers: 6,
       hostDisplayName: "Alper",
@@ -234,7 +245,7 @@ describe("Phase 9 — Social Multiplayer UI", () => {
     const chatInput = screen.getByLabelText("Chat message");
     fireEvent.change(chatInput, { target: { value: "Good luck all!" } });
     fireEvent.click(screen.getByRole("button", { name: "Send chat message" }));
-    expect(sendChatMessage).toHaveBeenCalledWith("Good luck all!");
+    expect(sendChatMessage).toHaveBeenCalledWith("Good luck all!", "all");
 
     // Re-render as host to verify Turn Timer control
     useAppStore.setState({ session: HOST_SESSION });
@@ -294,7 +305,7 @@ describe("Phase 9 — Social Multiplayer UI", () => {
       target: { value: "Nice watch!" }
     });
     fireEvent.click(screen.getByRole("button", { name: "Send chat message" }));
-    expect(onSendChat).toHaveBeenCalledWith("Nice watch!");
+    expect(onSendChat).toHaveBeenCalledWith("Nice watch!", "all");
   });
 
   it("QuickReactionsBar, SeatReactionBubble, and TurnTimerBadge render correctly", () => {

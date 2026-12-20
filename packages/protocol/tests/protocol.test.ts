@@ -2,19 +2,28 @@ import { MURLAN_PRESET } from "@talo/engine";
 import { describe, expect, it } from "vitest";
 import {
   AccountKindSchema,
+  AdminListUsersResponseSchema,
+  AdminUpdateUserRoleRequestSchema,
   BotDifficultySchema,
+  ChangePasswordRequestSchema,
+  ChatChannelSchema,
   ChatMessageSchema,
   ClientGameIntentSchema,
   CosmeticCatalogItemSchema,
   CreateGuestSessionRequestSchema,
   GuestSessionSchema,
   LobbyAddBotPayloadSchema,
+  LobbyAssignTeamPayloadSchema,
+  LobbyCancelJoinRequestPayloadSchema,
   LobbyCreatePayloadSchema,
   LobbyJoinPayloadSchema,
   LobbyPlayerSchema,
   LobbyRemoveBotPayloadSchema,
+  LobbyRespondJoinRequestPayloadSchema,
+  LobbySetTeamsEnabledPayloadSchema,
   LobbySetTurnTimerPayloadSchema,
   LoginAccountRequestSchema,
+  PendingJoinRequestSchema,
   PresetRecordSchema,
   PresetSummarySchema,
   ProfileCosmeticsSchema,
@@ -27,11 +36,13 @@ import {
   SessionIdentifyPayloadSchema,
   SpectatorSchema,
   TableReactionSchema,
+  TeamIdSchema,
   TURN_TIMER_OPTIONS,
   TurnDeadlineSchema,
   TurnTimerSecondsSchema,
   UpdateProfileRequestSchema,
-  UserProfileSchema
+  UserProfileSchema,
+  UserRoleSchema
 } from "../src/index.js";
 
 describe("@talo/protocol schemas", () => {
@@ -405,5 +416,152 @@ describe("@talo/protocol schemas", () => {
     });
     expect(legacyPreset.authorPlayerId).toBeNull();
     expect(legacyPreset.authorDisplayName).toBeNull();
+  });
+
+  it("validates Phase 11 join request moderation schemas and favoritePresetIds defaults", () => {
+    const req = PendingJoinRequestSchema.parse({
+      playerId: "usr_kicked",
+      displayName: "  RetryGuest  ",
+      requestedAt: "2026-12-19T14:00:00.000Z"
+    });
+    expect(req.displayName).toBe("RetryGuest");
+    expect(req.asSpectator).toBe(false);
+
+    expect(
+      LobbyRespondJoinRequestPayloadSchema.safeParse({
+        targetPlayerId: "usr_kicked",
+        approve: true
+      }).success
+    ).toBe(true);
+    expect(
+      LobbyRespondJoinRequestPayloadSchema.safeParse({
+        targetPlayerId: "",
+        approve: false
+      }).success
+    ).toBe(false);
+    expect(
+      LobbyCancelJoinRequestPayloadSchema.safeParse({ roomId: "room_1" }).success
+    ).toBe(true);
+    expect(
+      LobbyCancelJoinRequestPayloadSchema.safeParse({ roomId: "" }).success
+    ).toBe(false);
+
+    const legacySnapshot = RoomSnapshotSchema.parse({
+      roomId: "room_p11",
+      inviteCode: "XYZ789",
+      name: "Moderation Table",
+      visibility: "private",
+      status: "lobby",
+      hostPlayerId: "p1",
+      presetId: "murlan",
+      presetName: "Murlan",
+      presetVersion: "1.0.0",
+      minPlayers: 2,
+      maxPlayers: 6,
+      houseRuleDefinitions: MURLAN_PRESET.houseRules,
+      houseRuleOverrides: {},
+      houseRulesApplied: {},
+      players: [],
+      activeMatchId: null,
+      lastMatchResult: null,
+      createdAt: "2026-12-19T14:00:00.000Z"
+    });
+    expect(legacySnapshot.pendingJoinRequests).toEqual([]);
+
+    const profileWithoutFavorites = UserProfileSchema.parse({
+      playerId: "usr_1",
+      displayName: "Alper",
+      username: "alper_p11",
+      accountKind: "registered",
+      createdAt: "2026-12-19T14:00:00.000Z",
+      updatedAt: "2026-12-19T14:00:00.000Z",
+      equippedCosmetics: {
+        feltId: "obsidian-gold",
+        cardBackId: "talo-gold-filigree",
+        cardFaceId: "classic-ivory"
+      },
+      unlockedCosmeticIds: ["obsidian-gold"],
+      virtualBankroll: 1000,
+      stats: {
+        matchesPlayed: 0,
+        wins: 0,
+        winRate: 0,
+        favoritePresetName: null
+      }
+    });
+    expect(profileWithoutFavorites.favoritePresetIds).toEqual([]);
+
+    const patchFavs = UpdateProfileRequestSchema.parse({
+      favoritePresetIds: ["murlan", "texas_holdem"]
+    });
+    expect(patchFavs.favoritePresetIds).toEqual(["murlan", "texas_holdem"]);
+  });
+
+  it("validates Phase 12 admin role, password change, team, and team chat schemas with defaults", () => {
+    expect(UserRoleSchema.parse("admin")).toBe("admin");
+    expect(UserRoleSchema.safeParse("superadmin").success).toBe(false);
+
+    // Backwards-compatible role default
+    const legacyGuest = GuestSessionSchema.parse({
+      playerId: "u1",
+      displayName: "Guest",
+      token: "tok"
+    });
+    expect(legacyGuest.role).toBe("user");
+
+    expect(
+      AdminUpdateUserRoleRequestSchema.parse({ role: "admin" }).role
+    ).toBe("admin");
+    expect(
+      AdminListUsersResponseSchema.parse({ users: [] }).users
+    ).toEqual([]);
+    expect(
+      ChangePasswordRequestSchema.safeParse({
+        currentPassword: "old",
+        newPassword: "short"
+      }).success
+    ).toBe(false);
+    expect(
+      ChangePasswordRequestSchema.safeParse({
+        currentPassword: "oldpassword",
+        newPassword: "newpassword123"
+      }).success
+    ).toBe(true);
+
+    expect(TeamIdSchema.parse("team_a")).toBe("team_a");
+    expect(TeamIdSchema.safeParse("team_z").success).toBe(false);
+    expect(ChatChannelSchema.parse("team")).toBe("team");
+    expect(
+      LobbySetTeamsEnabledPayloadSchema.parse({ enabled: true }).enabled
+    ).toBe(true);
+    expect(
+      LobbyAssignTeamPayloadSchema.parse({
+        targetPlayerId: "p1",
+        teamId: "team_b"
+      }).teamId
+    ).toBe("team_b");
+
+    const chat = ChatMessageSchema.parse({
+      id: "m1",
+      roomId: "r1",
+      senderPlayerId: "p1",
+      senderDisplayName: "Alper",
+      isSpectator: false,
+      text: "Hold the 2s",
+      createdAt: "2026-12-20T00:00:00.000Z"
+    });
+    expect(chat.channel).toBe("all");
+    expect(chat.teamId).toBeNull();
+
+    const lobbyPlayer = LobbyPlayerSchema.parse({
+      playerId: "p1",
+      displayName: "Alper",
+      seatIndex: 0,
+      isHost: true,
+      isReady: true,
+      isConnected: true,
+      disconnectedAt: null
+    });
+    expect(lobbyPlayer.teamId).toBeNull();
   });
 });

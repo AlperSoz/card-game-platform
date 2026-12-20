@@ -1,4 +1,5 @@
 import { Crown, Sparkles } from "lucide-react";
+import type { MouseEvent } from "react";
 import type { CardInstance } from "@talo/engine";
 import {
   CARD_COLOR_PALETTE,
@@ -17,7 +18,8 @@ interface PlayingCardProps {
   badge?: string;
   disabled?: boolean;
   cardFaceIdOverride?: CardFaceId | undefined;
-  onClick?: () => void;
+  onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onDoubleClick?: (e: MouseEvent<HTMLButtonElement>) => void;
   className?: string;
 }
 
@@ -148,6 +150,7 @@ export function PlayingCard({
   disabled = false,
   cardFaceIdOverride,
   onClick,
+  onDoubleClick,
   className = ""
 }: PlayingCardProps) {
   const storeFaceId = useAppStore((s) => s.theme.cardFaceId);
@@ -421,6 +424,7 @@ export function PlayingCard({
     <button
       type="button"
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       disabled={disabled}
       aria-label={card.name}
       aria-pressed={selected}

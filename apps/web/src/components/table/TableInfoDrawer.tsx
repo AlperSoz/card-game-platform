@@ -4,6 +4,7 @@ import type {
   PlayerViewState
 } from "@talo/engine";
 import type {
+  ChatChannel,
   ChatMessage,
   RoomSnapshot
 } from "@talo/protocol";
@@ -40,7 +41,7 @@ interface TableInfoDrawerProps {
   chatMessages?: readonly ChatMessage[] | undefined;
   unreadChatCount?: number | undefined;
   viewerPlayerId?: string | null | undefined;
-  onSendChat?: ((text: string) => Promise<boolean> | boolean) | undefined;
+  onSendChat?: ((text: string, channel?: ChatChannel) => Promise<boolean> | boolean) | undefined;
 }
 
 const POKER_HAND_RANKINGS = [
@@ -233,6 +234,11 @@ export function TableInfoDrawer({
                 <RoomChatPanel
                   messages={chatMessages}
                   viewerPlayerId={viewerPlayerId}
+                  teamsEnabled={(state.teams?.length ?? 0) >= 2}
+                  viewerTeamId={
+                    state.players.find((p) => p.playerId === viewerPlayerId)
+                      ?.teamId ?? null
+                  }
                   onSend={onSendChat ?? (() => false)}
                 />
               )}

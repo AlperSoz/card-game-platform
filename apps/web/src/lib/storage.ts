@@ -18,6 +18,7 @@ const ACCOUNT_SESSION_KEY = `${BRAND.storagePrefix}:accountSession`;
 const DISPLAY_NAME_KEY = `${BRAND.storagePrefix}:displayName`;
 const THEME_KEY = `${BRAND.storagePrefix}:theme`;
 const SOUND_KEY = `${BRAND.storagePrefix}:sound`;
+const FAVORITES_KEY = `${BRAND.storagePrefix}:favorites`;
 
 function parseStoredSessionFrom(
   storage: Storage,
@@ -157,6 +158,40 @@ export function loadStoredSoundPreferences(): SoundPreferences {
 export function saveStoredSoundPreferences(prefs: SoundPreferences): void {
   try {
     window.localStorage.setItem(SOUND_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage access errors in restricted webviews.
+  }
+}
+
+export function loadStoredFavoritePresetIds(): string[] {
+  try {
+    const raw = window.localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const item of parsed) {
+      if (typeof item === "string") {
+        const trimmed = item.trim();
+        if (trimmed.length > 0 && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          result.push(trimmed);
+        }
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredFavoritePresetIds(ids: string[]): void {
+  try {
+    const deduped = Array.from(
+      new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))
+    );
+    window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(deduped));
   } catch {
     // Ignore storage access errors in restricted webviews.
   }

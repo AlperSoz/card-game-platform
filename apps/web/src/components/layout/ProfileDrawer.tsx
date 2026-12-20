@@ -2,11 +2,14 @@ import {
   Check,
   Coins,
   Crown,
+  KeyRound,
   Lock,
   LogOut,
   Palette,
+  Shield,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Trophy,
   User,
   X
@@ -22,14 +25,23 @@ export function ProfileDrawer() {
   const cosmeticCatalog = useAppStore((s) => s.cosmeticCatalog);
   const closeProfileDrawer = useAppStore((s) => s.closeProfileDrawer);
   const openAuthModal = useAppStore((s) => s.openAuthModal);
+  const openAdminDrawer = useAppStore((s) => s.openAdminDrawer);
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
   const updateProfileDisplayName = useAppStore(
     (s) => s.updateProfileDisplayName
   );
+  const changePassword = useAppStore((s) => s.changePassword);
+  const deleteMyAccount = useAppStore((s) => s.deleteMyAccount);
   const signOut = useAppStore((s) => s.signOut);
 
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [isSavingName, setIsSavingName] = useState(false);
+  const [currentPw, setCurrentPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [isChangingPw, setIsChangingPw] = useState(false);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -50,6 +62,7 @@ export function ProfileDrawer() {
 
   const isRegistered =
     (profile?.accountKind ?? session?.accountKind) === "registered";
+  const isAdmin = (profile?.role ?? session?.role) === "admin";
   const username = profile?.username ?? session?.username ?? null;
   const activeDisplayName = profile?.displayName ?? session?.displayName ?? "Player";
   const unlockedCount = cosmeticCatalog.filter((c) => c.isUnlocked).length;
@@ -354,6 +367,136 @@ export function ProfileDrawer() {
                   <span>Open Table Appearance</span>
                 </button>
               </section>
+
+              {/* Admin Console Launcher */}
+              {isAdmin && (
+                <section className="rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Shield className="h-4 w-4 text-[var(--accent-primary)]" />
+                      <div>
+                        <p className="text-xs font-bold text-[var(--text-primary)]">
+                          Administrator Access
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Manage users, roles, and custom presets
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeProfileDrawer();
+                        openAdminDrawer();
+                      }}
+                      className="rounded-xl bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
+                    >
+                      Open Admin
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {/* Account Security & Self-Service */}
+              {isRegistered && (
+                <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+                  <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Security</span>
+                  </h3>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!currentPw || newPw.length < 8) return;
+                      setIsChangingPw(true);
+                      const ok = await changePassword(currentPw, newPw);
+                      setIsChangingPw(false);
+                      if (ok) {
+                        setCurrentPw("");
+                        setNewPw("");
+                      }
+                    }}
+                    className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3"
+                  >
+                    <input
+                      type="password"
+                      value={currentPw}
+                      onChange={(e) => setCurrentPw(e.target.value)}
+                      placeholder="Current password"
+                      aria-label="Current password"
+                      autoComplete="current-password"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={newPw}
+                      onChange={(e) => setNewPw(e.target.value)}
+                      placeholder="New password (min 8 characters)"
+                      aria-label="New password"
+                      minLength={8}
+                      autoComplete="new-password"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isChangingPw || !currentPw || newPw.length < 8}
+                      className="w-full rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/14 px-3 py-1.5 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/22 disabled:opacity-45"
+                    >
+                      {isChangingPw ? "Updating..." : "Change Password"}
+                    </button>
+                  </form>
+
+                  {!showDeleteAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowDeleteAccount(true)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger)]/8 px-3 py-2 text-xs font-semibold text-[var(--status-danger)] transition hover:bg-[var(--status-danger)]/15"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete My Account</span>
+                    </button>
+                  ) : (
+                    <div className="space-y-2 rounded-xl border border-[var(--status-danger)]/45 bg-[var(--status-danger)]/10 p-3">
+                      <p className="text-xs font-semibold text-[var(--status-danger)]">
+                        Confirm your password to permanently delete your account.
+                      </p>
+                      <input
+                        type="password"
+                        value={deletePassword}
+                        onChange={(e) => setDeletePassword(e.target.value)}
+                        placeholder="Enter password to confirm"
+                        aria-label="Confirm password for account deletion"
+                        className="w-full rounded-lg border border-[var(--status-danger)]/40 bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowDeleteAccount(false);
+                            setDeletePassword("");
+                          }}
+                          className="rounded-lg px-2.5 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!deletePassword || isDeletingAccount}
+                          onClick={async () => {
+                            setIsDeletingAccount(true);
+                            await deleteMyAccount(deletePassword);
+                            setIsDeletingAccount(false);
+                          }}
+                          className="rounded-lg bg-[var(--status-danger)] px-3 py-1 text-xs font-bold text-white disabled:opacity-45"
+                        >
+                          {isDeletingAccount ? "Deleting..." : "Delete Account"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
 
             {/* Footer */}

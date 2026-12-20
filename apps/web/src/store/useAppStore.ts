@@ -6,7 +6,9 @@ import type {
   PlayerViewState
 } from "@talo/engine";
 import type {
+  AdminUserSummary,
   BotDifficulty,
+  ChatChannel,
   ChatMessage,
   ClientGameIntent,
   CosmeticCatalogItem,
@@ -20,15 +22,22 @@ import type {
   RoomSnapshot,
   RoomVisibility,
   TableReaction,
+  TeamId,
   TurnDeadline,
   TurnTimerSeconds,
-  UserProfile
+  UserProfile,
+  UserRole
 } from "@talo/protocol";
 import { create } from "zustand";
 import {
+  adminDeleteUserApi,
+  adminListUsersApi,
+  adminUpdateUserRoleApi,
   ApiClientError,
+  changePasswordApi,
   createGuestSessionApi,
   createPresetApi,
+  deleteMyAccountApi,
   deletePresetApi,
   getPresetApi,
   getProfileMeApi,
@@ -48,13 +57,19 @@ import type { HandSortMode } from "../lib/hand-utils.js";
 import {
   createSocketClient,
   emitLobbyAddBot,
+  emitLobbyAssignTeam,
+  emitLobbyAutoBalanceTeams,
+  emitLobbyCancelJoinRequest,
   emitLobbyChangePreset,
   emitLobbyCreate,
   emitLobbyJoin,
   emitLobbyKick,
   emitLobbyLeave,
+  emitLobbyRematch,
   emitLobbyRemoveBot,
+  emitLobbyRespondJoinRequest,
   emitLobbySetReady,
+  emitLobbySetTeamsEnabled,
   emitLobbySetTurnTimer,
   emitLobbyStartMatch,
   emitLobbyTakeSeat,
@@ -70,12 +85,14 @@ import {
   clearPresetCodeFromUrl,
   clearStoredSession,
   loadRememberedDisplayName,
+  loadStoredFavoritePresetIds,
   loadStoredSession,
   loadStoredSoundPreferences,
   loadStoredThemePreferences,
   readInviteCodeFromUrl,
   readPresetCodeFromUrl,
   saveRememberedDisplayName,
+  saveStoredFavoritePresetIds,
   saveStoredSession,
   saveStoredSoundPreferences,
   saveStoredThemePreferences
@@ -120,6 +137,7 @@ export interface PostMatchState {
 }
 
 export type MainView = "lobbies" | "casino" | "studio" | "history";
+export type LobbyFilterTab = "all" | "builtin" | "custom" | "favorites";
 export type PlaytestOrigin = "builder" | "studio" | "casino" | null;
 export type AuthModalMode = "upgrade" | "login" | "register" | null;
 
@@ -149,9 +167,12 @@ interface AppState {
 
   lobbies: PublicLobbySummary[];
   isLoadingLobbies: boolean;
-  lobbyPresetFilter: string;
+  lobbyFilterTab: LobbyFilterTab;
+  lobbySearchQuery: string;
+  favoritePresetIds: string[];
 
   room: RoomSnapshot | null;
+  pendingJoinApproval: { roomId: string; roomName: string } | null;
   disconnectedPlayers: Record<string, string>;
 
   matchState: PlayerViewState | null;
@@ -172,6 +193,11 @@ interface AppState {
   isLoadingProfile: boolean;
   isProfileDrawerOpen: boolean;
   authModalMode: AuthModalMode;
+  authError: string | null;
+
+  isAdminDrawerOpen: boolean;
+  adminUsers: AdminUserSummary[];
+  isLoadingAdminUsers: boolean;
 
   sound: SoundPreferences;
   matchHistory: MatchResultRecord[];
@@ -186,7 +212,11 @@ interface AppState {
   setChatOpen: (open: boolean) => void;
   takeSeat: () => Promise<boolean>;
   setTurnTimer: (seconds: TurnTimerSeconds) => Promise<void>;
-  sendChatMessage: (text: string) => Promise<boolean>;
+  setTeamsEnabled: (enabled: boolean) => Promise<boolean>;
+  assignTeam: (targetPlayerId: string, teamId: TeamId) => Promise<boolean>;
+  autoBalanceTeams: () => Promise<boolean>;
+  rematch: () => Promise<boolean>;
+  sendChatMessage: (text: string, channel?: ChatChannel) => Promise<boolean>;
   sendReaction: (reactionId: QuickReactionId) => Promise<boolean>;
 
   setTableFelt: (feltId: TableFeltId) => void;
@@ -200,6 +230,14 @@ interface AppState {
   closeProfileDrawer: () => void;
   openAuthModal: (mode: Exclude<AuthModalMode, null>) => void;
   closeAuthModal: () => void;
+  clearAuthError: () => void;
+  openAdminDrawer: () => void;
+  closeAdminDrawer: () => void;
+  refreshAdminUsers: () => Promise<void>;
+  adminSetUserRole: (playerId: string, role: UserRole) => Promise<boolean>;
+  adminDeleteUser: (playerId: string, deletePresets: boolean) => Promise<boolean>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<boolean>;
+  deleteMyAccount: (password?: string) => Promise<boolean>;
   refreshProfile: (options?: {
     notifyNewUnlocks?: boolean;
     syncTheme?: boolean;
@@ -227,7 +265,9 @@ interface AppState {
   refreshCatalog: () => Promise<void>;
   refreshLobbies: () => Promise<void>;
   ensurePresetDefinition: (presetId: string) => Promise<GameDefinition | null>;
-  setLobbyPresetFilter: (presetId: string) => void;
+  setLobbyFilterTab: (tab: LobbyFilterTab) => void;
+  setLobbySearchQuery: (query: string) => void;
+  toggleFavoritePreset: (presetId: string) => void;
   setActiveMainView: (view: MainView) => void;
   openHostModalForPreset: (presetId: string) => void;
   closeHostModal: () => void;
@@ -263,6 +303,11 @@ interface AppState {
   updateHouseRules: (overrides: Record<string, HouseRuleValue>) => Promise<void>;
   changePreset: (presetId: string) => Promise<void>;
   kickPlayer: (targetPlayerId: string) => Promise<void>;
+  respondJoinRequest: (
+    targetPlayerId: string,
+    approve: boolean
+  ) => Promise<void>;
+  cancelPendingJoinRequest: () => Promise<void>;
   addBot: (difficulty?: BotDifficulty) => Promise<void>;
   removeBot: (botPlayerId: string) => Promise<void>;
   startMatch: () => Promise<boolean>;
@@ -358,6 +403,7 @@ export const useAppStore = create<AppState>((set, get) => {
         set({
           session: null,
           room: null,
+          pendingJoinApproval: null,
           matchState: null,
           activeMatchId: null,
           postMatchResult: null,
@@ -427,6 +473,10 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     });
 
+    socket.on("lobbies:changed", () => {
+      void get().refreshLobbies();
+    });
+
     socket.on("lobby:state", ({ room }) => {
       set((state) => {
         const nextDisconnected = { ...state.disconnectedPlayers };
@@ -470,6 +520,7 @@ export const useAppStore = create<AppState>((set, get) => {
       clearAllReactionTimers();
       set({
         room: null,
+        pendingJoinApproval: null,
         matchState: null,
         activeMatchId: null,
         postMatchResult: null,
@@ -484,6 +535,51 @@ export const useAppStore = create<AppState>((set, get) => {
       pushToast({
         tone: "warning",
         title: "Removed from room",
+        message: reason
+      });
+    });
+
+    socket.on("lobby:join_request", ({ request }) => {
+      pushToast({
+        tone: "info",
+        title: "Rejoin request",
+        message: `${request.displayName} requested to rejoin this room.`
+      });
+    });
+
+    socket.on(
+      "lobby:join_approved",
+      ({ room, matchState, chatMessages }) => {
+        clearAllReactionTimers();
+        set({
+          pendingJoinApproval: null,
+          room,
+          matchState: matchState ?? null,
+          activeMatchId: room.activeMatchId ?? null,
+          activeTurnDeadline: room.activeTurnDeadline ?? null,
+          chatMessages: chatMessages ?? [],
+          unreadChatCount: 0,
+          activeReactions: {},
+          postMatchResult: null,
+          disconnectedPlayers: {},
+          hostModalPresetId: null,
+          previewPreset: null
+        });
+        void get().ensurePresetDefinition(room.presetId);
+        pushToast({
+          tone: "success",
+          title: "Rejoin approved",
+          message: `You are back in ${room.name}.`
+        });
+      }
+    );
+
+    socket.on("lobby:join_denied", ({ roomName, reason }) => {
+      playSoundEffect("error", get().sound);
+      set({ pendingJoinApproval: null });
+      pushToast({
+        tone: "error",
+        title: `Declined by ${roomName}`,
         message: reason
       });
     });
@@ -586,7 +682,17 @@ export const useAppStore = create<AppState>((set, get) => {
       const viewerPlacement = matchResult.placements.find(
         (p) => p.playerId === finalState.viewerPlayerId
       );
-      if (viewerPlacement) {
+      const viewerTeamPlacement = viewerPlacement?.teamId
+        ? matchResult.teamPlacements?.find(
+            (t) => t.teamId === viewerPlacement.teamId
+          )
+        : undefined;
+      if (viewerTeamPlacement) {
+        playSoundEffect(
+          viewerTeamPlacement.placement === 1 ? "win" : "loss_fold",
+          get().sound
+        );
+      } else if (viewerPlacement) {
         playSoundEffect(
           viewerPlacement.placement === 1 ? "win" : "loss_fold",
           get().sound
@@ -652,9 +758,12 @@ export const useAppStore = create<AppState>((set, get) => {
     hostModalPresetId: null,
     lobbies: [],
     isLoadingLobbies: false,
-    lobbyPresetFilter: "all",
+    lobbyFilterTab: "all",
+    lobbySearchQuery: "",
+    favoritePresetIds: loadStoredFavoritePresetIds(),
 
     room: null,
+    pendingJoinApproval: null,
     disconnectedPlayers: {},
 
     matchState: null,
@@ -675,6 +784,11 @@ export const useAppStore = create<AppState>((set, get) => {
     isLoadingProfile: false,
     isProfileDrawerOpen: false,
     authModalMode: null,
+    authError: null,
+
+    isAdminDrawerOpen: false,
+    adminUsers: [],
+    isLoadingAdminUsers: false,
 
     sound: loadStoredSoundPreferences(),
     matchHistory: [],
@@ -724,16 +838,85 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    async sendChatMessage(text) {
+    async sendChatMessage(text, channel = "all") {
       if (!activeSocket) return false;
       const trimmed = text.trim();
       if (!trimmed) return false;
-      const res = await emitRoomChatSend(activeSocket, { text: trimmed });
+      const res = await emitRoomChatSend(
+        activeSocket,
+        channel === "team" ? { text: trimmed, channel: "team" } : { text: trimmed }
+      );
       if (!res.ok) {
         playSoundEffect("error", get().sound);
         pushToast({
           tone: "warning",
           title: "Message not sent",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      return true;
+    },
+
+    async setTeamsEnabled(enabled) {
+      if (!activeSocket) return false;
+      const res = await emitLobbySetTeamsEnabled(activeSocket, { enabled });
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Could not change team mode",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      set({ room: res.room });
+      return true;
+    },
+
+    async assignTeam(targetPlayerId, teamId) {
+      if (!activeSocket) return false;
+      const res = await emitLobbyAssignTeam(activeSocket, {
+        targetPlayerId,
+        teamId
+      });
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Team assignment failed",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      set({ room: res.room });
+      return true;
+    },
+
+    async autoBalanceTeams() {
+      if (!activeSocket) return false;
+      const res = await emitLobbyAutoBalanceTeams(activeSocket);
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Could not balance teams",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      set({ room: res.room });
+      return true;
+    },
+
+    async rematch() {
+      if (!activeSocket) return false;
+      const res = await emitLobbyRematch(activeSocket);
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Could not start rematch",
           message: extractErrorMessage(res.error)
         });
         return false;
@@ -1000,11 +1183,155 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     openAuthModal(mode) {
-      set({ authModalMode: mode });
+      set({ authModalMode: mode, authError: null });
     },
 
     closeAuthModal() {
-      set({ authModalMode: null });
+      set({ authModalMode: null, authError: null });
+    },
+
+    clearAuthError() {
+      set({ authError: null });
+    },
+
+    openAdminDrawer() {
+      set({ isAdminDrawerOpen: true });
+      void get().refreshAdminUsers();
+      void get().refreshCatalog();
+    },
+
+    closeAdminDrawer() {
+      set({ isAdminDrawerOpen: false });
+    },
+
+    async refreshAdminUsers() {
+      const token = get().session?.token;
+      if (!token) return;
+      set({ isLoadingAdminUsers: true });
+      try {
+        const users = await adminListUsersApi(token);
+        set({ adminUsers: users, isLoadingAdminUsers: false });
+      } catch (error) {
+        set({ isLoadingAdminUsers: false });
+        pushToast({
+          tone: "error",
+          title: "Could not load users",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Admin access is required."
+        });
+      }
+    },
+
+    async adminSetUserRole(playerId, role) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        const updated = await adminUpdateUserRoleApi(playerId, role, token);
+        set((state) => ({
+          adminUsers: state.adminUsers.map((u) =>
+            u.playerId === playerId ? updated : u
+          )
+        }));
+        pushToast({
+          tone: "success",
+          title: "Role updated",
+          message: `${updated.username ? `@${updated.username}` : updated.displayName} is now ${role}.`
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Role update failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not update user role."
+        });
+        return false;
+      }
+    },
+
+    async adminDeleteUser(playerId, deletePresets) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        await adminDeleteUserApi(playerId, deletePresets, token);
+        set((state) => ({
+          adminUsers: state.adminUsers.filter((u) => u.playerId !== playerId)
+        }));
+        if (deletePresets) {
+          await get().refreshCatalog();
+        }
+        pushToast({
+          tone: "success",
+          title: "Account deleted",
+          message: deletePresets
+            ? "User and their custom presets were removed."
+            : "User removed (custom presets kept)."
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Delete failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not delete user."
+        });
+        return false;
+      }
+    },
+
+    async changePassword(currentPassword, newPassword) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        await changePasswordApi({ currentPassword, newPassword }, token);
+        pushToast({
+          tone: "success",
+          title: "Password updated",
+          message: "Use your new password next time you sign in."
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Password change failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not change password."
+        });
+        return false;
+      }
+    },
+
+    async deleteMyAccount(password) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        await deleteMyAccountApi(password, token);
+        get().signOut();
+        pushToast({
+          tone: "info",
+          title: "Account deleted",
+          message: "Your profile has been permanently removed."
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Account deletion failed",
+          message:
+            error instanceof ApiClientError
+              ? error.message
+              : "Could not delete account."
+        });
+        return false;
+      }
     },
 
     async refreshProfile(options) {
@@ -1017,9 +1344,21 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         const res = await getProfileMeApi(token);
         const unlockedSet = new Set(res.profile.unlockedCosmeticIds);
+        const serverFavs = res.profile.favoritePresetIds ?? [];
+        const localFavs = get().favoritePresetIds;
+        let nextFavs = serverFavs;
+        if (serverFavs.length > 0) {
+          saveStoredFavoritePresetIds(serverFavs);
+        } else if (localFavs.length > 0) {
+          nextFavs = localFavs;
+          void updateProfileMeApi({ favoritePresetIds: localFavs }, token).catch(
+            () => {}
+          );
+        }
         set({
           profile: res.profile,
           cosmeticCatalog: res.catalog,
+          favoritePresetIds: nextFavs,
           isLoadingProfile: false
         });
 
@@ -1075,7 +1414,7 @@ export const useAppStore = create<AppState>((set, get) => {
           ? currentSession?.token
           : undefined;
 
-      set({ isAuthenticating: true });
+      set({ isAuthenticating: true, authError: null });
       try {
         const res = await registerAccountApi(
           {
@@ -1109,14 +1448,31 @@ export const useAppStore = create<AppState>((set, get) => {
         applyFeltCssVariables(syncedTheme.feltId);
         preloadThemeAssets(syncedTheme);
 
+        const nextFavs =
+          res.profile.favoritePresetIds.length > 0
+            ? res.profile.favoritePresetIds
+            : get().favoritePresetIds;
+        saveStoredFavoritePresetIds(nextFavs);
+        if (
+          res.profile.favoritePresetIds.length === 0 &&
+          nextFavs.length > 0
+        ) {
+          void updateProfileMeApi(
+            { favoritePresetIds: nextFavs },
+            res.session.token
+          ).catch(() => {});
+        }
+
         set({
           session: res.session,
           profile: res.profile,
           cosmeticCatalog: nextCatalog,
+          favoritePresetIds: nextFavs,
           theme: syncedTheme,
           rememberedDisplayName: res.session.displayName,
           isAuthenticating: false,
-          authModalMode: null
+          authModalMode: null,
+          authError: null
         });
 
         await get().refreshCatalog();
@@ -1136,21 +1492,22 @@ export const useAppStore = create<AppState>((set, get) => {
         });
         return true;
       } catch (error) {
-        set({ isAuthenticating: false });
+        const message =
+          error instanceof ApiClientError
+            ? error.message
+            : "Could not create account.";
+        set({ isAuthenticating: false, authError: message });
         pushToast({
           tone: "error",
           title: "Registration failed",
-          message:
-            error instanceof ApiClientError
-              ? error.message
-              : "Could not create account."
+          message
         });
         return false;
       }
     },
 
     async loginAccount(input) {
-      set({ isAuthenticating: true });
+      set({ isAuthenticating: true, authError: null });
       try {
         const res = await loginAccountApi(input);
         saveStoredSession(res.session);
@@ -1176,14 +1533,19 @@ export const useAppStore = create<AppState>((set, get) => {
         applyFeltCssVariables(syncedTheme.feltId);
         preloadThemeAssets(syncedTheme);
 
+        const accountFavs = res.profile.favoritePresetIds ?? [];
+        saveStoredFavoritePresetIds(accountFavs);
+
         set({
           session: res.session,
           profile: res.profile,
           cosmeticCatalog: res.catalog ?? get().cosmeticCatalog,
+          favoritePresetIds: accountFavs,
           theme: syncedTheme,
           rememberedDisplayName: res.session.displayName,
           isAuthenticating: false,
-          authModalMode: null
+          authModalMode: null,
+          authError: null
         });
 
         await get().refreshCatalog();
@@ -1196,14 +1558,15 @@ export const useAppStore = create<AppState>((set, get) => {
         });
         return true;
       } catch (error) {
-        set({ isAuthenticating: false });
+        const message =
+          error instanceof ApiClientError
+            ? error.message
+            : "Invalid username or password.";
+        set({ isAuthenticating: false, authError: message });
         pushToast({
           tone: "error",
           title: "Sign in failed",
-          message:
-            error instanceof ApiClientError
-              ? error.message
-              : "Invalid username or password."
+          message
         });
         return false;
       }
@@ -1279,7 +1642,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return false;
       }
 
-      set({ isAuthenticating: true });
+      set({ isAuthenticating: true, authError: null });
       try {
         const session = await createGuestSessionApi(trimmed);
         saveStoredSession(session);
@@ -1287,18 +1650,19 @@ export const useAppStore = create<AppState>((set, get) => {
         set({
           session,
           rememberedDisplayName: session.displayName,
-          isAuthenticating: false
+          isAuthenticating: false,
+          authError: null
         });
         await get().refreshCatalog();
         await get().refreshProfile({ syncTheme: true });
         connectWithToken(session.token);
         return true;
       } catch (error) {
-        set({ isAuthenticating: false });
         const message =
           error instanceof ApiClientError
             ? error.message
             : "Could not reach the Talo server.";
+        set({ isAuthenticating: false, authError: message });
         pushToast({
           tone: "error",
           title: "Unable to enter",
@@ -1317,9 +1681,13 @@ export const useAppStore = create<AppState>((set, get) => {
         profile: null,
         cosmeticCatalog: [],
         isProfileDrawerOpen: false,
+        isAdminDrawerOpen: false,
+        adminUsers: [],
         authModalMode: null,
+        authError: null,
         connectionStatus: "disconnected",
         room: null,
+        pendingJoinApproval: null,
         disconnectedPlayers: {},
         matchState: null,
         activeMatchId: null,
@@ -1380,8 +1748,33 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    setLobbyPresetFilter(presetId) {
-      set({ lobbyPresetFilter: presetId });
+    setLobbyFilterTab(tab) {
+      set({ lobbyFilterTab: tab });
+    },
+
+    setLobbySearchQuery(query) {
+      set({ lobbySearchQuery: query });
+    },
+
+    toggleFavoritePreset(presetId) {
+      const current = get().favoritePresetIds;
+      const exists = current.includes(presetId);
+      const next = exists
+        ? current.filter((id) => id !== presetId)
+        : [...current, presetId];
+      saveStoredFavoritePresetIds(next);
+      set({ favoritePresetIds: next });
+
+      const token = get().session?.token;
+      if (token) {
+        void updateProfileMeApi({ favoritePresetIds: next }, token)
+          .then((res) => {
+            set({ profile: res.profile });
+          })
+          .catch(() => {
+            // Keep optimistic localStorage favorite on transient network error.
+          });
+      }
     },
 
     setActiveMainView(view) {
@@ -1620,9 +2013,7 @@ export const useAppStore = create<AppState>((set, get) => {
             presets: state.presets.filter((p) => p.id !== id),
             presetDefinitions: nextDefinitions,
             previewPreset:
-              state.previewPreset?.id === id ? null : state.previewPreset,
-            lobbyPresetFilter:
-              state.lobbyPresetFilter === id ? "all" : state.lobbyPresetFilter
+              state.previewPreset?.id === id ? null : state.previewPreset
           };
         });
         pushToast({
@@ -1686,6 +2077,7 @@ export const useAppStore = create<AppState>((set, get) => {
       clearAllReactionTimers();
       set({
         room: res.room,
+        pendingJoinApproval: null,
         postMatchResult: null,
         disconnectedPlayers: {},
         hostModalPresetId: null,
@@ -1725,9 +2117,25 @@ export const useAppStore = create<AppState>((set, get) => {
         return false;
       }
 
+      if (res.pendingApproval) {
+        set({
+          pendingJoinApproval: {
+            roomId: res.roomId,
+            roomName: res.roomName
+          }
+        });
+        pushToast({
+          tone: "info",
+          title: "Rejoin request sent",
+          message: `Waiting for host approval to rejoin ${res.roomName}.`
+        });
+        return true;
+      }
+
       clearAllReactionTimers();
       set({
         room: res.room,
+        pendingJoinApproval: null,
         matchState: res.matchState ?? null,
         activeMatchId: res.room.activeMatchId ?? null,
         activeTurnDeadline: res.room.activeTurnDeadline ?? null,
@@ -1858,6 +2266,40 @@ export const useAppStore = create<AppState>((set, get) => {
           message: extractErrorMessage(res.error)
         });
       }
+    },
+
+    async respondJoinRequest(targetPlayerId, approve) {
+      if (!activeSocket) return;
+      const res = await emitLobbyRespondJoinRequest(activeSocket, {
+        targetPlayerId,
+        approve
+      });
+      if (!res.ok) {
+        playSoundEffect("error", get().sound);
+        pushToast({
+          tone: "error",
+          title: "Action failed",
+          message: extractErrorMessage(res.error)
+        });
+      } else {
+        set({ room: res.room });
+        pushToast({
+          tone: approve ? "success" : "warning",
+          title: approve ? "Player approved" : "Player blocked",
+          message: approve
+            ? "They have been admitted back into the room."
+            : "They cannot rejoin this room again."
+        });
+      }
+    },
+
+    async cancelPendingJoinRequest() {
+      const pending = get().pendingJoinApproval;
+      set({ pendingJoinApproval: null });
+      if (!activeSocket || !pending) return;
+      await emitLobbyCancelJoinRequest(activeSocket, {
+        roomId: pending.roomId
+      });
     },
 
     async addBot(difficulty = "standard") {

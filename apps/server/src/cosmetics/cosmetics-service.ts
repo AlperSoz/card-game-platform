@@ -329,10 +329,12 @@ export class CosmeticsService {
       displayName: user.displayName,
       username: user.username,
       accountKind: user.accountKind,
+      role: user.role,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       equippedCosmetics,
       unlockedCosmeticIds: unlockedIds,
+      favoritePresetIds: user.favoritePresetIds,
       virtualBankroll: user.virtualBankroll,
       stats
     };

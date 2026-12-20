@@ -19,16 +19,9 @@ export function findPlayerPlacement(
   player: PlayerIdentity | null
 ): MatchPlacement | null {
   if (!player) return null;
-  const byId = record.matchResult.placements.find(
-    (p) => p.playerId === player.playerId
-  );
-  if (byId) return byId;
-
-  const targetName = player.displayName.trim().toLowerCase();
-  if (!targetName) return null;
   return (
     record.matchResult.placements.find(
-      (p) => p.displayName.trim().toLowerCase() === targetName
+      (p) => p.playerId === player.playerId
     ) ?? null
   );
 }
@@ -54,7 +47,14 @@ export function computeCareerStats(
     if (!placement) continue;
 
     matchesPlayed += 1;
-    if (placement.placement === 1) wins += 1;
+    const teamId = placement.teamId ?? null;
+    const teamEntry =
+      teamId && record.matchResult.teamPlacements
+        ? record.matchResult.teamPlacements.find((t) => t.teamId === teamId)
+        : undefined;
+    if (teamEntry ? teamEntry.placement === 1 : placement.placement === 1) {
+      wins += 1;
+    }
     if (placement.placement <= 3) podiums += 1;
 
     const prev = presetCounts.get(record.matchResult.presetId);

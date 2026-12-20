@@ -1,13 +1,15 @@
 import type { MatchResult } from "@talo/engine";
-import { RotateCcw, Sparkles, Trophy } from "lucide-react";
+import { Play, RotateCcw, Sparkles, Trophy, Users } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect } from "react";
+import { getTeamMeta } from "../../lib/team-utils.js";
 import { formatChips } from "../casino/ChipBadge.js";
 
 interface MatchResultsOverlayProps {
   matchResult: MatchResult;
   viewerPlayerId: string;
   isCasino?: boolean | undefined;
+  onPlayAgain?: (() => void) | undefined;
   onReturnToLobby: () => void;
   onReturnToBuilder?: (() => void) | undefined;
 }
@@ -16,10 +18,13 @@ export function MatchResultsOverlay({
   matchResult,
   viewerPlayerId,
   isCasino = false,
+  onPlayAgain,
   onReturnToLobby,
   onReturnToBuilder
 }: MatchResultsOverlayProps) {
   const winner = matchResult.placements[0];
+  const teamPlacements = matchResult.teamPlacements ?? [];
+  const winningTeam = teamPlacements[0] ?? null;
   const isSolo = matchResult.placements.length === 1;
 
   useEffect(() => {
@@ -56,11 +61,13 @@ export function MatchResultsOverlay({
             id="match-results-title"
             className="mt-3 font-['Space_Grotesk'] text-2xl font-bold text-[var(--text-primary)]"
           >
-            {isSolo && winner
-              ? `Session Complete · ${formatChips(winner.score)} chips`
-              : winner
-                ? `${winner.displayName} Wins!`
-                : "Match Complete"}
+            {winningTeam
+              ? `${winningTeam.name} Wins!`
+              : isSolo && winner
+                ? `Session Complete · ${formatChips(winner.score)} chips`
+                : winner
+                  ? `${winner.displayName} Wins!`
+                  : "Match Complete"}
           </h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
             {matchResult.presetName} · {matchResult.roundsPlayed}{" "}
@@ -69,10 +76,76 @@ export function MatchResultsOverlay({
           </p>
         </div>
 
-        <ul className="mt-6 space-y-2.5">
+        {teamPlacements.length >= 2 && (
+          <div className="mt-5 space-y-2">
+            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+              <Users className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span>Team Standings</span>
+            </h3>
+            <ul className="space-y-2">
+              {teamPlacements.map((team) => {
+                const meta = getTeamMeta(team.teamId);
+                const memberNames = team.playerIds
+                  .map(
+                    (id) =>
+                      matchResult.placements.find((p) => p.playerId === id)
+                        ?.displayName ?? "Player"
+                  )
+                  .join(" & ");
+                return (
+                  <li
+                    key={team.teamId}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 ${
+                      team.placement === 1
+                        ? meta?.ringClass ??
+                          "border-[var(--accent-primary)]/60 bg-[var(--accent-primary)]/12"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
+                          team.placement === 1
+                            ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                            : "bg-[var(--bg-canvas)] text-[var(--text-muted)]"
+                        }`}
+                      >
+                        #{team.placement}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`h-2 w-2 rounded-full ${meta?.dotClass ?? "bg-[var(--accent-primary)]"}`}
+                          />
+                          <span className="truncate text-sm font-bold text-[var(--text-primary)]">
+                            {team.name}
+                          </span>
+                        </div>
+                        <p className="truncate text-[11px] text-[var(--text-muted)]">
+                          {memberNames}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <span className="font-mono text-base font-bold text-[var(--text-primary)]">
+                        {team.score}
+                      </span>
+                      <span className="block text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                        team pts
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        <ul className="mt-5 space-y-2.5">
           {matchResult.placements.map((entry) => {
             const isViewer = entry.playerId === viewerPlayerId;
             const isFirst = entry.placement === 1;
+            const entryTeamMeta = getTeamMeta(entry.teamId);
             return (
               <li
                 key={entry.playerId}
@@ -95,10 +168,17 @@ export function MatchResultsOverlay({
                     #{entry.placement}
                   </span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                         {entry.displayName}
                       </span>
+                      {entryTeamMeta && (
+                        <span
+                          className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${entryTeamMeta.badgeClass}`}
+                        >
+                          {entryTeamMeta.shortLabel}
+                        </span>
+                      )}
                       {isViewer && (
                         <span className="text-[11px] text-[var(--accent-primary)]">
                           (You)
@@ -134,10 +214,25 @@ export function MatchResultsOverlay({
         </ul>
 
         <div className="mt-6 flex flex-col gap-2.5">
+          {onPlayAgain && (
+            <button
+              type="button"
+              onClick={onPlayAgain}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>Play Again</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onReturnToLobby}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
+            className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+              onPlayAgain
+                ? "border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50"
+                : "bg-[var(--accent-primary)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+            }`}
           >
             <RotateCcw className="h-4 w-4" />
             <span>Return to Room Lobby</span>

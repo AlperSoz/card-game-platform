@@ -16,6 +16,12 @@ export type RoomStatus = z.infer<typeof RoomStatusSchema>;
 export const BotDifficultySchema = z.enum(["casual", "standard"]);
 export type BotDifficulty = z.infer<typeof BotDifficultySchema>;
 
+export const TeamIdSchema = z.enum(["team_a", "team_b", "team_c"]);
+export type TeamId = z.infer<typeof TeamIdSchema>;
+
+export const ChatChannelSchema = z.enum(["all", "team"]);
+export type ChatChannel = z.infer<typeof ChatChannelSchema>;
+
 export const TURN_TIMER_OPTIONS = [0, 20, 30, 45] as const;
 
 export const TurnTimerSecondsSchema = z.union([
@@ -58,6 +64,8 @@ export const ChatMessageSchema = z.object({
   senderPlayerId: z.string().min(1),
   senderDisplayName: DisplayNameSchema,
   isSpectator: z.boolean(),
+  channel: ChatChannelSchema.default("all"),
+  teamId: TeamIdSchema.nullable().default(null),
   text: z.string().trim().min(1).max(240),
   createdAt: z.string().min(1)
 });
@@ -83,9 +91,18 @@ export const LobbyPlayerSchema = z.object({
   isConnected: z.boolean(),
   disconnectedAt: z.string().min(1).nullable(),
   isBot: z.boolean().default(false),
-  botDifficulty: BotDifficultySchema.nullable().default(null)
+  botDifficulty: BotDifficultySchema.nullable().default(null),
+  teamId: TeamIdSchema.nullable().default(null)
 });
 export type LobbyPlayer = z.infer<typeof LobbyPlayerSchema>;
+
+export const PendingJoinRequestSchema = z.object({
+  playerId: z.string().min(1),
+  displayName: DisplayNameSchema,
+  requestedAt: z.string().min(1),
+  asSpectator: z.boolean().default(false)
+});
+export type PendingJoinRequest = z.infer<typeof PendingJoinRequestSchema>;
 
 export const PublicLobbySummarySchema = z.object({
   roomId: z.string().min(1),
@@ -98,6 +115,7 @@ export const PublicLobbySummarySchema = z.object({
   playerCount: z.number().int().min(0),
   spectatorCount: z.number().int().min(0).default(0),
   turnTimerSeconds: TurnTimerSecondsSchema.default(0),
+  teamsEnabled: z.boolean().default(false),
   minPlayers: z.number().int().min(1),
   maxPlayers: z.number().int().min(1),
   hostDisplayName: DisplayNameSchema,
@@ -118,11 +136,21 @@ export const RoomSnapshotSchema = z.object({
   category: PresetCategorySchema.default("classic"),
   minPlayers: z.number().int().min(1),
   maxPlayers: z.number().int().min(1),
+  teamsSupported: z.boolean().default(false),
+  teamsEnabled: z.boolean().default(false),
+  allowedTeamCounts: z.array(z.number().int().min(2).max(4)).default([2]),
+  playersPerTeam: z
+    .object({
+      min: z.number().int().min(2).max(4),
+      max: z.number().int().min(2).max(4)
+    })
+    .default({ min: 2, max: 3 }),
   houseRuleDefinitions: HouseRuleDefinitionSchema.array(),
   houseRuleOverrides: z.record(HouseRuleValueSchema),
   houseRulesApplied: z.record(HouseRuleValueSchema),
   players: LobbyPlayerSchema.array(),
   spectators: SpectatorSchema.array().default([]),
+  pendingJoinRequests: PendingJoinRequestSchema.array().default([]),
   turnTimerSeconds: TurnTimerSecondsSchema.default(0),
   activeTurnDeadline: TurnDeadlineSchema.nullable().default(null),
   activeMatchId: z.string().min(1).nullable(),

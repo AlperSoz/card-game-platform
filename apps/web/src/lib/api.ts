@@ -1,5 +1,7 @@
 import type { GameDefinition } from "@talo/engine";
 import {
+  AdminListUsersResponseSchema,
+  AdminUserSummarySchema,
   AuthSessionProfileResponseSchema,
   CosmeticCatalogItemSchema,
   CreateGuestSessionResponseSchema,
@@ -10,7 +12,9 @@ import {
   PresetRecordSchema,
   ProfileMeResponseSchema,
   UpdateProfileResponseSchema,
+  type AdminUserSummary,
   type AuthSessionProfileResponse,
+  type ChangePasswordRequest,
   type CosmeticCatalogItem,
   type CreateGuestSessionResponse,
   type LoginAccountRequest,
@@ -21,7 +25,8 @@ import {
   type PublicLobbySummary,
   type RegisterAccountRequest,
   type UpdateProfileRequest,
-  type UpdateProfileResponse
+  type UpdateProfileResponse,
+  type UserRole
 } from "@talo/protocol";
 import { apiUrl } from "../config/env.js";
 
@@ -150,6 +155,87 @@ export async function updateProfileMeApi(
       method: "PATCH",
       headers: buildHeaders(token, true),
       body: JSON.stringify(patch)
+    }
+  );
+}
+
+export async function changePasswordApi(
+  input: ChangePasswordRequest,
+  token: string
+): Promise<{ changed: boolean }> {
+  return fetchJson(
+    "/api/profile/change-password",
+    (raw) => raw as { changed: boolean },
+    {
+      method: "POST",
+      headers: buildHeaders(token, true),
+      body: JSON.stringify(input)
+    }
+  );
+}
+
+export async function deleteMyAccountApi(
+  password: string | undefined,
+  token: string
+): Promise<{ deleted: boolean }> {
+  return fetchJson(
+    "/api/profile/me",
+    (raw) => raw as { deleted: boolean },
+    {
+      method: "DELETE",
+      headers: buildHeaders(token, true),
+      body: JSON.stringify(password !== undefined ? { password } : {})
+    }
+  );
+}
+
+export async function adminListUsersApi(
+  token: string
+): Promise<AdminUserSummary[]> {
+  const res = await fetchJson(
+    "/api/admin/users",
+    (raw) => AdminListUsersResponseSchema.parse(raw),
+    {
+      method: "GET",
+      headers: buildHeaders(token, false)
+    }
+  );
+  return res.users;
+}
+
+export async function adminUpdateUserRoleApi(
+  playerId: string,
+  role: UserRole,
+  token: string
+): Promise<AdminUserSummary> {
+  return fetchJson(
+    `/api/admin/users/${encodeURIComponent(playerId)}/role`,
+    (raw) => {
+      if (raw === null || typeof raw !== "object" || !("user" in raw)) {
+        throw new Error("Missing user field");
+      }
+      return AdminUserSummarySchema.parse((raw as { user: unknown }).user);
+    },
+    {
+      method: "PATCH",
+      headers: buildHeaders(token, true),
+      body: JSON.stringify({ role })
+    }
+  );
+}
+
+export async function adminDeleteUserApi(
+  playerId: string,
+  deletePresets: boolean,
+  token: string
+): Promise<{ deleted: boolean; playerId: string; deletePresets: boolean }> {
+  return fetchJson(
+    `/api/admin/users/${encodeURIComponent(playerId)}?deletePresets=${deletePresets ? "true" : "false"}`,
+    (raw) =>
+      raw as { deleted: boolean; playerId: string; deletePresets: boolean },
+    {
+      method: "DELETE",
+      headers: buildHeaders(token, false)
     }
   );
 }

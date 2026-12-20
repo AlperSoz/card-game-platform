@@ -3,6 +3,7 @@ import { ConnectionBanner } from "./components/layout/ConnectionBanner.js";
 import { ToastStack } from "./components/layout/ToastStack.js";
 import { TopBar } from "./components/layout/TopBar.js";
 import { CreateRoomModal } from "./components/lobby/CreateRoomModal.js";
+import { WaitingForApprovalModal } from "./components/lobby/WaitingForApprovalModal.js";
 import { PresetPreviewModal } from "./components/studio/PresetPreviewModal.js";
 import { BRAND } from "./config/brand.js";
 import {
@@ -45,6 +46,11 @@ const ProfileDrawer = lazy(() =>
     default: m.ProfileDrawer
   }))
 );
+const AdminDrawer = lazy(() =>
+  import("./components/layout/AdminDrawer.js").then((m) => ({
+    default: m.AdminDrawer
+  }))
+);
 const AccountAuthModal = lazy(() =>
   import("./components/layout/AccountAuthModal.js").then((m) => ({
     default: m.AccountAuthModal
@@ -69,14 +75,22 @@ export function App() {
   const builderSession = useAppStore((s) => s.builderSession);
   const previewPreset = useAppStore((s) => s.previewPreset);
   const hostModalPresetId = useAppStore((s) => s.hostModalPresetId);
+  const pendingJoinApproval = useAppStore((s) => s.pendingJoinApproval);
+  const favoritePresetIds = useAppStore((s) => s.favoritePresetIds);
   const initializeApp = useAppStore((s) => s.initializeApp);
   const closePresetPreview = useAppStore((s) => s.closePresetPreview);
   const openHostModalForPreset = useAppStore((s) => s.openHostModalForPreset);
   const playtestPresetWithBots = useAppStore((s) => s.playtestPresetWithBots);
   const openBuilderClone = useAppStore((s) => s.openBuilderClone);
   const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
+  const deleteCustomPreset = useAppStore((s) => s.deleteCustomPreset);
   const closeHostModal = useAppStore((s) => s.closeHostModal);
+  const cancelPendingJoinRequest = useAppStore(
+    (s) => s.cancelPendingJoinRequest
+  );
+  const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
   const pushToast = useAppStore((s) => s.pushToast);
+  const profile = useAppStore((s) => s.profile);
   const theme = useAppStore((s) => s.theme);
 
   useEffect(() => {
@@ -98,6 +112,7 @@ export function App() {
       <Suspense fallback={null}>
         <ThemePickerDrawer />
         <ProfileDrawer />
+        <AdminDrawer />
         <AccountAuthModal />
       </Suspense>
 
@@ -139,6 +154,13 @@ export function App() {
           <PresetPreviewModal
             preset={previewPreset}
             currentPlayerId={session.playerId}
+            isAdmin={(profile?.role ?? session.role) === "admin"}
+            isFavorite={
+              previewPreset
+                ? favoritePresetIds.includes(previewPreset.id)
+                : false
+            }
+            onToggleFavorite={(presetId) => toggleFavoritePreset(presetId)}
             onClose={closePresetPreview}
             onHostRoom={(presetId) => openHostModalForPreset(presetId)}
             onPlaytestWithBots={(presetId) =>
@@ -148,6 +170,7 @@ export function App() {
             }
             onClone={(presetId) => void openBuilderClone(presetId)}
             onEdit={(presetId) => void openBuilderEdit(presetId)}
+            onDelete={(presetId) => void deleteCustomPreset(presetId)}
             onNotifyCopy={(title, message) =>
               pushToast({ tone: "success", title, message })
             }
@@ -159,6 +182,10 @@ export function App() {
           />
         </>
       )}
+      <WaitingForApprovalModal
+        pending={pendingJoinApproval}
+        onCancel={() => void cancelPendingJoinRequest()}
+      />
     </div>
   );
 }

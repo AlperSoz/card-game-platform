@@ -136,6 +136,7 @@ export function filterStateForPlayer(
     playerId: player.playerId,
     displayName: player.displayName,
     seatIndex: player.seatIndex,
+    teamId: player.teamId ?? null,
     handCount: player.hand.length,
     hasPassed: player.hasPassed,
     finishedPlacement: player.finishedPlacement,
@@ -188,6 +189,13 @@ export function filterStateForPlayer(
     viewerPlayerId,
     viewerHand,
     players,
+    teams: (state.teams ?? []).map((team) => ({
+      teamId: team.teamId,
+      name: team.name,
+      playerIds: [...team.playerIds],
+      score: team.score,
+      roundPlacements: [...team.roundPlacements]
+    })),
     currentTurnPlayerId: currentTurnPlayer,
     direction: state.direction,
     drawPileCount: state.drawPile.length,

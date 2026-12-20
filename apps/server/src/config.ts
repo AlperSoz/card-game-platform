@@ -5,10 +5,13 @@ export interface ServerConfig {
   port: number;
   dbPath: string;
   tokenSecret: string;
+  hasExplicitTokenSecret: boolean;
+  adminUsernames: string[];
   disconnectGraceMs: number;
   lobbyDisconnectGraceMs: number;
   botTurnDelayMs: number;
   turnTimerScaleMs: number;
+  pokerAutoNextHandMs: number;
   corsOrigin: boolean | string | string[];
 }
 
@@ -18,10 +21,28 @@ function parseIntegerEnv(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
+function parseAdminUsernames(value: string | undefined): string[] {
+  if (!value) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of value.split(",")) {
+    const normalized = part.trim().toLowerCase();
+    if (normalized.length > 0 && !seen.has(normalized)) {
+      seen.add(normalized);
+      result.push(normalized);
+    }
+  }
+  return result;
+}
+
 export function resolveServerConfig(
   overrides: Partial<ServerConfig> = {}
 ): ServerConfig {
   const envSecret = process.env.TALO_TOKEN_SECRET?.trim();
+  const hasExplicitTokenSecret =
+    overrides.hasExplicitTokenSecret ??
+    (overrides.tokenSecret !== undefined ||
+      Boolean(envSecret && envSecret.length > 0));
   const corsRaw = process.env.CORS_ORIGIN?.trim();
 
   let corsOrigin: boolean | string | string[] = true;
@@ -40,6 +61,10 @@ export function resolveServerConfig(
       (envSecret && envSecret.length > 0
         ? envSecret
         : randomBytes(32).toString("hex")),
+    hasExplicitTokenSecret,
+    adminUsernames:
+      overrides.adminUsernames ??
+      parseAdminUsernames(process.env.TALO_ADMIN_USERNAMES),
     disconnectGraceMs:
       overrides.disconnectGraceMs ??
       parseIntegerEnv(process.env.DISCONNECT_GRACE_MS, 60_000),
@@ -52,6 +77,9 @@ export function resolveServerConfig(
     turnTimerScaleMs:
       overrides.turnTimerScaleMs ??
       parseIntegerEnv(process.env.TURN_TIMER_SCALE_MS, 1000),
+    pokerAutoNextHandMs:
+      overrides.pokerAutoNextHandMs ??
+      parseIntegerEnv(process.env.POKER_AUTO_NEXT_HAND_MS, 3200),
     corsOrigin: overrides.corsOrigin ?? corsOrigin
   };
 }

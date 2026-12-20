@@ -12,6 +12,7 @@ import {
 import { motion } from "motion/react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { SoundControl } from "../components/layout/SoundControl.js";
+import { PendingJoinRequestsBanner } from "../components/lobby/PendingJoinRequestsBanner.js";
 import {
   getQuickReactionLabel,
   QuickReactionsBar
@@ -37,6 +38,11 @@ import {
   sortHand,
   type HandSortMode
 } from "../lib/hand-utils.js";
+import {
+  getOpponentSeatPositions,
+  getSeatAnchorStyle
+} from "../lib/table-layout.js";
+import { getTeamMeta } from "../lib/team-utils.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 const BlackjackTable = lazy(() =>
@@ -68,6 +74,7 @@ function TableLoadingFallback() {
 }
 
 export function MatchTableView() {
+  const session = useAppStore((s) => s.session);
   const room = useAppStore((s) => s.room);
   const matchState = useAppStore((s) => s.matchState);
   const postMatchResult = useAppStore((s) => s.postMatchResult);
@@ -90,10 +97,12 @@ export function MatchTableView() {
   const setHandSortMode = useAppStore((s) => s.setHandSortMode);
   const submitIntent = useAppStore((s) => s.submitIntent);
   const dismissPostMatch = useAppStore((s) => s.dismissPostMatch);
+  const rematch = useAppStore((s) => s.rematch);
   const leaveRoom = useAppStore((s) => s.leaveRoom);
   const leaveRoomAndReturnToBuilder = useAppStore(
     (s) => s.leaveRoomAndReturnToBuilder
   );
+  const respondJoinRequest = useAppStore((s) => s.respondJoinRequest);
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
   const toggleSoundMuted = useAppStore((s) => s.toggleSoundMuted);
   const setChatOpen = useAppStore((s) => s.setChatOpen);
@@ -360,6 +369,26 @@ export function MatchTableView() {
     return lobbyPlayer ? lobbyPlayer.isConnected : true;
   };
 
+  const isHost = Boolean(
+    room && session && room.hostPlayerId === session.playerId
+  );
+  const teams = displayState.teams ?? [];
+  const hasTeams = teams.length >= 2;
+  const viewerTeamId =
+    displayState.players.find(
+      (p) => p.playerId === displayState.viewerPlayerId
+    )?.teamId ?? null;
+  const seatPositions = useMemo(
+    () => getOpponentSeatPositions(opponents.length),
+    [opponents.length]
+  );
+  const hasTopPerimeterSeat = seatPositions.some(
+    (p) => p.slot === "top-center"
+  );
+  const hasSidePerimeterSeat = seatPositions.some(
+    (p) => p.slot !== "top-center"
+  );
+
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col justify-between bg-[var(--bg-canvas)] px-3 pb-3 pt-3 sm:px-6">
       {/* Compact Table HUD */}
@@ -372,6 +401,35 @@ export function MatchTableView() {
             {isCasinoMode ? "Hand" : "Round"} {displayState.roundNumber}/
             {displayState.totalRounds}
           </span>
+          {hasTeams && (
+            <div
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px]"
+              aria-label="Team scoreboard"
+            >
+              {teams.map((team, idx) => {
+                const meta = getTeamMeta(team.teamId);
+                return (
+                  <span
+                    key={team.teamId}
+                    className="inline-flex items-center gap-1 font-semibold"
+                  >
+                    {idx > 0 && (
+                      <span className="text-[var(--text-muted)]">·</span>
+                    )}
+                    <span
+                      className={`h-2 w-2 rounded-full ${meta?.dotClass ?? "bg-[var(--accent-primary)]"}`}
+                    />
+                    <span className={meta?.textClass ?? "text-[var(--text-primary)]"}>
+                      {meta?.shortLabel ?? team.name}
+                    </span>
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {team.score}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           {!isCasinoMode && (
             <span
               className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)]"
@@ -479,6 +537,19 @@ export function MatchTableView() {
         </div>
       </div>
 
+      {/* Host Join Request Banner (live mid-match moderation) */}
+      {isHost && room && room.pendingJoinRequests.length > 0 && (
+        <div className="mx-auto mt-2 w-full max-w-6xl">
+          <PendingJoinRequestsBanner
+            requests={room.pendingJoinRequests}
+            onRespond={(targetId, approve) =>
+              void respondJoinRequest(targetId, approve)
+            }
+            compact
+          />
+        </div>
+      )}
+
       {/* Floating reactions from spectators */}
       {spectatorReactions.length > 0 && (
         <div
@@ -532,9 +603,10 @@ export function MatchTableView() {
         </Suspense>
       ) : (
         <>
-          {/* Classic Oval Felt Arena + Opponents */}
+          {/* Classic Oval Felt Arena + Perimeter Seating */}
           <div className="mx-auto my-3 flex w-full max-w-6xl flex-1 flex-col justify-center">
-            <div className="mb-3 flex flex-wrap items-center justify-center gap-3">
+            {/* Mobile / Narrow viewport compact opponent row */}
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-2.5 md:hidden">
               {opponents.map((opp) => {
                 const lobbyPlayer = room?.players.find(
                   (p) => p.playerId === opp.playerId
@@ -546,6 +618,7 @@ export function MatchTableView() {
                     isCurrentTurn={displayState.currentTurnPlayerId === opp.playerId}
                     isConnected={isPlayerConnected(opp.playerId)}
                     isBot={lobbyPlayer?.isBot ?? false}
+                    isPartner={Boolean(hasTeams && viewerTeamId && opp.teamId === viewerTeamId)}
                     turnDeadline={activeTurnDeadline}
                     reaction={activeReactions[opp.playerId]}
                   />
@@ -553,29 +626,66 @@ export function MatchTableView() {
               })}
             </div>
 
-            <div className="table-felt table-felt-rim relative mx-auto flex min-h-[210px] w-full max-w-4xl items-center justify-center rounded-[48px] px-4 py-5 sm:min-h-[240px] sm:rounded-[96px]">
-              {!isSpectator && displayState.phase === "card_exchange" ? (
-                <CardExchangePanel
-                  state={displayState}
-                  selectedCardIds={selectedCardIds}
-                  isSubmitting={isSubmittingIntent}
-                  onSelectHighest={(ids) => setSelectedCardIds(ids)}
-                  onConfirmExchange={() =>
-                    void submitIntent({
-                      type: "exchange_cards",
-                      cardIds: selectedCardIds
-                    })
-                  }
-                />
-              ) : (
-                <CenterPile
-                  state={displayState}
-                  definition={definition}
-                  recentEvents={recentEvents}
-                  isViewerTurn={isViewerTurn}
-                  onDrawCard={() => void submitIntent({ type: "draw_card" })}
-                />
-              )}
+            {/* Desktop / Tablet Perimeter Oval Stage */}
+            <div
+              className={`relative mx-auto flex w-full max-w-6xl items-center justify-center ${
+                hasTopPerimeterSeat ? "md:pt-18" : "md:pt-6"
+              } ${
+                hasSidePerimeterSeat ? "md:px-40 lg:px-48" : "md:px-8"
+              } md:pb-8`}
+            >
+              {opponents.map((opp, idx) => {
+                const lobbyPlayer = room?.players.find(
+                  (p) => p.playerId === opp.playerId
+                );
+                const coord = seatPositions[idx];
+                if (!coord) return null;
+                return (
+                  <div
+                    key={opp.playerId}
+                    data-seat-slot={coord.slot}
+                    style={getSeatAnchorStyle(coord)}
+                    className="absolute z-20 hidden md:block"
+                  >
+                    <OpponentSeat
+                      player={opp}
+                      isCurrentTurn={
+                        displayState.currentTurnPlayerId === opp.playerId
+                      }
+                      isConnected={isPlayerConnected(opp.playerId)}
+                      isBot={lobbyPlayer?.isBot ?? false}
+                      isPartner={Boolean(hasTeams && viewerTeamId && opp.teamId === viewerTeamId)}
+                      turnDeadline={activeTurnDeadline}
+                      reaction={activeReactions[opp.playerId]}
+                    />
+                  </div>
+                );
+              })}
+
+              <div className="table-felt table-felt-rim relative mx-auto flex min-h-[210px] w-full max-w-4xl items-center justify-center rounded-[48px] px-4 py-5 sm:min-h-[260px] sm:rounded-[112px]">
+                {!isSpectator && displayState.phase === "card_exchange" ? (
+                  <CardExchangePanel
+                    state={displayState}
+                    selectedCardIds={selectedCardIds}
+                    isSubmitting={isSubmittingIntent}
+                    onSelectHighest={(ids) => setSelectedCardIds(ids)}
+                    onConfirmExchange={() =>
+                      void submitIntent({
+                        type: "exchange_cards",
+                        cardIds: selectedCardIds
+                      })
+                    }
+                  />
+                ) : (
+                  <CenterPile
+                    state={displayState}
+                    definition={definition}
+                    recentEvents={recentEvents}
+                    isViewerTurn={isViewerTurn}
+                    onDrawCard={() => void submitIntent({ type: "draw_card" })}
+                  />
+                )}
+              </div>
             </div>
           </div>
 
@@ -634,6 +744,7 @@ export function MatchTableView() {
                 highlightedCardIds={exchangeHighestIds}
                 highlightBadge="Highest"
                 onToggleCard={toggleCardSelection}
+                onSetSelectedCardIds={setSelectedCardIds}
                 onClearSelection={clearSelectedCards}
                 onChangeSortMode={setHandSortMode}
               />
@@ -748,6 +859,7 @@ export function MatchTableView() {
           matchResult={postMatchResult.matchResult}
           viewerPlayerId={postMatchResult.finalState.viewerPlayerId}
           isCasino={Boolean(postMatchResult.finalState.casino)}
+          onPlayAgain={isHost ? () => void rematch() : undefined}
           onReturnToLobby={dismissPostMatch}
           onReturnToBuilder={
             canReturnToBuilder

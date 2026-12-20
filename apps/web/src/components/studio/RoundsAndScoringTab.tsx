@@ -1,5 +1,10 @@
-import type { ExchangeTier, GameDefinition } from "@talo/engine";
-import { Plus, Trash2 } from "lucide-react";
+import type {
+  ExchangeTier,
+  GameDefinition,
+  TeamRoundEndCondition,
+  TeammateExchangeMode
+} from "@talo/engine";
+import { Plus, Trash2, Users } from "lucide-react";
 
 interface RoundsAndScoringTabProps {
   draft: GameDefinition;
@@ -343,6 +348,235 @@ export function RoundsAndScoringTab({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </section>
+
+      {/* Declarative Team Play */}
+      <section className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 lg:col-span-2">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="inline-flex items-center gap-2 font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
+              <Users className="h-4 w-4 text-[var(--accent-primary)]" />
+              <span>Team Play (2v2 / 3v3 Partnerships)</span>
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              Let lobby hosts enable partnership mode with alternating opposite seating, combined team scoring, and optional private team chat.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            aria-label="Enable team play support"
+            checked={draft.teamRules.supported}
+            onChange={(e) =>
+              onChange((prev) => ({
+                ...prev,
+                teamRules: {
+                  ...prev.teamRules,
+                  supported: e.target.checked
+                }
+              }))
+            }
+            className="mt-1 h-4 w-4 accent-[var(--accent-primary)]"
+          />
+        </div>
+
+        {draft.teamRules.supported && (
+          <div className="grid gap-4 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Allowed Team Counts
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {([2, 3] as const).map((cnt) => {
+                  const selected =
+                    draft.teamRules.allowedTeamCounts.includes(cnt);
+                  return (
+                    <button
+                      key={cnt}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        onChange((prev) => {
+                          const existing = prev.teamRules.allowedTeamCounts;
+                          const next = selected
+                            ? existing.filter((c) => c !== cnt)
+                            : [...existing, cnt].sort((a, b) => a - b);
+                          return {
+                            ...prev,
+                            teamRules: {
+                              ...prev.teamRules,
+                              allowedTeamCounts: next.length > 0 ? next : [2]
+                            }
+                          };
+                        })
+                      }
+                      className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        selected
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {cnt} Teams
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Min / Team
+                </span>
+                <input
+                  type="number"
+                  min={2}
+                  max={4}
+                  value={draft.teamRules.playersPerTeam.min}
+                  onChange={(e) => {
+                    const nextMin = Math.max(
+                      2,
+                      Math.min(4, Math.trunc(Number(e.target.value)) || 2)
+                    );
+                    onChange((prev) => ({
+                      ...prev,
+                      teamRules: {
+                        ...prev.teamRules,
+                        playersPerTeam: {
+                          min: nextMin,
+                          max: Math.max(nextMin, prev.teamRules.playersPerTeam.max)
+                        }
+                      }
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Max / Team
+                </span>
+                <input
+                  type="number"
+                  min={2}
+                  max={4}
+                  value={draft.teamRules.playersPerTeam.max}
+                  onChange={(e) => {
+                    const nextMax = Math.max(
+                      2,
+                      Math.min(4, Math.trunc(Number(e.target.value)) || 2)
+                    );
+                    onChange((prev) => ({
+                      ...prev,
+                      teamRules: {
+                        ...prev.teamRules,
+                        playersPerTeam: {
+                          min: Math.min(prev.teamRules.playersPerTeam.min, nextMax),
+                          max: nextMax
+                        }
+                      }
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+                />
+              </label>
+            </div>
+
+            <label className="block">
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Sweep Bonus Points
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                value={draft.teamRules.sweepBonus}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    teamRules: {
+                      ...prev.teamRules,
+                      sweepBonus: Math.max(
+                        0,
+                        Math.min(20, Math.trunc(Number(e.target.value)) || 0)
+                      )
+                    }
+                  }))
+                }
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Team Round End
+              </span>
+              <select
+                value={draft.teamRules.roundEndCondition}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    teamRules: {
+                      ...prev.teamRules,
+                      roundEndCondition: e.target.value as TeamRoundEndCondition
+                    }
+                  }))
+                }
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+              >
+                <option value="all_members_of_one_team_out">
+                  All Members of One Team Out
+                </option>
+                <option value="all_but_one_player">
+                  All But One Player Out
+                </option>
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Team Exchange Mode
+              </span>
+              <select
+                value={draft.teamRules.teammateExchangeMode}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    teamRules: {
+                      ...prev.teamRules,
+                      teammateExchangeMode: e.target.value as TeammateExchangeMode
+                    }
+                  }))
+                }
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
+              >
+                <option value="losing_team_to_winning_team">
+                  Losing Team → Winning Team
+                </option>
+                <option value="individual">Individual Placement</option>
+                <option value="none">No Team Exchange</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2.5 self-end rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 px-3.5 py-2.5 text-xs text-[var(--text-primary)]">
+              <input
+                type="checkbox"
+                checked={draft.teamRules.trickControlWhenPartnerFinished}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    teamRules: {
+                      ...prev.teamRules,
+                      trickControlWhenPartnerFinished: e.target.checked
+                    }
+                  }))
+                }
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+              <span>Transfer trick lead to active partner</span>
+            </label>
           </div>
         )}
       </section>

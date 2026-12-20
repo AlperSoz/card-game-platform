@@ -108,7 +108,7 @@ export function ToastStack() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-3 top-28 z-50 flex flex-col gap-2 sm:inset-x-auto sm:bottom-5 sm:right-4 sm:top-auto sm:w-full sm:max-w-sm"
+      className="pointer-events-none fixed inset-x-3 top-28 z-[80] flex flex-col gap-2 sm:inset-x-auto sm:bottom-5 sm:right-4 sm:top-auto sm:w-full sm:max-w-sm"
       aria-live="polite"
     >
       <AnimatePresence initial={false}>

@@ -165,6 +165,39 @@ function chooseExchangeIntent(
   return validateIntent(state, intent).valid ? intent : null;
 }
 
+function isTeammate(
+  state: MatchState,
+  playerAId: string,
+  playerBId: string | null
+): boolean {
+  if (!playerBId || playerAId === playerBId) return false;
+  if ((state.teams?.length ?? 0) < 2) return false;
+  const a = state.players.find((p) => p.playerId === playerAId);
+  const b = state.players.find((p) => p.playerId === playerBId);
+  return Boolean(a?.teamId && b?.teamId && a.teamId === b.teamId);
+}
+
+function getNextActivePlayerId(
+  state: MatchState,
+  fromPlayerId: string
+): string | null {
+  const idx = state.players.findIndex((p) => p.playerId === fromPlayerId);
+  if (idx < 0 || state.players.length <= 1) return null;
+  let cur = idx;
+  for (let i = 0; i < state.players.length; i++) {
+    cur = (cur + state.direction + state.players.length) % state.players.length;
+    const candidate = state.players[cur];
+    if (
+      candidate &&
+      candidate.finishedPlacement === null &&
+      candidate.playerId !== fromPlayerId
+    ) {
+      return candidate.playerId;
+    }
+  }
+  return null;
+}
+
 function getMinOpponentHandCount(
   state: MatchState,
   botPlayerId: string
@@ -173,6 +206,7 @@ function getMinOpponentHandCount(
   for (const player of state.players) {
     if (
       player.playerId !== botPlayerId &&
+      !isTeammate(state, botPlayerId, player.playerId) &&
       player.finishedPlacement === null &&
       player.hand.length < minCount
     ) {
@@ -401,6 +435,16 @@ function chooseClimbComboIntent(
   const currentCombo = state.activeTrick.combo;
   const minOpponentHand = getMinOpponentHandCount(state, botPlayerId);
 
+  // Teammate-aware standard AI: avoid overtaking or bombing partner's winning trick unless going out now
+  if (
+    difficulty === "standard" &&
+    currentCombo !== null &&
+    canPass &&
+    isTeammate(state, botPlayerId, state.activeTrick.lastPlayedBy)
+  ) {
+    return passIntent;
+  }
+
   if (currentCombo === null) {
     // Leading a fresh trick
     const nonBombs = validPlays.filter((p) => (p.combo?.overrideTier ?? 0) === 0);
@@ -521,6 +565,8 @@ function chooseMatchTopIntent(
     );
     const pool = nonWildPlays.length > 0 ? nonWildPlays : validPlays;
     const minOpponentHand = getMinOpponentHandCount(state, botPlayerId);
+    const nextPlayerId = getNextActivePlayerId(state, botPlayerId);
+    const nextIsTeammate = isTeammate(state, botPlayerId, nextPlayerId);
     const penaltyScoring =
       state.definition.roundRules.scoring.mode === "hand_penalty_sum";
 
@@ -550,7 +596,15 @@ function chooseMatchTopIntent(
         if (state.pendingDrawPenalty > 0 && hasForceDraw) {
           score += 50;
         }
-        if (minOpponentHand <= 3 && hasDisrupt) {
+        if (state.pendingDrawPenalty === 0 && nextIsTeammate) {
+          if (
+            hasForceDraw ||
+            play.cards.some((c) => cardHasEffect(c, "skip_next"))
+          ) {
+            score -= 40;
+          }
+        }
+        if (minOpponentHand <= 3 && hasDisrupt && !nextIsTeammate) {
           score += 35;
         }
         if (lead.color) {
