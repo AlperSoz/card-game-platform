@@ -191,6 +191,7 @@ export const MURLAN_PRESET: GameDefinition = {
   },
   roundRules: {
     totalRounds: 3,
+    sessionEndMode: "fixed_rounds",
     endCondition: "until_one_remains",
     betweenRoundsExchange: {
       enabled: true,

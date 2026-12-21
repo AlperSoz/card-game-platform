@@ -535,6 +535,46 @@ export function DeckDesignerTab({ draft, onChange }: DeckDesignerTabProps) {
                       ))}
                     </select>
                   </div>
+
+                  <div>
+                    <label
+                      htmlFor="card-art-icon-select"
+                      className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                    >
+                      Action Art Icon
+                    </label>
+                    <select
+                      id="card-art-icon-select"
+                      value={selectedCard.artIcon ?? "auto"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateSelectedCard((c) => {
+                          if (val === "auto") {
+                            const { artIcon: _drop, ...rest } = c;
+                            return rest;
+                          }
+                          return {
+                            ...c,
+                            artIcon: val as NonNullable<typeof c.artIcon>
+                          };
+                        });
+                      }}
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    >
+                      <option value="auto">Auto (from effects)</option>
+                      <option value="skip">Skip (Prohibition)</option>
+                      <option value="reverse">Reverse (Arrows)</option>
+                      <option value="draw_two">Draw +2 (Fanned)</option>
+                      <option value="draw_four">Draw +4 (Fanned)</option>
+                      <option value="wild_prism">Wild Prism</option>
+                      <option value="wild_draw_four">Wild +4 (Rainbow)</option>
+                      <option value="clear_flame">Clear Flame</option>
+                      <option value="burn_quad">Burn Bolt</option>
+                      <option value="star">Star Crest</option>
+                      <option value="shield">Shield Crest</option>
+                      <option value="crown">Crown Crest</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 

@@ -3,6 +3,7 @@ import {
   applyHouseRules,
   applyIntent,
   chooseBotIntent,
+  computePokerBuyInBounds,
   createMatch,
   filterStateForPlayer,
   validateIntent,
@@ -260,7 +261,7 @@ export class RoomManager {
     private readonly storage: StorageRepository,
     private readonly options: RoomManagerOptions
   ) {
-    this.botTurnDelayMs = options.botTurnDelayMs ?? 650;
+    this.botTurnDelayMs = options.botTurnDelayMs ?? 1350;
     this.turnTimerScaleMs = options.turnTimerScaleMs ?? 1000;
     this.pokerAutoNextHandMs = options.pokerAutoNextHandMs ?? 3200;
     this.allowClientSeed = options.allowClientSeed ?? false;
@@ -1678,6 +1679,9 @@ export class RoomManager {
     if (!room.players.some((p) => p.playerId === playerId)) {
       return err("NOT_SEATED_PLAYER", "Spectators cannot submit game actions");
     }
+    if (clientIntent.type === "end_session" && room.hostPlayerId !== playerId) {
+      return err("HOST_ONLY", "Only the room host can end the session");
+    }
 
     room.consecutiveBotActions = 0;
     const engineIntent = toEngineIntent(playerId, clientIntent);
@@ -1750,7 +1754,16 @@ export class RoomManager {
       applied.state.casino?.mode === "betting_showdown" &&
       applied.state.phase === "hand_settlement"
     ) {
-      if (prevPhase !== "hand_settlement" && this.pokerAutoNextHandMs > 0) {
+      const hasHumanRebuyWindow = applied.state.casino.seats.some((seat) => {
+        if (seat.hasCashedOut || seat.chips > 0) return false;
+        const internal = room.players.find((p) => p.playerId === seat.playerId);
+        if (!internal || internal.isBot) return false;
+        return computePokerBuyInBounds(applied.state, seat.playerId).canRebuy;
+      });
+
+      if (hasHumanRebuyWindow) {
+        this.clearPokerAutoAdvanceTimer(room);
+      } else if (prevPhase !== "hand_settlement" && this.pokerAutoNextHandMs > 0) {
         this.clearPokerAutoAdvanceTimer(room);
         const poker = applied.state.casino.poker;
         const newCommunityCount = poker?.communityCards.length ?? 0;
@@ -1766,6 +1779,12 @@ export class RoomManager {
         room.pokerAutoAdvanceTimer = setTimeout(() => {
           this.executePokerAutoAdvance(room.roomId, matchId, expectedRound);
         }, delayMs);
+      } else if (prevPhase === "hand_settlement" && !room.pokerAutoAdvanceTimer && this.pokerAutoNextHandMs > 0) {
+        // Re-arm auto advance once a busted human finishes rebuying or cashing out
+        const expectedRound = applied.state.roundNumber;
+        room.pokerAutoAdvanceTimer = setTimeout(() => {
+          this.executePokerAutoAdvance(room.roomId, matchId, expectedRound);
+        }, this.pokerAutoNextHandMs);
       }
     } else {
       this.clearPokerAutoAdvanceTimer(room);
@@ -1773,6 +1792,7 @@ export class RoomManager {
 
     this.scheduleNextBotAction(room);
     const keepSameActor =
+      applied.state.phase === "buy_in" ||
       applied.state.phase === "betting" ||
       applied.state.phase === "hand_settlement" ||
       applied.state.phase === "card_exchange";
@@ -2050,6 +2070,16 @@ export class RoomManager {
     const state = room.matchState;
     if (!state || room.status !== "in_match") return null;
 
+    if (state.phase === "buy_in" && state.casino) {
+      for (const seat of state.casino.seats) {
+        if (!seat.hasConfirmedBuyIn) {
+          const internal = room.players.find((p) => p.playerId === seat.playerId);
+          if (internal && !internal.isBot) return internal;
+        }
+      }
+      return null;
+    }
+
     if (state.phase === "betting" && state.casino) {
       for (const seat of state.casino.seats) {
         if (!seat.isEliminated && seat.currentBet === 0) {
@@ -2153,6 +2183,22 @@ export class RoomManager {
   ): { intent: PlayerIntent; summary: string } | null {
     const mode = state.definition.playRules.mode;
 
+    if (
+      state.phase === "buy_in" &&
+      state.casino &&
+      state.definition.playRules.mode === "betting_showdown"
+    ) {
+      const bounds = computePokerBuyInBounds(state, playerId);
+      const amount = Math.min(
+        bounds.max,
+        Math.max(bounds.min, state.definition.playRules.startingChips)
+      );
+      const intent: PlayerIntent = { type: "buy_in", playerId, amount };
+      if (validateIntent(state, intent).valid) {
+        return { intent, summary: `auto-bought in for ${amount} chips` };
+      }
+    }
+
     if (state.phase === "betting" && state.casino) {
       const seat = state.casino.seats.find((s) => s.playerId === playerId);
       const minBet =
@@ -2167,6 +2213,18 @@ export class RoomManager {
     }
 
     if (state.phase === "hand_settlement") {
+      const seat = state.casino?.seats.find((s) => s.playerId === playerId);
+      if (
+        seat &&
+        state.casino?.mode === "betting_showdown" &&
+        seat.chips <= 0 &&
+        !seat.hasCashedOut
+      ) {
+        const cashOutIntent: PlayerIntent = { type: "cash_out", playerId };
+        if (validateIntent(state, cashOutIntent).valid) {
+          return { intent: cashOutIntent, summary: "auto-left table (busted)" };
+        }
+      }
       const intent: PlayerIntent = { type: "next_hand", playerId };
       if (validateIntent(state, intent).valid) {
         return { intent, summary: "auto-continued to next hand" };
@@ -2263,21 +2321,26 @@ export class RoomManager {
     const actor = room.players.find((p) => p.playerId === playerId);
     if (!actor || actor.isBot) return;
 
-    // For simultaneous phases (betting / hand_settlement), auto-act all pending humans
+    // For simultaneous phases (buy_in / betting / hand_settlement), auto-act all pending humans
     // on the same shared deadline instead of stacking sequential N * duration waits.
     if (
+      room.matchState.phase === "buy_in" ||
       room.matchState.phase === "betting" ||
       room.matchState.phase === "hand_settlement"
     ) {
       const seats = room.matchState.casino?.seats ?? [];
       const pendingHumans = seats
         .filter((s) => {
-          if (s.isEliminated) return false;
-          const isPending =
-            room.matchState!.phase === "betting"
-              ? s.currentBet === 0
-              : !s.hasConfirmedNextHand;
-          if (!isPending) return false;
+          if (room.matchState!.phase === "buy_in") {
+            if (s.hasConfirmedBuyIn) return false;
+          } else {
+            if (s.isEliminated) return false;
+            const isPending =
+              room.matchState!.phase === "betting"
+                ? s.currentBet === 0
+                : !s.hasConfirmedNextHand;
+            if (!isPending) return false;
+          }
           const internal = room.players.find((p) => p.playerId === s.playerId);
           return Boolean(internal && !internal.isBot);
         })
@@ -2333,6 +2396,16 @@ export class RoomManager {
     const state = room.matchState;
     if (!state || room.status !== "in_match") return null;
 
+    if (state.phase === "buy_in" && state.casino) {
+      for (const seat of state.casino.seats) {
+        if (!seat.hasConfirmedBuyIn) {
+          const internal = room.players.find((p) => p.playerId === seat.playerId);
+          if (internal?.isBot) return internal;
+        }
+      }
+      return null;
+    }
+
     if (state.phase === "betting" && state.casino) {
       for (const seat of state.casino.seats) {
         if (!seat.isEliminated && seat.currentBet === 0) {
@@ -2345,9 +2418,27 @@ export class RoomManager {
 
     if (state.phase === "hand_settlement" && state.casino) {
       for (const seat of state.casino.seats) {
+        const internal = room.players.find((p) => p.playerId === seat.playerId);
+        if (!internal?.isBot || seat.hasCashedOut) continue;
+
+        if (
+          state.definition.playRules.mode === "betting_showdown" &&
+          seat.chips <= 0 &&
+          computePokerBuyInBounds(state, seat.playerId).canRebuy
+        ) {
+          return internal;
+        }
+        if (
+          state.definition.playRules.mode === "blackjack_table" &&
+          seat.chips < state.definition.playRules.minBet &&
+          state.definition.playRules.rebuy.enabled &&
+          (state.definition.playRules.rebuy.maxRebuys < 0 ||
+            seat.rebuysUsed < state.definition.playRules.rebuy.maxRebuys)
+        ) {
+          return internal;
+        }
         if (!seat.isEliminated && !seat.hasConfirmedNextHand) {
-          const internal = room.players.find((p) => p.playerId === seat.playerId);
-          if (internal?.isBot) return internal;
+          return internal;
         }
       }
       return null;
@@ -2375,6 +2466,35 @@ export class RoomManager {
     return null;
   }
 
+  private computeBotTurnDelayMs(room: InternalRoom): number {
+    const base = this.botTurnDelayMs;
+    // Preserve fast, jitter-free timing for automated test suites.
+    if (base < 100) {
+      return base;
+    }
+
+    const phase = room.matchState?.phase;
+    const isPrepPhase =
+      phase === "buy_in" ||
+      phase === "betting" ||
+      phase === "hand_settlement" ||
+      phase === "card_exchange";
+
+    if (isPrepPhase) {
+      const min = Math.round(base * 0.55);
+      const max = Math.max(min, Math.round(base * 0.85));
+      return randomInt(min, max + 1);
+    }
+
+    const min = Math.round(base * 0.9);
+    const max = Math.max(min, Math.round(base * 1.45));
+    const jittered = randomInt(min, max + 1);
+    // Give human players a touch more breathing room immediately after acting
+    // or at the start of a fresh round/street before the first bot responds.
+    const breathingRoom = room.consecutiveBotActions === 0 ? 350 : 0;
+    return jittered + breathingRoom;
+  }
+
   private scheduleNextBotAction(room: InternalRoom): void {
     this.clearBotTimer(room);
     if (room.status !== "in_match" || !room.matchState || !room.activeMatchId) {
@@ -2386,6 +2506,7 @@ export class RoomManager {
 
     const matchId = room.activeMatchId;
     const difficulty = botActor.botDifficulty ?? "standard";
+    const delayMs = this.computeBotTurnDelayMs(room);
     room.botTurnTimer = setTimeout(() => {
       this.executeScheduledBotAction(
         room.roomId,
@@ -2393,7 +2514,7 @@ export class RoomManager {
         botActor.playerId,
         difficulty
       );
-    }, this.botTurnDelayMs);
+    }, delayMs);
   }
 
   private executeScheduledBotAction(
@@ -2872,6 +2993,32 @@ function toEngineIntent(
     case "next_hand":
       return {
         type: "next_hand",
+        playerId
+      };
+    case "buy_in":
+      return {
+        type: "buy_in",
+        playerId,
+        amount: intent.amount
+      };
+    case "rebuy": {
+      const result: Extract<PlayerIntent, { type: "rebuy" }> = {
+        type: "rebuy",
+        playerId
+      };
+      if (intent.amount !== undefined) {
+        result.amount = intent.amount;
+      }
+      return result;
+    }
+    case "cash_out":
+      return {
+        type: "cash_out",
+        playerId
+      };
+    case "end_session":
+      return {
+        type: "end_session",
         playerId
       };
   }

@@ -1,4 +1,8 @@
-import type { HouseRuleDefinition, HouseRuleValue } from "@talo/engine";
+import {
+  isHouseRuleVisible,
+  type HouseRuleDefinition,
+  type HouseRuleValue
+} from "@talo/engine";
 import { Minus, Plus, SlidersHorizontal } from "lucide-react";
 
 interface HouseRulesPanelProps {
@@ -36,7 +40,9 @@ export function HouseRulesPanel({
         </p>
       ) : (
         <div className="mt-4 space-y-4">
-          {definitions.map((rule) => {
+          {definitions
+            .filter((rule) => isHouseRuleVisible(rule, appliedValues))
+            .map((rule) => {
             const currentValue = appliedValues[rule.id] ?? rule.defaultValue;
             const isModified = currentValue !== rule.defaultValue;
 

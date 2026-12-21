@@ -27,7 +27,7 @@ services:
       - key: LOG_LEVEL
         value: info
       - key: BOT_TURN_DELAY_MS
-        value: "650"
+        value: "1350"
       - key: TURN_TIMER_SCALE_MS
         value: "1000"
       - key: POKER_AUTO_NEXT_HAND_MS

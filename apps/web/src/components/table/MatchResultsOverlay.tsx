@@ -10,6 +10,13 @@ interface MatchResultsOverlayProps {
   matchResult: MatchResult;
   viewerPlayerId: string;
   isCasino?: boolean | undefined;
+  scoringMode?:
+    | "placement_points"
+    | "hand_penalty_sum"
+    | "wins_only"
+    | "chip_stack"
+    | "net_profit"
+    | undefined;
   onPlayAgain?: (() => void) | undefined;
   onReturnToLobby: () => void;
   onReturnToBuilder?: (() => void) | undefined;
@@ -19,10 +26,17 @@ export function MatchResultsOverlay({
   matchResult,
   viewerPlayerId,
   isCasino = false,
+  scoringMode,
   onPlayAgain,
   onReturnToLobby,
   onReturnToBuilder
 }: MatchResultsOverlayProps) {
+  const isNetProfit = scoringMode === "net_profit";
+  const formatCasinoScore = (score: number): string => {
+    if (!isNetProfit) return formatChips(score);
+    if (score > 0) return `+${formatChips(score)}`;
+    return formatChips(score);
+  };
   const winner = matchResult.placements[0];
   const teamPlacements = matchResult.teamPlacements ?? [];
   const winningTeam = teamPlacements[0] ?? null;
@@ -59,7 +73,9 @@ export function MatchResultsOverlay({
             {winningTeam
               ? `${winningTeam.name} Wins!`
               : isSolo && winner
-                ? `Session Complete · ${formatChips(winner.score)} chips`
+                ? isNetProfit
+                  ? `Session Complete · ${formatCasinoScore(winner.score)}`
+                  : `Session Complete · ${formatChips(winner.score)} chips`
                 : winner
                   ? `${winner.displayName} Wins!`
                   : "Match Complete"}
@@ -196,11 +212,21 @@ export function MatchResultsOverlay({
                 </div>
 
                 <div className="text-right">
-                  <span className="font-mono text-base font-bold text-[var(--text-primary)]">
-                    {isCasino ? formatChips(entry.score) : entry.score}
+                  <span
+                    className={`font-mono text-base font-bold ${
+                      isNetProfit
+                        ? entry.score > 0
+                          ? "text-[var(--status-success)]"
+                          : entry.score < 0
+                            ? "text-[var(--status-danger)]"
+                            : "text-[var(--text-primary)]"
+                        : "text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {isCasino ? formatCasinoScore(entry.score) : entry.score}
                   </span>
                   <span className="block text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                    {isCasino ? "chips" : "pts"}
+                    {isNetProfit ? "net chips" : isCasino ? "chips" : "pts"}
                   </span>
                 </div>
               </li>

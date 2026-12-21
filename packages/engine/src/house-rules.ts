@@ -103,6 +103,19 @@ function setByDotPath(
   cursor[finalKey] = value;
 }
 
+export function isHouseRuleVisible(
+  rule: HouseRuleDefinition,
+  appliedValues: Readonly<Record<string, HouseRuleValue>>
+): boolean {
+  if (!rule.visibleWhen) return true;
+  const actual = appliedValues[rule.visibleWhen.ruleId];
+  if (actual === undefined) return false;
+  if (Array.isArray(rule.visibleWhen.equals)) {
+    return rule.visibleWhen.equals.includes(actual);
+  }
+  return actual === rule.visibleWhen.equals;
+}
+
 export function applyHouseRules(
   baseDefinition: GameDefinition,
   overrides: Record<string, HouseRuleValue> = {}
@@ -120,14 +133,21 @@ export function applyHouseRules(
     }
   }
 
-  const cloned = structuredClone(baseDefinition);
+  const cloned = GameDefinitionSchema.parse(structuredClone(baseDefinition));
   const applied: Record<string, HouseRuleValue> = {};
 
   for (const rule of baseDefinition.houseRules) {
     const resolvedValue = overrides[rule.id] ?? rule.defaultValue;
     validateOverrideValue(rule, resolvedValue);
     applied[rule.id] = resolvedValue;
+  }
 
+  for (const rule of baseDefinition.houseRules) {
+    if (!isHouseRuleVisible(rule, applied)) {
+      continue;
+    }
+
+    const resolvedValue = applied[rule.id]!;
     if (rule.applyWhen !== undefined && resolvedValue !== rule.applyWhen) {
       continue;
     }
@@ -185,6 +205,14 @@ export function applyHouseRules(
           cloned.deck.cards = cloned.deck.cards.filter(
             (card) => !card.tags.includes(patch.tag)
           );
+          break;
+        }
+        case "strip_effects_by_tag": {
+          for (const card of cloned.deck.cards) {
+            if (card.tags.includes(patch.tag)) {
+              card.effects = [];
+            }
+          }
           break;
         }
       }

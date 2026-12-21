@@ -58,13 +58,14 @@ All games, house-rule overrides, and user-created custom games execute through `
     | BettingShowdownPlayRules;
   roundRules: {
     totalRounds: number; // >= 1
+    sessionEndMode: "fixed_rounds" | "unlimited" | "elimination"; // Optional default "fixed_rounds"
     endCondition: "until_one_remains" | "single_winner" | "hand_settlement";
     betweenRoundsExchange: {
       enabled: boolean;
       tiers: ExchangeTier[];
     };
     scoring: {
-      mode: "placement_points" | "hand_penalty_sum" | "wins_only" | "chip_stack";
+      mode: "placement_points" | "hand_penalty_sum" | "wins_only" | "chip_stack" | "net_profit";
     };
   },
   houseRules: HouseRuleDefinition[];
@@ -85,6 +86,7 @@ Each `CardTemplate` defines:
 - `count`: integer >= 1 (copies per deck)
 - `tags`: string[] (used for declarative filtering such as `["joker"]`)
 - `effects`: `CardEffect[]`
+- `artIcon?`: optional `"auto" | "skip" | "reverse" | "draw_two" | "draw_four" | "wild_prism" | "wild_draw_four" | "clear_flame" | "burn_quad" | "star" | "shield" | "crown"` (overrides auto-derived SVG action artwork on `PlayingCard`)
 
 Supported `CardEffect` union:
 
@@ -130,14 +132,16 @@ Supported `CardEffect` union:
 - Virtual bankrolls: `startingChips`, `minBet`, `maxBet`, `blackjackPayoutRatio` (default `1.5` for 3:2 naturals).
 - Dealer & table rules: `dealerHitsSoft17`, `dealerPeeksForBlackjack`, `reshuffleThresholdRatio` (shoe rebuild trigger between hands).
 - Player options: `allowDoubleDown`, `allowDoubleAfterSplit`, `allowSplit`, `maxHandsPerSeat` (default `2`), `splitMatchingRule` (`"same_value" | "same_rank"`).
-- Phases: `"betting"` (`place_bet`) → `"playing"` (`blackjack_action`: `hit | stand | double_down | split`) → `"hand_settlement"` (`next_hand`) → `"finished"`.
+- Rebuys & unlimited sessions: `rebuy: { enabled, maxRebuys (-1 = unlimited) }`; supports `sessionEndMode: "unlimited"` with `rebuy`, `cash_out`, and host `end_session` (immediate between hands, deferred mid-hand).
+- Phases: `"betting"` (`place_bet`) → `"playing"` (`blackjack_action`: `hit | stand | double_down | split`) → `"hand_settlement"` (`next_hand | rebuy | cash_out`) → `"finished"`.
 - Hidden-card isolation: While `dealerHoleCardHidden === true`, `filterStateForPlayer` exposes only `dealerHand.slice(0, 1)` in `dealerVisibleCards`, `dealerCardCount`, and `dealerVisibleValue` computed from visible cards only.
 
 ### Mode D: `"betting_showdown"` (No-Limit Texas Hold'em & Community-Board Poker)
 - Virtual bankrolls & blinds: `startingChips`, `smallBlind`, `bigBlind`, `ante`, `holeCardsCount`, `headsUpDealerPostsSmallBlind`.
+- Cash Game & Tournament freedom: `format: "cash" | "tournament"`, `buyIn: { policy: "fixed" | "range" | "match_leader" | "match_second_highest" | "match_average", minBuyIn?, maxBuyIn? }`, `rebuy: { enabled, maxRebuys (-1 = unlimited), allowTopUp, maxBlindLevel? }`, `blindSchedule: Array<{ smallBlind, bigBlind, ante }>`, `handsPerBlindLevel`, `antesStartLevel`. Non-fixed Cash Games start in `"buy_in"` phase; escalating Tournament schedules scale proportionally from `smallBlind`/`bigBlind`.
 - Declarative streets: `streets: Array<{ id, name, dealCommunityCount }>` (Hold'em: Pre-Flop `0`, Flop `3`, Turn `1`, River `1`).
 - Betting & evaluation: `bettingStructure: "no_limit"`, `handEvaluator: "poker_best_five"`, `minRaiseMode: "last_raise_or_bb"`.
-- Intents: `poker_action` (`fold | check | call | bet | raise | all_in` with optional integer `amount`), `next_hand`.
+- Intents: `buy_in`, `poker_action` (`fold | check | call | bet | raise | all_in` with optional integer `amount`), `next_hand`, `rebuy` (bust rebuy or active top-up delta), `cash_out` (immediate in settlement or deferred mid-hand), `end_session` (host-only on server; immediate between hands or deferred mid-hand).
 - Standard No-Limit invariants: short all-ins `< minRaiseDelta` do not reopen raising for players who already acted; multi-way all-in side pots via `calculateSidePots` / `distributeSidePots` with clockwise odd-chip distribution from left of Dealer button; 5–7 card evaluation via `evaluateBestPokerHand` (High Card through Royal Flush + wheel straight `A-2-3-4-5`).
 - Hidden-card isolation: Opponents' hole cards are never exposed during active streets; `revealedHands` is populated only during `"hand_settlement"` / `"finished"` and only for non-folded showdown contenders.
 
@@ -157,11 +161,12 @@ Supported `CardEffect` union:
 
 ## 5. Declarative House Rules (`houseRules`)
 
-Each `HouseRuleDefinition` describes a lobby UI control (`"boolean" | "number" | "select"`) plus `patches: HouseRulePatch[]` and optional `applyWhen` (rule-level) or `whenValue` (per-patch conditional matching so a single select rule like `blinds: "5/10" | "10/20" | "25/50"` can patch multiple fields):
+Each `HouseRuleDefinition` describes a lobby UI control (`"boolean" | "number" | "select"`) plus `patches: HouseRulePatch[]`, optional `visibleWhen: { ruleId, equals }` (hides the control & skips its patches when the referenced rule does not match), and optional `applyWhen` (rule-level) or `whenValue` (per-patch conditional matching so a single select rule like `blinds: "5/10" | "10/20" | "25/50"` can patch multiple fields):
 - `{ op: "set", path: "dot.path", value: unknown }` (use `"$value"` to substitute the selected rule value)
 - `{ op: "set_combo_tier", comboKind, overrideTier }`
 - `{ op: "set_combo_min_length", comboKind, minLength: number | "$value" }`
 - `{ op: "exclude_cards_by_tag", tag }`
+- `{ op: "strip_effects_by_tag", tag }` (clears `effects` on matching templates without removing cards from the deck)
 
 Apply overrides via `applyHouseRules(baseDefinition, overrides)` which deep-clones, applies patches, and re-validates through `GameDefinitionSchema.parse()`.
 

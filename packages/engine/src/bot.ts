@@ -2,6 +2,7 @@ import { getBlackjackCardPoints } from "./blackjack-engine.js";
 import { evaluateCombo } from "./combos.js";
 import { cardHasEffect } from "./effects.js";
 import { evaluateBestPokerHand, getPokerRankValue } from "./poker-evaluator.js";
+import { computePokerBuyInBounds } from "./poker-engine.js";
 import { validateIntent } from "./reducer.js";
 import type { ClimbComboPlayRules, GameDefinition } from "./schema.js";
 import type {
@@ -867,11 +868,12 @@ function choosePokerBotIntent(
   if (!seat || seat.isEliminated) return null;
 
   const rules = state.definition.playRules;
+  const activeBigBlind = poker.currentBigBlind || rules.bigBlind;
   const toCall = Math.max(0, poker.currentBetToMatch - seat.currentBet);
   const potOdds = toCall > 0 ? toCall / (poker.potTotal + toCall) : 0;
   const strength = estimatePokerStrength(activePlayer.hand, poker.communityCards);
   const minRaiseTarget =
-    poker.currentBetToMatch + Math.max(rules.bigBlind, poker.minRaiseDelta);
+    poker.currentBetToMatch + Math.max(activeBigBlind, poker.minRaiseDelta);
   const maxTotalBet = seat.currentBet + seat.chips;
 
   const tryPoker = (
@@ -892,7 +894,7 @@ function choosePokerBotIntent(
           if (maxTotalBet >= minRaiseTarget) {
             const target = Math.min(
               maxTotalBet,
-              Math.max(minRaiseTarget, poker.currentBetToMatch + rules.bigBlind * 2)
+              Math.max(minRaiseTarget, poker.currentBetToMatch + activeBigBlind * 2)
             );
             const raise = tryPoker("raise", target);
             if (raise) return raise;
@@ -900,7 +902,7 @@ function choosePokerBotIntent(
         } else {
           const size = Math.min(
             maxTotalBet,
-            Math.max(rules.bigBlind, Math.round(poker.potTotal * 0.65))
+            Math.max(activeBigBlind, Math.round(poker.potTotal * 0.65))
           );
           const bet = tryPoker("bet", size);
           if (bet) return bet;
@@ -913,14 +915,14 @@ function choosePokerBotIntent(
     if (strength >= 0.78 && maxTotalBet >= minRaiseTarget) {
       const target = Math.min(
         maxTotalBet,
-        Math.max(minRaiseTarget, poker.currentBetToMatch + rules.bigBlind * 2)
+        Math.max(minRaiseTarget, poker.currentBetToMatch + activeBigBlind * 2)
       );
       const raise = tryPoker("raise", target);
       if (raise) return raise;
     }
 
     const callThreshold = Math.max(0.28, potOdds + 0.06);
-    if (strength >= callThreshold || toCall <= rules.bigBlind) {
+    if (strength >= callThreshold || toCall <= activeBigBlind) {
       return tryPoker("call") ?? tryPoker("all_in");
     }
 
@@ -936,13 +938,13 @@ function choosePokerBotIntent(
           if (raise) return raise;
         }
       } else {
-        const bet = tryPoker("bet", Math.min(maxTotalBet, rules.bigBlind));
+        const bet = tryPoker("bet", Math.min(maxTotalBet, activeBigBlind));
         if (bet) return bet;
       }
     }
     return tryPoker("check");
   }
-  if (strength >= 0.28 || toCall <= rules.bigBlind * 2) {
+  if (strength >= 0.28 || toCall <= activeBigBlind * 2) {
     return tryPoker("call") ?? tryPoker("all_in");
   }
   return tryPoker("fold") ?? tryPoker("call");
@@ -964,9 +966,67 @@ export function chooseBotIntent(
 
   const difficulty: BotDifficulty = options.difficulty ?? "standard";
 
+  if (state.phase === "buy_in" && state.definition.playRules.mode === "betting_showdown") {
+    const seat = state.casino?.seats.find((s) => s.playerId === botPlayerId);
+    if (seat && !seat.hasConfirmedBuyIn) {
+      const bounds = computePokerBuyInBounds(state, botPlayerId);
+      const defaultAmount = Math.min(
+        bounds.max,
+        Math.max(bounds.min, state.definition.playRules.startingChips)
+      );
+      const intent: PlayerIntent = {
+        type: "buy_in",
+        playerId: botPlayerId,
+        amount: defaultAmount
+      };
+      return validateIntent(state, intent).valid ? intent : null;
+    }
+    return null;
+  }
+
   if (state.phase === "hand_settlement") {
     const seat = state.casino?.seats.find((s) => s.playerId === botPlayerId);
-    if (seat && !seat.isEliminated && !seat.hasConfirmedNextHand) {
+    if (!seat || seat.hasCashedOut) return null;
+
+    if (
+      state.definition.playRules.mode === "betting_showdown" &&
+      seat.chips <= 0
+    ) {
+      const bounds = computePokerBuyInBounds(state, botPlayerId);
+      if (bounds.canRebuy) {
+        const rebuyAmount = Math.min(
+          bounds.max,
+          Math.max(bounds.min, state.definition.playRules.startingChips)
+        );
+        const rebuyIntent: PlayerIntent = {
+          type: "rebuy",
+          playerId: botPlayerId,
+          amount: rebuyAmount
+        };
+        if (validateIntent(state, rebuyIntent).valid) {
+          return rebuyIntent;
+        }
+      }
+      return null;
+    }
+
+    if (
+      state.definition.playRules.mode === "blackjack_table" &&
+      seat.chips < state.definition.playRules.minBet &&
+      state.definition.playRules.rebuy.enabled
+    ) {
+      const rebuyIntent: PlayerIntent = {
+        type: "rebuy",
+        playerId: botPlayerId,
+        amount: state.definition.playRules.startingChips
+      };
+      if (validateIntent(state, rebuyIntent).valid) {
+        return rebuyIntent;
+      }
+      return null;
+    }
+
+    if (!seat.isEliminated && !seat.hasConfirmedNextHand) {
       const intent: PlayerIntent = { type: "next_hand", playerId: botPlayerId };
       return validateIntent(state, intent).valid ? intent : null;
     }

@@ -35,7 +35,7 @@ describe("builder-utils", () => {
 
     expect(d54).toHaveLength(54);
     expect(d52).toHaveLength(52);
-    expect(dColor.reduce((s, c) => s + c.count, 0)).toBe(104);
+    expect(dColor.reduce((s, c) => s + c.count, 0)).toBe(108);
     expect(dMin).toHaveLength(20);
   });
 

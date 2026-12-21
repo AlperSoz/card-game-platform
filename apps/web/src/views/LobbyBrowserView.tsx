@@ -37,7 +37,25 @@ const QUICK_PLAY_MODES = [
     id: "color-rush",
     presetId: "color_rush",
     label: "Color Rush",
-    hint: "Fast wild & action shedding",
+    hint: "Fast wild, +4 & action shedding",
+    botCount: 3,
+    teams: false,
+    category: "classic"
+  },
+  {
+    id: "crazy-eights",
+    presetId: "crazy_eights",
+    label: "Crazy Eights",
+    hint: "Wild 8s & action shedding",
+    botCount: 3,
+    teams: false,
+    category: "classic"
+  },
+  {
+    id: "president",
+    presetId: "president",
+    label: "President",
+    hint: "Climb 3 to 2 & pile clears",
     botCount: 3,
     teams: false,
     category: "classic"

@@ -19,6 +19,7 @@ import type {
   PlayerIntent,
   PlayerSettlementEntry,
   PlayerState,
+  PokerBuyInBounds,
   PokerHandEvaluation,
   RevealedPokerHand
 } from "./types.js";
@@ -28,6 +29,168 @@ function getRules(state: MatchState): BettingShowdownPlayRules {
     throw new Error("Expected betting_showdown playRules");
   }
   return state.definition.playRules;
+}
+
+function resolveBlindLevel(
+  rules: BettingShowdownPlayRules,
+  roundNumber: number
+): {
+  levelIndex: number;
+  smallBlind: number;
+  bigBlind: number;
+  ante: number;
+  handsUntilNext: number | null;
+} {
+  if (rules.handsPerBlindLevel > 0 && rules.blindSchedule.length > 0) {
+    const levelIndex = Math.min(
+      rules.blindSchedule.length - 1,
+      Math.floor(Math.max(0, roundNumber - 1) / rules.handsPerBlindLevel)
+    );
+    const level = rules.blindSchedule[levelIndex]!;
+    const baseSb = rules.blindSchedule[0]!.smallBlind;
+    const ratio = baseSb > 0 ? rules.smallBlind / baseSb : 1;
+    const smallBlind =
+      levelIndex === 0
+        ? rules.smallBlind
+        : Math.max(1, Math.round(level.smallBlind * ratio));
+    const bigBlind =
+      levelIndex === 0
+        ? rules.bigBlind
+        : Math.max(smallBlind, Math.round(level.bigBlind * ratio));
+    const ante =
+      rules.antesStartLevel > 0 && levelIndex + 1 < rules.antesStartLevel
+        ? 0
+        : Math.round(level.ante * ratio);
+    const handsUntilNext =
+      levelIndex < rules.blindSchedule.length - 1
+        ? rules.handsPerBlindLevel -
+          (Math.max(0, roundNumber - 1) % rules.handsPerBlindLevel)
+        : null;
+    return { levelIndex, smallBlind, bigBlind, ante, handsUntilNext };
+  }
+
+  return {
+    levelIndex: 0,
+    smallBlind: rules.smallBlind,
+    bigBlind: rules.bigBlind,
+    ante: rules.ante,
+    handsUntilNext: null
+  };
+}
+
+export function computePokerBuyInBounds(
+  state: MatchState,
+  playerId: string
+): PokerBuyInBounds {
+  const rules = getRules(state);
+  const casino = state.casino!;
+  const poker = casino.poker!;
+  const seat = casino.seats.find((s) => s.playerId === playerId);
+  const baseMin = rules.buyIn.minBuyIn ?? rules.startingChips;
+  const baseMax = rules.buyIn.maxBuyIn ?? rules.startingChips;
+
+  const otherStacks = casino.seats
+    .filter((s) => s.playerId !== playerId && !s.hasCashedOut && s.chips > 0)
+    .map((s) => s.chips)
+    .sort((a, b) => b - a);
+
+  let min = baseMin;
+  let max = baseMax;
+
+  switch (rules.buyIn.policy) {
+    case "fixed":
+      min = rules.startingChips;
+      max = rules.startingChips;
+      break;
+    case "range":
+      min = baseMin;
+      max = Math.max(baseMin, baseMax);
+      break;
+    case "match_leader": {
+      const highest = otherStacks[0] ?? 0;
+      min = baseMin;
+      max = Math.max(baseMax, highest);
+      break;
+    }
+    case "match_second_highest": {
+      min = baseMin;
+      if (otherStacks.length >= 2) {
+        max = Math.max(baseMin, otherStacks[1]!);
+      } else {
+        max = Math.max(baseMax, otherStacks[0] ?? 0);
+      }
+      break;
+    }
+    case "match_average": {
+      min = baseMin;
+      if (otherStacks.length > 0) {
+        const sum = otherStacks.reduce((acc, v) => acc + v, 0);
+        max = Math.max(baseMin, Math.round(sum / otherStacks.length));
+      } else {
+        max = Math.max(baseMin, baseMax);
+      }
+      break;
+    }
+  }
+
+  const rebuysUsed = seat?.rebuysUsed ?? 0;
+  const rebuysRemaining =
+    rules.rebuy.maxRebuys < 0
+      ? null
+      : Math.max(0, rules.rebuy.maxRebuys - rebuysUsed);
+  const levelAllowed =
+    rules.rebuy.maxBlindLevel === undefined ||
+    poker.blindLevelIndex + 1 <= rules.rebuy.maxBlindLevel;
+  const hasCashedOut = seat?.hasCashedOut ?? false;
+  const chips = seat?.chips ?? 0;
+
+  const canRebuy =
+    rules.rebuy.enabled &&
+    !hasCashedOut &&
+    chips <= 0 &&
+    levelAllowed &&
+    (rebuysRemaining === null || rebuysRemaining > 0);
+  const canTopUp =
+    rules.rebuy.enabled &&
+    rules.rebuy.allowTopUp &&
+    !hasCashedOut &&
+    chips > 0 &&
+    chips < max &&
+    levelAllowed &&
+    (rebuysRemaining === null || rebuysRemaining > 0);
+
+  return { min, max, canRebuy, canTopUp, rebuysRemaining };
+}
+
+function syncPokerScores(state: MatchState): void {
+  const scoringMode = state.definition.roundRules.scoring.mode;
+  for (const player of state.players) {
+    const seat = getSeat(state, player.playerId);
+    player.score =
+      scoringMode === "net_profit"
+        ? seat.chips - seat.totalBoughtIn
+        : seat.chips;
+  }
+}
+
+function countActiveAndRebuyEligible(state: MatchState): {
+  activeCount: number;
+  rebuyEligibleCount: number;
+} {
+  let activeCount = 0;
+  let rebuyEligibleCount = 0;
+  for (const seat of state.casino!.seats) {
+    if (seat.hasCashedOut) continue;
+    if (!seat.isEliminated && seat.chips > 0) {
+      activeCount += 1;
+    } else if (
+      seat.chips <= 0 &&
+      computePokerBuyInBounds(state, seat.playerId).canRebuy
+    ) {
+      rebuyEligibleCount += 1;
+    }
+  }
+  return { activeCount, rebuyEligibleCount };
 }
 
 function getSeat(state: MatchState, playerId: string): CasinoSeatState {
@@ -179,7 +342,6 @@ function finalizePokerHand(
     const won = payouts[player.playerId] ?? 0;
     seat.chips += won;
     seat.hasConfirmedNextHand = false;
-    player.score = seat.chips;
 
     const netDelta = won - seat.totalHandContribution;
     const placement = won > 0 ? 1 : 2;
@@ -192,13 +354,15 @@ function finalizePokerHand(
       displayName: player.displayName,
       netDelta,
       chipsAfter: seat.chips,
-      outcomeLabel: seat.isEliminated
-        ? "Sitting Out"
-        : won > 0
-          ? `Won +${won}`
-          : isFolded
-            ? "Folded"
-            : "Lost",
+      outcomeLabel: seat.hasCashedOut
+        ? "Cashed Out"
+        : seat.isEliminated
+          ? "Sitting Out"
+          : won > 0
+            ? `Won +${won}`
+            : isFolded
+              ? "Folded"
+              : "Lost",
       wonAmount: won
     };
     if (revealed) {
@@ -207,10 +371,27 @@ function finalizePokerHand(
     entries.push(entry);
   }
 
-  // Eliminate busted players (0 chips)
+  // Apply deferred cash-outs and mark busted players (0 chips)
   for (const seat of casino.seats) {
-    seat.isEliminated = seat.chips <= 0;
+    if (seat.cashOutAfterHand && !seat.hasCashedOut) {
+      seat.hasCashedOut = true;
+      seat.cashOutAfterHand = false;
+      seat.isEliminated = true;
+      seat.eliminatedAtHand = seat.eliminatedAtHand ?? state.roundNumber;
+      seat.lastAction = "Cashed Out";
+      events.push({
+        type: "player_cashed_out",
+        playerId: seat.playerId,
+        chips: seat.chips,
+        netProfit: seat.chips - seat.totalBoughtIn
+      });
+    } else if (!seat.hasCashedOut && seat.chips <= 0) {
+      seat.isEliminated = true;
+      seat.eliminatedAtHand = seat.eliminatedAtHand ?? state.roundNumber;
+    }
   }
+
+  syncPokerScores(state);
 
   casino.settlement = {
     handNumber: state.roundNumber,
@@ -225,10 +406,15 @@ function finalizePokerHand(
     headline
   });
 
-  const activeRemaining = casino.seats.filter((s) => !s.isEliminated).length;
+  const { activeCount, rebuyEligibleCount } = countActiveAndRebuyEligible(state);
+  const { sessionEndMode, totalRounds } = state.definition.roundRules;
+  const hitFixedRoundCap =
+    sessionEndMode === "fixed_rounds" && state.roundNumber >= totalRounds;
+
   if (
-    state.roundNumber >= state.definition.roundRules.totalRounds ||
-    activeRemaining <= 1
+    casino.endAfterCurrentHand ||
+    hitFixedRoundCap ||
+    activeCount + rebuyEligibleCount <= 1
   ) {
     state.phase = "finished";
     state.finishedAt = nowIso;
@@ -298,6 +484,24 @@ function startPokerHand(
   state.drawPile = shuffled.items;
   state.rngState = shuffled.nextState;
 
+  const prevLevelIndex = poker.blindLevelIndex;
+  const blindInfo = resolveBlindLevel(rules, state.roundNumber);
+  poker.blindLevelIndex = blindInfo.levelIndex;
+  poker.currentSmallBlind = blindInfo.smallBlind;
+  poker.currentBigBlind = blindInfo.bigBlind;
+  poker.currentAnte = blindInfo.ante;
+  poker.handsUntilNextBlindLevel = blindInfo.handsUntilNext;
+
+  if (options.rotateDealer && blindInfo.levelIndex > prevLevelIndex) {
+    events.push({
+      type: "blinds_escalated",
+      levelIndex: blindInfo.levelIndex,
+      smallBlind: blindInfo.smallBlind,
+      bigBlind: blindInfo.bigBlind,
+      ante: blindInfo.ante
+    });
+  }
+
   casino.settlement = null;
   poker.communityCards = [];
   poker.revealedHands = {};
@@ -308,7 +512,7 @@ function startPokerHand(
   poker.pots = [];
   poker.potTotal = 0;
   poker.currentBetToMatch = 0;
-  poker.minRaiseDelta = rules.bigBlind;
+  poker.minRaiseDelta = blindInfo.bigBlind;
   poker.lastFullBetToMatch = 0;
   poker.streetIndex = 0;
   poker.streetId = rules.streets[0]!.id;
@@ -318,8 +522,8 @@ function startPokerHand(
     seat.currentBet = 0;
     seat.totalHandContribution = 0;
     seat.hasConfirmedNextHand = false;
-    seat.lastAction = null;
-    seat.isEliminated = seat.chips <= 0;
+    seat.lastAction = seat.hasCashedOut ? "Cashed Out" : null;
+    seat.isEliminated = seat.hasCashedOut || seat.chips <= 0;
   }
   for (const p of state.players) {
     p.hand = [];
@@ -333,6 +537,7 @@ function startPokerHand(
   });
 
   if (activeIndices.length <= 1) {
+    syncPokerScores(state);
     state.phase = "finished";
     state.finishedAt = nowIso;
     return { finished: true };
@@ -372,11 +577,11 @@ function startPokerHand(
   poker.bigBlindPlayerId = bbPlayer.playerId;
 
   // Collect optional antes from every active seat before posting blinds
-  if (rules.ante > 0) {
+  if (blindInfo.ante > 0) {
     for (const idx of activeIndices) {
       const player = state.players[idx]!;
       const seat = getSeat(state, player.playerId);
-      const antePaid = Math.min(seat.chips, rules.ante);
+      const antePaid = Math.min(seat.chips, blindInfo.ante);
       if (antePaid > 0) {
         seat.chips -= antePaid;
         seat.totalHandContribution += antePaid;
@@ -387,7 +592,7 @@ function startPokerHand(
     }
   }
 
-  const postedSb = Math.min(sbSeat.chips, rules.smallBlind);
+  const postedSb = Math.min(sbSeat.chips, blindInfo.smallBlind);
   sbSeat.chips -= postedSb;
   sbSeat.currentBet = postedSb;
   sbSeat.totalHandContribution += postedSb;
@@ -396,7 +601,7 @@ function startPokerHand(
     poker.allInPlayerIds.push(sbPlayer.playerId);
   }
 
-  const postedBb = Math.min(bbSeat.chips, rules.bigBlind);
+  const postedBb = Math.min(bbSeat.chips, blindInfo.bigBlind);
   bbSeat.chips -= postedBb;
   bbSeat.currentBet = postedBb;
   bbSeat.totalHandContribution += postedBb;
@@ -420,9 +625,9 @@ function startPokerHand(
   }
 
   // Keep full bigBlind as the bet to match even when BB is short all-in
-  poker.currentBetToMatch = Math.max(rules.bigBlind, postedSb, postedBb);
+  poker.currentBetToMatch = Math.max(blindInfo.bigBlind, postedSb, postedBb);
   poker.lastFullBetToMatch = poker.currentBetToMatch;
-  poker.minRaiseDelta = rules.bigBlind;
+  poker.minRaiseDelta = blindInfo.bigBlind;
   refreshPots(state);
 
   events.push({
@@ -481,6 +686,11 @@ export function createPokerMatchState(
   }
 ): { state: MatchState; events: EngineEvent[] } {
   const rules = definition.playRules as BettingShowdownPlayRules;
+  const needsBuyInPhase =
+    rules.format === "cash" && rules.buyIn.policy !== "fixed";
+  const scoringMode = definition.roundRules.scoring.mode;
+  const initialBlind = resolveBlindLevel(rules, 1);
+
   const players: PlayerState[] = playersInput.map((input, seatIndex) => ({
     playerId: input.playerId,
     displayName: input.displayName,
@@ -489,14 +699,20 @@ export function createPokerMatchState(
     hand: [],
     hasPassed: false,
     finishedPlacement: null,
-    score: rules.startingChips,
+    score: scoringMode === "net_profit" ? 0 : needsBuyInPhase ? 0 : rules.startingChips,
     roundPlacements: []
   }));
 
   const seats: CasinoSeatState[] = players.map((p) => ({
     playerId: p.playerId,
-    chips: rules.startingChips,
-    startingChips: rules.startingChips,
+    chips: needsBuyInPhase ? 0 : rules.startingChips,
+    startingChips: needsBuyInPhase ? 0 : rules.startingChips,
+    totalBoughtIn: needsBuyInPhase ? 0 : rules.startingChips,
+    rebuysUsed: 0,
+    hasConfirmedBuyIn: !needsBuyInPhase,
+    hasCashedOut: false,
+    cashOutAfterHand: false,
+    eliminatedAtHand: null,
     currentBet: 0,
     totalHandContribution: 0,
     isEliminated: false,
@@ -515,7 +731,7 @@ export function createPokerMatchState(
       : {},
     startedAt: options.startedAt ?? new Date().toISOString(),
     finishedAt: null,
-    phase: "playing",
+    phase: needsBuyInPhase ? "buy_in" : "playing",
     roundNumber: 1,
     turnNumber: 0,
     roundTurnNumber: 0,
@@ -543,6 +759,7 @@ export function createPokerMatchState(
       mode: "betting_showdown",
       seats,
       settlement: null,
+      endAfterCurrentHand: false,
       poker: {
         dealerButtonIndex: 0,
         smallBlindPlayerId: null,
@@ -554,13 +771,18 @@ export function createPokerMatchState(
         potTotal: 0,
         pots: [],
         currentBetToMatch: 0,
-        minRaiseDelta: rules.bigBlind,
+        minRaiseDelta: initialBlind.bigBlind,
         lastFullBetToMatch: 0,
         lastAggressorPlayerId: null,
         actedPlayerIdsThisStreet: [],
         foldedPlayerIds: [],
         allInPlayerIds: [],
-        revealedHands: {}
+        revealedHands: {},
+        blindLevelIndex: initialBlind.levelIndex,
+        currentSmallBlind: initialBlind.smallBlind,
+        currentBigBlind: initialBlind.bigBlind,
+        currentAnte: initialBlind.ante,
+        handsUntilNextBlindLevel: initialBlind.handsUntilNext
       }
     },
     rngState: normalizeSeed(options.seed)
@@ -575,10 +797,14 @@ export function createPokerMatchState(
     }
   ];
 
-  const started = startPokerHand(state, events, state.startedAt, { rotateDealer: false });
-  if (started.finished) {
-    const matchResult = buildMatchResult(state);
-    events.push({ type: "match_ended", matchResult });
+  if (!needsBuyInPhase) {
+    const started = startPokerHand(state, events, state.startedAt, {
+      rotateDealer: false
+    });
+    if (started.finished) {
+      const matchResult = buildMatchResult(state);
+      events.push({ type: "match_ended", matchResult });
+    }
   }
   return { state, events };
 }
@@ -607,7 +833,129 @@ export function validatePokerIntent(
     };
   }
 
+  if (intent.type === "end_session") {
+    return { valid: true };
+  }
+
+  if (intent.type === "cash_out") {
+    if (
+      rules.format !== "cash" &&
+      state.definition.roundRules.sessionEndMode !== "unlimited"
+    ) {
+      return {
+        valid: false,
+        code: "CASH_OUT_NOT_ALLOWED",
+        message: "Cash out is only available in Cash Games"
+      };
+    }
+    if (seat.hasCashedOut) {
+      return {
+        valid: false,
+        code: "ALREADY_CASHED_OUT",
+        message: "You have already cashed out"
+      };
+    }
+    if (state.phase === "playing" && seat.cashOutAfterHand) {
+      return {
+        valid: false,
+        code: "CASH_OUT_ALREADY_SCHEDULED",
+        message: "Already scheduled to cash out after this hand"
+      };
+    }
+    if (state.phase !== "hand_settlement" && state.phase !== "playing") {
+      return {
+        valid: false,
+        code: "INVALID_INTENT_FOR_PHASE",
+        message: "Cannot cash out during this phase"
+      };
+    }
+    return { valid: true };
+  }
+
+  if (state.phase === "buy_in") {
+    if (intent.type !== "buy_in") {
+      return {
+        valid: false,
+        code: "BUY_IN_REQUIRED",
+        message: "Confirm your buy-in stack to start the game"
+      };
+    }
+    if (seat.hasConfirmedBuyIn) {
+      return {
+        valid: false,
+        code: "ALREADY_BOUGHT_IN",
+        message: "Buy-in already confirmed"
+      };
+    }
+    const bounds = computePokerBuyInBounds(state, intent.playerId);
+    if (
+      !Number.isInteger(intent.amount) ||
+      intent.amount < bounds.min ||
+      intent.amount > bounds.max
+    ) {
+      return {
+        valid: false,
+        code: "INVALID_BUY_IN_AMOUNT",
+        message: `Buy-in must be between ${bounds.min} and ${bounds.max} chips`
+      };
+    }
+    return { valid: true };
+  }
+
   if (state.phase === "hand_settlement") {
+    if (intent.type === "rebuy") {
+      if (seat.hasCashedOut) {
+        return {
+          valid: false,
+          code: "ALREADY_CASHED_OUT",
+          message: "Cashed-out players cannot rebuy"
+        };
+      }
+      const bounds = computePokerBuyInBounds(state, intent.playerId);
+      if (seat.chips <= 0) {
+        if (!bounds.canRebuy) {
+          return {
+            valid: false,
+            code: "REBUY_NOT_ALLOWED",
+            message: "Rebuys are not available right now"
+          };
+        }
+        const amount =
+          intent.amount ??
+          Math.min(bounds.max, Math.max(bounds.min, rules.startingChips));
+        if (
+          !Number.isInteger(amount) ||
+          amount < bounds.min ||
+          amount > bounds.max
+        ) {
+          return {
+            valid: false,
+            code: "INVALID_REBUY_AMOUNT",
+            message: `Rebuy must be between ${bounds.min} and ${bounds.max} chips`
+          };
+        }
+        return { valid: true };
+      }
+
+      if (!bounds.canTopUp) {
+        return {
+          valid: false,
+          code: "TOP_UP_NOT_ALLOWED",
+          message: "Top-up is not available for your current stack"
+        };
+      }
+      const maxAdd = bounds.max - seat.chips;
+      const amount = intent.amount ?? maxAdd;
+      if (!Number.isInteger(amount) || amount < 1 || amount > maxAdd) {
+        return {
+          valid: false,
+          code: "INVALID_TOP_UP_AMOUNT",
+          message: `Top-up must be between 1 and ${maxAdd} chips`
+        };
+      }
+      return { valid: true };
+    }
+
     if (intent.type !== "next_hand") {
       return {
         valid: false,
@@ -669,8 +1017,9 @@ export function validatePokerIntent(
     poker.lastFullBetToMatch > 0 &&
     poker.actedPlayerIdsThisStreet.includes(intent.playerId) &&
     poker.currentBetToMatch > poker.lastFullBetToMatch;
+  const activeBigBlind = poker.currentBigBlind || rules.bigBlind;
   const minRaiseTarget =
-    poker.currentBetToMatch + Math.max(rules.bigBlind, poker.minRaiseDelta);
+    poker.currentBetToMatch + Math.max(activeBigBlind, poker.minRaiseDelta);
 
   switch (intent.action) {
     case "fold":
@@ -723,7 +1072,7 @@ export function validatePokerIntent(
           message: `Maximum bet is ${maxTotalBet} chips`
         };
       }
-      const minBet = Math.min(rules.bigBlind, maxTotalBet);
+      const minBet = Math.min(activeBigBlind, maxTotalBet);
       if (amount < minBet) {
         return {
           valid: false,
@@ -819,12 +1168,139 @@ export function applyPokerIntent(
 
   next.turnNumber += 1;
 
+  if (intent.type === "end_session") {
+    if (next.phase === "buy_in" || next.phase === "hand_settlement") {
+      syncPokerScores(next);
+      next.phase = "finished";
+      next.finishedAt = nowIso;
+      const matchResult = buildMatchResult(next);
+      events.push({ type: "match_ended", matchResult });
+      return { ok: true, state: next, events, matchResult };
+    }
+    casino.endAfterCurrentHand = true;
+    events.push({
+      type: "session_end_scheduled",
+      requestedByPlayerId: intent.playerId
+    });
+    return { ok: true, state: next, events };
+  }
+
+  if (intent.type === "buy_in") {
+    seat.chips = intent.amount;
+    seat.startingChips = intent.amount;
+    seat.totalBoughtIn = intent.amount;
+    seat.hasConfirmedBuyIn = true;
+    seat.lastAction = `Buy-In ${intent.amount}`;
+    events.push({
+      type: "player_bought_in",
+      playerId: intent.playerId,
+      amount: intent.amount
+    });
+    syncPokerScores(next);
+
+    const allBoughtIn = casino.seats.every((s) => s.hasConfirmedBuyIn);
+    if (allBoughtIn) {
+      const started = startPokerHand(next, events, nowIso, {
+        rotateDealer: false
+      });
+      if (started.finished) {
+        const matchResult = buildMatchResult(next);
+        events.push({ type: "match_ended", matchResult });
+        return { ok: true, state: next, events, matchResult };
+      }
+    }
+    return { ok: true, state: next, events };
+  }
+
+  if (intent.type === "rebuy") {
+    const bounds = computePokerBuyInBounds(next, intent.playerId);
+    const isTopUp = seat.chips > 0;
+    const amount = isTopUp
+      ? (intent.amount ?? bounds.max - seat.chips)
+      : (intent.amount ??
+        Math.min(bounds.max, Math.max(bounds.min, rules.startingChips)));
+
+    seat.chips += amount;
+    seat.totalBoughtIn += amount;
+    seat.rebuysUsed += 1;
+    seat.isEliminated = false;
+    seat.eliminatedAtHand = null;
+    seat.hasConfirmedNextHand = false;
+    seat.lastAction = isTopUp ? `Top-Up +${amount}` : `Rebuy ${amount}`;
+    syncPokerScores(next);
+
+    events.push({
+      type: "player_rebought",
+      playerId: intent.playerId,
+      amount,
+      isTopUp
+    });
+    return { ok: true, state: next, events };
+  }
+
+  if (intent.type === "cash_out") {
+    if (next.phase === "playing") {
+      seat.cashOutAfterHand = true;
+      seat.lastAction = "Cash Out Pending";
+      return { ok: true, state: next, events };
+    }
+
+    seat.hasCashedOut = true;
+    seat.cashOutAfterHand = false;
+    seat.isEliminated = true;
+    seat.eliminatedAtHand = seat.eliminatedAtHand ?? next.roundNumber;
+    seat.lastAction = "Cashed Out";
+    syncPokerScores(next);
+
+    events.push({
+      type: "player_cashed_out",
+      playerId: intent.playerId,
+      chips: seat.chips,
+      netProfit: seat.chips - seat.totalBoughtIn
+    });
+
+    const { activeCount, rebuyEligibleCount } = countActiveAndRebuyEligible(next);
+    if (activeCount + rebuyEligibleCount <= 1) {
+      next.phase = "finished";
+      next.finishedAt = nowIso;
+      const matchResult = buildMatchResult(next);
+      events.push({ type: "match_ended", matchResult });
+      return { ok: true, state: next, events, matchResult };
+    }
+
+    const allConfirmed = casino.seats.every(
+      (s) => s.isEliminated || s.hasConfirmedNextHand
+    );
+    if (allConfirmed && activeCount >= 2) {
+      next.roundNumber += 1;
+      next.roundTurnNumber = 0;
+      const started = startPokerHand(next, events, nowIso, {
+        rotateDealer: true
+      });
+      if (started.finished) {
+        const matchResult = buildMatchResult(next);
+        events.push({ type: "match_ended", matchResult });
+        return { ok: true, state: next, events, matchResult };
+      }
+    }
+    return { ok: true, state: next, events };
+  }
+
   if (intent.type === "next_hand") {
     seat.hasConfirmedNextHand = true;
     const allConfirmed = casino.seats.every(
       (s) => s.isEliminated || s.hasConfirmedNextHand
     );
     if (allConfirmed) {
+      const { activeCount } = countActiveAndRebuyEligible(next);
+      if (activeCount <= 1) {
+        syncPokerScores(next);
+        next.phase = "finished";
+        next.finishedAt = nowIso;
+        const matchResult = buildMatchResult(next);
+        events.push({ type: "match_ended", matchResult });
+        return { ok: true, state: next, events, matchResult };
+      }
       next.roundNumber += 1;
       next.roundTurnNumber = 0;
       const started = startPokerHand(next, events, nowIso, {
@@ -843,7 +1319,8 @@ export function applyPokerIntent(
   next.roundTurnNumber += 1;
   const oldBetToMatch = poker.currentBetToMatch;
   const toCall = Math.max(0, oldBetToMatch - seat.currentBet);
-  const requiredMinRaise = Math.max(rules.bigBlind, poker.minRaiseDelta);
+  const activeBigBlind = poker.currentBigBlind || rules.bigBlind;
+  const requiredMinRaise = Math.max(activeBigBlind, poker.minRaiseDelta);
   let committedAmount = 0;
 
   if (pkIntent.action === "fold") {
@@ -962,7 +1439,7 @@ export function applyPokerIntent(
       }
     }
     poker.currentBetToMatch = 0;
-    poker.minRaiseDelta = rules.bigBlind;
+    poker.minRaiseDelta = activeBigBlind;
     poker.lastFullBetToMatch = 0;
     poker.actedPlayerIdsThisStreet = [];
 

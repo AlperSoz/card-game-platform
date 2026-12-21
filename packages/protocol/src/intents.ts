@@ -32,6 +32,20 @@ export const ClientGameIntentSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("next_hand")
+  }),
+  z.object({
+    type: z.literal("buy_in"),
+    amount: z.number().int().min(1).max(10_000_000)
+  }),
+  z.object({
+    type: z.literal("rebuy"),
+    amount: z.number().int().min(1).max(10_000_000).optional()
+  }),
+  z.object({
+    type: z.literal("cash_out")
+  }),
+  z.object({
+    type: z.literal("end_session")
   })
 ]);
 

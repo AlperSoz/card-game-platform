@@ -58,7 +58,8 @@ export function buildDeckInstances(definition: GameDefinition): CardInstance[] {
           suit: template.suit,
           color: template.color,
           effects: template.effects.map((e) => ({ ...e })),
-          tags: [...template.tags]
+          tags: [...template.tags],
+          ...(template.artIcon !== undefined ? { artIcon: template.artIcon } : {})
         });
       }
     }

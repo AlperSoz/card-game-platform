@@ -217,7 +217,11 @@ export function createDefaultPlayRules(
       maxHandsPerSeat: 2,
       splitMatchingRule: "same_value",
       dealerPeeksForBlackjack: true,
-      reshuffleThresholdRatio: 0.25
+      reshuffleThresholdRatio: 0.25,
+      rebuy: {
+        enabled: false,
+        maxRebuys: 0
+      }
     };
   }
 
@@ -238,7 +242,19 @@ export function createDefaultPlayRules(
       bettingStructure: "no_limit",
       handEvaluator: "poker_best_five",
       minRaiseMode: "last_raise_or_bb",
-      headsUpDealerPostsSmallBlind: true
+      headsUpDealerPostsSmallBlind: true,
+      format: "cash",
+      buyIn: {
+        policy: "fixed"
+      },
+      rebuy: {
+        enabled: false,
+        maxRebuys: 0,
+        allowTopUp: false
+      },
+      blindSchedule: [],
+      handsPerBlindLevel: 0,
+      antesStartLevel: 0
     };
   }
 
@@ -381,6 +397,7 @@ export function createScratchGameDefinition(
     playRules: createDefaultPlayRules("climb_combo"),
     roundRules: {
       totalRounds: 3,
+      sessionEndMode: "fixed_rounds",
       endCondition: "until_one_remains",
       betweenRoundsExchange: {
         enabled: false,

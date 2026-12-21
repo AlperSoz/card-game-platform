@@ -229,7 +229,7 @@ export function CasinoFloorView() {
             Casino Floor
           </h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            Take a quick seat against AI bots and the Dealer, or host a private table with custom blinds and chip stacks.
+            Take a quick seat against AI bots and the Dealer, or host Cash Games &amp; Tournaments with custom blinds, stack matching, rebuys, and session length.
           </p>
         </div>
 

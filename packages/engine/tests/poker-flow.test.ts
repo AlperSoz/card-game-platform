@@ -124,7 +124,7 @@ describe("Texas Hold'em Poker engine (betting_showdown mode)", () => {
 
   it("simulates a complete 4-player Texas Hold'em match with Casual & Standard bots", () => {
     const def = applyHouseRules(TEXAS_HOLDEM_PRESET, {
-      handsPerSession: 5,
+      cashSessionLength: "10",
       blinds: "25/50"
     }).definition;
 
@@ -162,7 +162,10 @@ describe("Texas Hold'em Poker engine (betting_showdown mode)", () => {
 
     expect(state.phase).toBe("finished");
     expect(finalResult).toBeDefined();
-    const totalChips = finalResult!.placements.reduce((s, p) => s + p.score, 0);
-    expect(totalChips).toBe(4000); // Chip conservation invariant!
+    const totalNet = finalResult!.placements.reduce((s, p) => s + p.score, 0);
+    expect(totalNet).toBe(0); // Net profit conservation invariant!
+    const totalChips = state.casino!.seats.reduce((s, seat) => s + seat.chips, 0);
+    const totalBoughtIn = state.casino!.seats.reduce((s, seat) => s + seat.totalBoughtIn, 0);
+    expect(totalChips).toBe(totalBoughtIn); // Chip conservation invariant!
   });
 });

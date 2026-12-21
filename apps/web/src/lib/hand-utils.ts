@@ -460,6 +460,33 @@ export function formatActivityLogEntry(
         text: `Hand ${event.handNumber}: ${event.headline}`,
         tone: "settlement"
       };
+    case "player_bought_in":
+      return {
+        text: `${nameOf(event.playerId)} bought in for ${event.amount} chips`,
+        tone: "bet"
+      };
+    case "player_rebought":
+      return {
+        text: event.isTopUp
+          ? `${nameOf(event.playerId)} topped up +${event.amount} chips`
+          : `${nameOf(event.playerId)} rebought for ${event.amount} chips`,
+        tone: "bet"
+      };
+    case "player_cashed_out":
+      return {
+        text: `${nameOf(event.playerId)} cashed out with ${event.chips} chips (${event.netProfit >= 0 ? "+" : ""}${event.netProfit})`,
+        tone: "settlement"
+      };
+    case "blinds_escalated":
+      return {
+        text: `Blinds up! Level ${event.levelIndex + 1}: ${event.smallBlind}/${event.bigBlind}${event.ante > 0 ? ` (Ante ${event.ante})` : ""}`,
+        tone: "system"
+      };
+    case "session_end_scheduled":
+      return {
+        text: `${nameOf(event.requestedByPlayerId)} scheduled session to end after this hand`,
+        tone: "system"
+      };
     case "match_ended": {
       const winner = event.matchResult.placements[0];
       return {

@@ -254,7 +254,7 @@ describe("Phase 11 — Moderation, Favorites Migration & Poker Auto-Advance", ()
       visibility: "private",
       botCount: 1,
       botDifficulty: "standard",
-      houseRuleOverrides: { handsPerSession: 5, blinds: "10/20" }
+      houseRuleOverrides: { cashSessionLength: "10", blinds: "10/20" }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;

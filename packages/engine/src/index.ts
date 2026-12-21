@@ -1,7 +1,10 @@
 export {
   BettingShowdownPlayRulesSchema,
   BettingShowdownStreetSchema,
+  BlackjackRebuyRulesSchema,
   BlackjackTablePlayRulesSchema,
+  BlindLevelSchema,
+  CardArtIconSchema,
   CardEffectSchema,
   CardTemplateSchema,
   ClimbComboPlayRulesSchema,
@@ -14,8 +17,12 @@ export {
   HouseRuleDefinitionSchema,
   HouseRulePatchSchema,
   HouseRuleValueSchema,
+  HouseRuleVisibleWhenSchema,
   MatchTopPlayRulesSchema,
   PlayRulesSchema,
+  PokerBuyInPolicySchema,
+  PokerBuyInRulesSchema,
+  PokerRebuyRulesSchema,
   PresetCategorySchema,
   StraightRulesSchema,
   TeamRoundEndConditionSchema,
@@ -25,7 +32,10 @@ export {
   validateGameDefinition,
   type BettingShowdownPlayRules,
   type BettingShowdownStreet,
+  type BlackjackRebuyRules,
   type BlackjackTablePlayRules,
+  type BlindLevel,
+  type CardArtIcon,
   type CardEffect,
   type CardTemplate,
   type ClimbComboPlayRules,
@@ -37,8 +47,12 @@ export {
   type HouseRuleDefinition,
   type HouseRulePatch,
   type HouseRuleValue,
+  type HouseRuleVisibleWhen,
   type MatchTopPlayRules,
   type PlayRules,
+  type PokerBuyInPolicy,
+  type PokerBuyInRules,
+  type PokerRebuyRules,
   type PresetCategory,
   type StraightRules,
   type TeamRoundEndCondition,
@@ -70,6 +84,7 @@ export type {
   PlayerSettlementEntry,
   PlayerState,
   PlayerViewState,
+  PokerBuyInBounds,
   PokerHandEvaluation,
   PokerMatchState,
   PokerViewState,
@@ -91,7 +106,7 @@ export {
   extractEffects,
   topCardsFormFourOfRank
 } from "./effects.js";
-export { applyHouseRules } from "./house-rules.js";
+export { applyHouseRules, isHouseRuleVisible } from "./house-rules.js";
 export {
   buildMatchResult,
   MatchPlacementSchema,
@@ -123,13 +138,18 @@ export {
   getPokerRankValue
 } from "./poker-evaluator.js";
 export { calculateSidePots, distributeSidePots } from "./side-pots.js";
+export { computePokerBuyInBounds } from "./poker-engine.js";
 export { MURLAN_PRESET } from "./presets/murlan.js";
 export { COLOR_RUSH_PRESET } from "./presets/color-rush.js";
+export { CRAZY_EIGHTS_PRESET } from "./presets/crazy-eights.js";
+export { PRESIDENT_PRESET } from "./presets/president.js";
 export { BLACKJACK_PRESET } from "./presets/blackjack.js";
 export { TEXAS_HOLDEM_PRESET } from "./presets/texas-holdem.js";
 
 import { MURLAN_PRESET } from "./presets/murlan.js";
 import { COLOR_RUSH_PRESET } from "./presets/color-rush.js";
+import { CRAZY_EIGHTS_PRESET } from "./presets/crazy-eights.js";
+import { PRESIDENT_PRESET } from "./presets/president.js";
 import { BLACKJACK_PRESET } from "./presets/blackjack.js";
 import { TEXAS_HOLDEM_PRESET } from "./presets/texas-holdem.js";
 import type { GameDefinition } from "./schema.js";
@@ -137,6 +157,8 @@ import type { GameDefinition } from "./schema.js";
 export const BUILTIN_PRESETS: Record<string, GameDefinition> = {
   [MURLAN_PRESET.meta.id]: MURLAN_PRESET,
   [COLOR_RUSH_PRESET.meta.id]: COLOR_RUSH_PRESET,
+  [CRAZY_EIGHTS_PRESET.meta.id]: CRAZY_EIGHTS_PRESET,
+  [PRESIDENT_PRESET.meta.id]: PRESIDENT_PRESET,
   [BLACKJACK_PRESET.meta.id]: BLACKJACK_PRESET,
   [TEXAS_HOLDEM_PRESET.meta.id]: TEXAS_HOLDEM_PRESET
 };

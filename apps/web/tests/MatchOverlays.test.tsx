@@ -17,6 +17,8 @@ function makeExchangeState(
     phase: "card_exchange",
     roundNumber: 2,
     totalRounds: 3,
+    sessionEndMode: "fixed_rounds",
+    scoringMode: "placement_points",
     turnNumber: 0,
     roundTurnNumber: 0,
     viewerPlayerId,

@@ -159,6 +159,7 @@ describe("chooseBotIntent (100% data-driven AI bot engine)", () => {
       },
       roundRules: {
         totalRounds: 1,
+        sessionEndMode: "fixed_rounds",
         endCondition: "single_winner",
         betweenRoundsExchange: { enabled: false, tiers: [] },
         scoring: { mode: "placement_points" }

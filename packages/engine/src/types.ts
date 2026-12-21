@@ -1,8 +1,10 @@
 import type {
+  CardArtIcon,
   CardEffect,
   ComboKind,
   GameDefinition,
-  HouseRuleValue
+  HouseRuleValue,
+  PokerBuyInPolicy
 } from "./schema.js";
 import type { MatchResult } from "./match-result.js";
 
@@ -16,6 +18,7 @@ export interface CardInstance {
   color: string | null;
   effects: CardEffect[];
   tags: string[];
+  artIcon?: CardArtIcon | undefined;
 }
 
 export interface PlayerInput {
@@ -80,6 +83,7 @@ export interface PendingExchange {
 export type MatchPhase =
   | "playing"
   | "card_exchange"
+  | "buy_in"
   | "betting"
   | "hand_settlement"
   | "finished";
@@ -121,6 +125,12 @@ export interface CasinoSeatState {
   playerId: string;
   chips: number;
   startingChips: number;
+  totalBoughtIn: number;
+  rebuysUsed: number;
+  hasConfirmedBuyIn: boolean;
+  hasCashedOut: boolean;
+  cashOutAfterHand: boolean;
+  eliminatedAtHand: number | null;
   currentBet: number;
   totalHandContribution: number;
   isEliminated: boolean;
@@ -172,6 +182,17 @@ export interface BlackjackViewState {
   shoeTotal: number;
   minBet: number;
   maxBet: number;
+  startingChips: number;
+  rebuyEnabled: boolean;
+  maxRebuys: number;
+}
+
+export interface PokerBuyInBounds {
+  min: number;
+  max: number;
+  canRebuy: boolean;
+  canTopUp: boolean;
+  rebuysRemaining: number | null;
 }
 
 export interface RevealedPokerHand {
@@ -197,17 +218,31 @@ export interface PokerMatchState {
   foldedPlayerIds: string[];
   allInPlayerIds: string[];
   revealedHands: Record<string, RevealedPokerHand>;
+  blindLevelIndex: number;
+  currentSmallBlind: number;
+  currentBigBlind: number;
+  currentAnte: number;
+  handsUntilNextBlindLevel: number | null;
 }
 
 export interface PokerViewState extends PokerMatchState {
   smallBlind: number;
   bigBlind: number;
+  format: "cash" | "tournament";
+  buyInPolicy: PokerBuyInPolicy;
+  startingChips: number;
+  rebuyEnabled: boolean;
+  maxRebuys: number;
+  allowTopUp: boolean;
+  maxRebuyLevel: number | null;
+  buyInBoundsByPlayer: Record<string, PokerBuyInBounds>;
 }
 
 export interface CasinoMatchState {
   mode: "blackjack_table" | "betting_showdown";
   seats: CasinoSeatState[];
   settlement: HandSettlementSummary | null;
+  endAfterCurrentHand: boolean;
   blackjack?: BlackjackMatchState;
   poker?: PokerMatchState;
 }
@@ -216,6 +251,7 @@ export interface CasinoViewState {
   mode: "blackjack_table" | "betting_showdown";
   seats: CasinoSeatState[];
   settlement: HandSettlementSummary | null;
+  endAfterCurrentHand: boolean;
   blackjack?: BlackjackViewState;
   poker?: PokerViewState;
 }
@@ -291,6 +327,24 @@ export type PlayerIntent =
     }
   | {
       type: "next_hand";
+      playerId: string;
+    }
+  | {
+      type: "buy_in";
+      playerId: string;
+      amount: number;
+    }
+  | {
+      type: "rebuy";
+      playerId: string;
+      amount?: number;
+    }
+  | {
+      type: "cash_out";
+      playerId: string;
+    }
+  | {
+      type: "end_session";
       playerId: string;
     };
 
@@ -417,6 +471,34 @@ export type EngineEvent =
       headline: string;
     }
   | {
+      type: "player_bought_in";
+      playerId: string;
+      amount: number;
+    }
+  | {
+      type: "player_rebought";
+      playerId: string;
+      amount: number;
+      isTopUp: boolean;
+    }
+  | {
+      type: "player_cashed_out";
+      playerId: string;
+      chips: number;
+      netProfit: number;
+    }
+  | {
+      type: "blinds_escalated";
+      levelIndex: number;
+      smallBlind: number;
+      bigBlind: number;
+      ante: number;
+    }
+  | {
+      type: "session_end_scheduled";
+      requestedByPlayerId: string;
+    }
+  | {
       type: "match_ended";
       matchResult: MatchResult;
     };
@@ -465,6 +547,8 @@ export interface PlayerViewState {
   phase: MatchPhase;
   roundNumber: number;
   totalRounds: number;
+  sessionEndMode: "fixed_rounds" | "unlimited" | "elimination";
+  scoringMode: "placement_points" | "hand_penalty_sum" | "wins_only" | "chip_stack" | "net_profit";
   turnNumber: number;
   roundTurnNumber: number;
   viewerPlayerId: string;

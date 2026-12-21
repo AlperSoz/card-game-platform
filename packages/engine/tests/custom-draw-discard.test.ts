@@ -48,7 +48,7 @@ describe("Custom draw-discard game preset (Color Rush) on shared engine", () => 
     expect(state.players.map((p) => p.hand.length)).toEqual([7, 7, 7]);
     expect(state.playPile.length).toBe(1);
     expect(state.activeColor).not.toBeNull();
-    expect(state.drawPile.length).toBe(104 - 21 - 1);
+    expect(state.drawPile.length).toBe(108 - 21 - 1);
   });
 
   it("handles skip_next, reverse_direction (2P skip & 3P flip), stackable +2, wild declaration, reshuffle, and win", () => {

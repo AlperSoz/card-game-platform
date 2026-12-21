@@ -98,7 +98,7 @@ describe("Casino Socket.IO integration (Blackjack & Texas Hold'em)", () => {
       visibility: "public",
       botCount: 2,
       botDifficulty: "standard",
-      houseRuleOverrides: { handsPerSession: 5, blinds: "10/20" }
+      houseRuleOverrides: { cashSessionLength: "10", blinds: "10/20" }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -151,6 +151,6 @@ describe("Casino Socket.IO integration (Blackjack & Texas Hold'em)", () => {
     expect(ended.matchResult.presetId).toBe("texas_holdem");
     expect(ended.matchResult.placements).toHaveLength(3);
     const sumChips = ended.matchResult.placements.reduce((sum, p) => sum + p.score, 0);
-    expect(sumChips).toBe(3000);
+    expect(sumChips).toBe(0);
   });
 });

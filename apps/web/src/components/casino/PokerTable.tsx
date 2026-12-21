@@ -79,6 +79,14 @@ export function PokerTable({
     : 20;
 
   const [betTarget, setBetTarget] = useState<number>(minBetOrRaise);
+  const [buyInInput, setBuyInInput] = useState<number>(
+    poker?.startingChips ?? 1000
+  );
+  const [rebuyInput, setRebuyInput] = useState<number>(
+    poker?.startingChips ?? 1000
+  );
+  const [topUpOpen, setTopUpOpen] = useState<boolean>(false);
+  const [topUpInput, setTopUpInput] = useState<number>(0);
 
   // Dramatic all-in community card runout staging
   const [visibleCommunityCount, setVisibleCommunityCount] = useState<number>(
@@ -128,6 +136,33 @@ export function PokerTable({
   useEffect(() => {
     setBetTarget(minBetOrRaise);
   }, [minBetOrRaise, state.turnNumber]);
+
+  const viewerBounds = poker?.buyInBoundsByPlayer[state.viewerPlayerId];
+  useEffect(() => {
+    if (!poker || !viewerBounds) return;
+    if (state.phase === "buy_in") {
+      setBuyInInput(
+        Math.min(
+          viewerBounds.max,
+          Math.max(viewerBounds.min, poker.startingChips)
+        )
+      );
+    } else if (state.phase === "hand_settlement") {
+      if (viewerBounds.canRebuy) {
+        setRebuyInput(
+          Math.min(
+            viewerBounds.max,
+            Math.max(viewerBounds.min, poker.startingChips)
+          )
+        );
+      }
+      if (viewerBounds.canTopUp && viewerSeat) {
+        setTopUpInput(Math.max(1, viewerBounds.max - viewerSeat.chips));
+      } else {
+        setTopUpOpen(false);
+      }
+    }
+  }, [state.phase, state.roundNumber, poker?.startingChips, viewerBounds, viewerSeat]);
 
   const opponents = useMemo(
     () => state.players.filter((p) => p.playerId !== state.viewerPlayerId),
@@ -414,6 +449,40 @@ export function PokerTable({
   const dealerPlayerId =
     state.players[poker.dealerButtonIndex]?.playerId ?? null;
 
+  const winningCardIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (
+      state.phase !== "hand_settlement" ||
+      !showdownReady ||
+      !casino.settlement?.potBreakdown
+    ) {
+      return ids;
+    }
+    for (const pot of casino.settlement.potBreakdown) {
+      for (const winnerId of pot.winnerIds) {
+        const rev = poker.revealedHands[winnerId];
+        if (rev) {
+          for (const cid of rev.evaluation.bestFiveCardIds) {
+            ids.add(cid);
+          }
+        }
+      }
+    }
+    return ids;
+  }, [state.phase, showdownReady, casino.settlement, poker.revealedHands]);
+  const hasShowdownHighlight = winningCardIds.size > 0;
+
+  const buyInPolicyLabel =
+    poker.buyInPolicy === "match_leader"
+      ? "Match Chip Leader"
+      : poker.buyInPolicy === "match_second_highest"
+        ? "Match 2nd Highest"
+        : poker.buyInPolicy === "match_average"
+          ? "Match Table Average"
+          : poker.buyInPolicy === "range"
+            ? "Buy-In Range"
+            : "Fixed Buy-In";
+
   const viewerSettlement = casino.settlement?.entries.find(
     (e) => e.playerId === state.viewerPlayerId
   );
@@ -505,9 +574,27 @@ export function PokerTable({
           {revealed ? (
             <div className="flex items-center gap-1.5">
               <div className="flex -space-x-3">
-                {revealed.cards.map((card) => (
-                  <PlayingCard key={card.instanceId} card={card} size="sm" />
-                ))}
+                {revealed.cards.map((card) => {
+                  const isWinCard = winningCardIds.has(card.instanceId);
+                  return (
+                    <div
+                      key={card.instanceId}
+                      className={`transition-all duration-300 ${
+                        hasShowdownHighlight
+                          ? isWinCard
+                            ? "z-10 -translate-y-1 drop-shadow-[0_0_12px_rgba(229,184,105,0.65)]"
+                            : "opacity-45"
+                          : ""
+                      }`}
+                    >
+                      <PlayingCard
+                        card={card}
+                        size="sm"
+                        highlighted={isWinCard}
+                      />
+                    </div>
+                  );
+                })}
               </div>
               {showdownReady && (
                 <span className="text-[10px] font-semibold leading-tight text-[var(--accent-hover)]">
@@ -628,8 +715,20 @@ export function PokerTable({
 
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              {streetBadgeText}
+              {state.phase === "buy_in" ? "Buy-In" : streetBadgeText}
             </span>
+
+            <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/65 px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+              {poker.format === "tournament"
+                ? `Lvl ${poker.blindLevelIndex + 1} · ${poker.currentSmallBlind}/${poker.currentBigBlind}${poker.currentAnte > 0 ? ` (${poker.currentAnte})` : ""}${poker.handsUntilNextBlindLevel !== null ? ` · ↑${poker.handsUntilNextBlindLevel}h` : ""}`
+                : `Cash · ${poker.currentSmallBlind}/${poker.currentBigBlind}`}
+            </span>
+
+            {casino.endAfterCurrentHand && (
+              <span className="rounded-full border border-[var(--status-danger)]/50 bg-[var(--status-danger)]/18 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#FCA5A5]">
+                Ending After Hand
+              </span>
+            )}
 
             {isRunoutActive && (
               <span className="inline-flex animate-pulse items-center gap-1 rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)]/20 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest text-[var(--status-danger)]">
@@ -688,9 +787,19 @@ export function PokerTable({
                   initial={{ opacity: 0, scale: 0.8, y: -14 }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
                   transition={{ delay: idx >= 3 ? 0 : idx * 0.05 }}
-                  className="shrink-0"
+                  className={`shrink-0 transition-all duration-300 ${
+                    hasShowdownHighlight
+                      ? winningCardIds.has(card.instanceId)
+                        ? "z-10 -translate-y-1.5 drop-shadow-[0_0_14px_rgba(229,184,105,0.7)]"
+                        : "opacity-45"
+                      : ""
+                  }`}
                 >
-                  <PlayingCard card={card} size="md" />
+                  <PlayingCard
+                    card={card}
+                    size="md"
+                    highlighted={winningCardIds.has(card.instanceId)}
+                  />
                 </motion.div>
               );
             })}
@@ -763,15 +872,29 @@ export function PokerTable({
           <div className="flex flex-wrap items-center justify-center gap-4">
             <div className="flex items-center gap-2">
               {state.viewerHand.length > 0 ? (
-                state.viewerHand.map((card) => (
-                  <motion.div
-                    key={card.instanceId}
-                    initial={{ opacity: 0, y: 14 }}
-                    animate={{ opacity: 1, y: 0 }}
-                  >
-                    <PlayingCard card={card} size="lg" />
-                  </motion.div>
-                ))
+                state.viewerHand.map((card) => {
+                  const isWinCard = winningCardIds.has(card.instanceId);
+                  return (
+                    <motion.div
+                      key={card.instanceId}
+                      initial={{ opacity: 0, y: 14 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className={`transition-all duration-300 ${
+                        hasShowdownHighlight
+                          ? isWinCard
+                            ? "z-10 -translate-y-1.5 drop-shadow-[0_0_16px_rgba(229,184,105,0.75)]"
+                            : "opacity-50"
+                          : ""
+                      }`}
+                    >
+                      <PlayingCard
+                        card={card}
+                        size="lg"
+                        highlighted={isWinCard}
+                      />
+                    </motion.div>
+                  );
+                })
               ) : (
                 <div className="rounded-xl border border-dashed border-[var(--border-subtle)] px-6 py-4 text-xs text-[var(--text-muted)]">
                   {viewerSeat?.isEliminated ? "Eliminated" : "Sitting out"}
@@ -824,34 +947,284 @@ export function PokerTable({
 
           {/* Action / Betting Bar */}
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 p-3 shadow-xl sm:p-3.5">
-            {state.phase === "hand_settlement" ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-[var(--text-muted)]">
-                  {isRunoutActive
-                    ? "Running out the community board…"
-                    : waitingForNextHand
-                      ? "Confirmed — dealing next hand…"
-                      : "Next hand dealing automatically… · Open Log for full hand review"}
-                </span>
-                <button
-                  type="button"
-                  disabled={
-                    isSubmitting ||
-                    waitingForNextHand ||
-                    (viewerSeat?.isEliminated ?? false)
-                  }
-                  onClick={() => void onSubmitIntent({ type: "next_hand" })}
-                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/14 px-4 py-2 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)] disabled:opacity-45"
-                >
-                  <span>Deal Now</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                  <kbd
-                    aria-hidden="true"
-                    className="hidden rounded border border-current/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
-                  >
-                    ↵
-                  </kbd>
-                </button>
+            {state.phase === "buy_in" && viewerBounds ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/14 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                      {buyInPolicyLabel}
+                    </span>
+                    <span className="font-mono text-xs text-[var(--text-muted)]">
+                      Min {formatChips(viewerBounds.min)} · Max{" "}
+                      {formatChips(viewerBounds.max)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-[var(--text-muted)]">
+                    {state.players.map((p) => {
+                      const ps = casino.seats.find((s) => s.playerId === p.playerId);
+                      return (
+                        <span
+                          key={p.playerId}
+                          className={`rounded-md border px-2 py-0.5 ${
+                            ps?.hasConfirmedBuyIn
+                              ? "border-[var(--status-success)]/45 bg-[var(--status-success)]/12 text-[var(--status-success)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60"
+                          }`}
+                        >
+                          {p.displayName}:{" "}
+                          {ps?.hasConfirmedBuyIn
+                            ? formatChips(ps.chips)
+                            : "Choosing…"}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {viewerSeat?.hasConfirmedBuyIn ? (
+                  <span className="text-xs font-semibold text-[var(--status-success)]">
+                    Bought in for {formatChips(viewerSeat.chips)} — waiting for
+                    table…
+                  </span>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setBuyInInput(viewerBounds.min)}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        Min
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBuyInInput(
+                            Math.min(
+                              viewerBounds.max,
+                              Math.max(viewerBounds.min, poker.startingChips)
+                            )
+                          )
+                        }
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        Std
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBuyInInput(viewerBounds.max)}
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        Max
+                      </button>
+                    </div>
+                    <input
+                      type="range"
+                      min={viewerBounds.min}
+                      max={viewerBounds.max}
+                      step={Math.max(1, poker.smallBlind)}
+                      value={Math.min(
+                        viewerBounds.max,
+                        Math.max(viewerBounds.min, buyInInput)
+                      )}
+                      onChange={(e) => setBuyInInput(Number(e.target.value))}
+                      aria-label="Buy-in amount"
+                      className="w-28 accent-[var(--accent-primary)]"
+                    />
+                    <input
+                      type="number"
+                      min={viewerBounds.min}
+                      max={viewerBounds.max}
+                      value={buyInInput}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(parsed)) setBuyInInput(parsed);
+                      }}
+                      aria-label="Buy-in chips"
+                      className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 font-mono text-xs font-bold text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        isSubmitting ||
+                        buyInInput < viewerBounds.min ||
+                        buyInInput > viewerBounds.max
+                      }
+                      onClick={() =>
+                        void onSubmitIntent({
+                          type: "buy_in",
+                          amount: Math.trunc(buyInInput)
+                        })
+                      }
+                      className="rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45"
+                    >
+                      Buy In {formatChips(buyInInput)}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : state.phase === "hand_settlement" ? (
+              <div className="flex flex-col gap-2.5">
+                {viewerSeat &&
+                  !viewerSeat.hasCashedOut &&
+                  viewerSeat.chips <= 0 &&
+                  viewerBounds?.canRebuy && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/10 px-3 py-2">
+                      <span className="text-xs font-semibold text-[var(--accent-hover)]">
+                        Out of chips! Rebuy to stay in the game
+                        {viewerBounds.rebuysRemaining !== null
+                          ? ` (${viewerBounds.rebuysRemaining} left)`
+                          : " (unlimited)"}
+                        .
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="number"
+                          min={viewerBounds.min}
+                          max={viewerBounds.max}
+                          value={rebuyInput}
+                          onChange={(e) => {
+                            const parsed = Number.parseInt(e.target.value, 10);
+                            if (Number.isFinite(parsed)) setRebuyInput(parsed);
+                          }}
+                          aria-label="Rebuy chips"
+                          className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs font-bold text-[var(--text-primary)]"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            isSubmitting ||
+                            rebuyInput < viewerBounds.min ||
+                            rebuyInput > viewerBounds.max
+                          }
+                          onClick={() =>
+                            void onSubmitIntent({
+                              type: "rebuy",
+                              amount: Math.trunc(rebuyInput)
+                            })
+                          }
+                          className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)] disabled:opacity-45"
+                        >
+                          Rebuy {formatChips(rebuyInput)}
+                        </button>
+                        {poker.format === "cash" && (
+                          <button
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() =>
+                              void onSubmitIntent({ type: "cash_out" })
+                            }
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            Cash Out
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                {topUpOpen && viewerBounds?.canTopUp && viewerSeat && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2">
+                    <span className="text-xs text-[var(--text-muted)]">
+                      Add up to{" "}
+                      <strong className="font-mono text-[var(--text-primary)]">
+                        {formatChips(viewerBounds.max - viewerSeat.chips)}
+                      </strong>{" "}
+                      chips (max stack {formatChips(viewerBounds.max)})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={viewerBounds.max - viewerSeat.chips}
+                        value={topUpInput}
+                        onChange={(e) => {
+                          const parsed = Number.parseInt(e.target.value, 10);
+                          if (Number.isFinite(parsed)) setTopUpInput(parsed);
+                        }}
+                        aria-label="Top-up amount"
+                        className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs font-bold text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          isSubmitting ||
+                          topUpInput < 1 ||
+                          topUpInput > viewerBounds.max - viewerSeat.chips
+                        }
+                        onClick={async () => {
+                          const ok = await onSubmitIntent({
+                            type: "rebuy",
+                            amount: Math.trunc(topUpInput)
+                          });
+                          if (ok) setTopUpOpen(false);
+                        }}
+                        className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--accent-contrast)] disabled:opacity-45"
+                      >
+                        Add +{formatChips(topUpInput)}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-[var(--text-muted)]">
+                    {isRunoutActive
+                      ? "Running out the community board…"
+                      : viewerSeat?.hasCashedOut
+                        ? "You cashed out — watching the table finish."
+                        : viewerSeat?.chips === 0 && viewerBounds?.canRebuy
+                          ? "Auto-deal paused while you choose Rebuy or Cash Out."
+                          : waitingForNextHand
+                            ? "Confirmed — dealing next hand…"
+                            : "Next hand dealing automatically… · Open Log for full hand review"}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {viewerBounds?.canTopUp && !viewerSeat?.hasCashedOut && (
+                      <button
+                        type="button"
+                        onClick={() => setTopUpOpen((o) => !o)}
+                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50"
+                      >
+                        Top Up
+                      </button>
+                    )}
+                    {poker.format === "cash" &&
+                      viewerSeat &&
+                      !viewerSeat.hasCashedOut &&
+                      viewerSeat.chips > 0 && (
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onClick={() =>
+                            void onSubmitIntent({ type: "cash_out" })
+                          }
+                          className="rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-3 py-2 text-xs font-semibold text-[#FCA5A5] hover:bg-[var(--status-danger)]/20 disabled:opacity-45"
+                        >
+                          Cash Out
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      disabled={
+                        isSubmitting ||
+                        waitingForNextHand ||
+                        (viewerSeat?.isEliminated ?? false)
+                      }
+                      onClick={() => void onSubmitIntent({ type: "next_hand" })}
+                      className="inline-flex items-center gap-2 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/14 px-4 py-2 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)] disabled:opacity-45"
+                    >
+                      <span>Deal Now</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                      <kbd
+                        aria-hidden="true"
+                        className="hidden rounded border border-current/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+                      >
+                        ↵
+                      </kbd>
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -938,6 +1311,18 @@ export function PokerTable({
                         onClick={() =>
                           setQuickSize(
                             poker.currentBetToMatch +
+                              Math.round((poker.potTotal + toCall) / 3)
+                          )
+                        }
+                        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        ⅓ Pot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQuickSize(
+                            poker.currentBetToMatch +
                               Math.round((poker.potTotal + toCall) * 0.5)
                           )
                         }
@@ -982,7 +1367,25 @@ export function PokerTable({
                       )}
                       onChange={(e) => setBetTarget(Number(e.target.value))}
                       aria-label="Bet or raise amount"
-                      className="w-28 accent-[var(--accent-primary)] sm:w-36"
+                      className="w-24 accent-[var(--accent-primary)] sm:w-32"
+                    />
+
+                    <input
+                      type="number"
+                      min={minBetOrRaise}
+                      max={maxTotalBet}
+                      value={Math.min(
+                        maxTotalBet,
+                        Math.max(minBetOrRaise, betTarget)
+                      )}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(parsed)) {
+                          setQuickSize(parsed);
+                        }
+                      }}
+                      aria-label="Bet chip input"
+                      className="w-18 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5 font-mono text-xs font-bold text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                     />
 
                     <button

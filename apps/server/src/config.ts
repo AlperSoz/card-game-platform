@@ -122,7 +122,7 @@ export function resolveServerConfig(
       parseIntegerEnv(process.env.LOBBY_DISCONNECT_GRACE_MS, 30_000),
     botTurnDelayMs:
       overrides.botTurnDelayMs ??
-      parseIntegerEnv(process.env.BOT_TURN_DELAY_MS, 650),
+      parseIntegerEnv(process.env.BOT_TURN_DELAY_MS, 1350),
     turnTimerScaleMs:
       overrides.turnTimerScaleMs ??
       parseIntegerEnv(process.env.TURN_TIMER_SCALE_MS, 1000),

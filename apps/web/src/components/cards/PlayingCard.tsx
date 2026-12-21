@@ -7,6 +7,12 @@ import {
   type CardFaceId
 } from "../../config/themes.js";
 import { useAppStore } from "../../store/useAppStore.js";
+import {
+  CardActionCenterSvg,
+  CardActionCornerGlyph,
+  resolveCardActionArt,
+  SuitedEffectBadge
+} from "./CardActionArt.js";
 
 export type CardSize = "sm" | "md" | "lg";
 
@@ -128,6 +134,8 @@ function getEmblemKey(
 
 function formatCornerRank(rank: string): string {
   if (rank === "DRAW2") return "+2";
+  if (rank === "DRAW4") return "+4";
+  if (rank === "WILD4") return "+4";
   if (rank === "SKIP") return "SKP";
   if (rank === "REV") return "REV";
   if (rank === "WILD") return "WLD";
@@ -173,6 +181,11 @@ export function PlayingCard({
 
   const { textColor, accentBg } = getSuitColorStyle(card, activeFaceId);
   const cornerRank = formatCornerRank(card.rank);
+  const actionArt = !isJoker ? resolveCardActionArt(card) : null;
+  const useUnsuitedActionArt = Boolean(actionArt && !isSuited);
+  const useSuitedEffectBadge = Boolean(actionArt && isSuited);
+  const isWildCard =
+    actionArt?.icon === "wild_prism" || actionArt?.icon === "wild_draw_four";
   const emblemKey = isGilded ? getEmblemKey(card, isJoker) : null;
   const emblemUrl = emblemKey ? ROYAL_GILDED_EMBLEMS[emblemKey] : null;
 
@@ -245,13 +258,51 @@ export function PlayingCard({
         </span>
       )}
 
+      {!badge && useSuitedEffectBadge && actionArt && (
+        <SuitedEffectBadge art={actionArt} size={size} faceId={activeFaceId} />
+      )}
+
       {/* Top-Left Corner Pip */}
       <div
         className={`relative z-10 flex flex-col items-center self-start leading-none ${textColor}`}
       >
-        <span className={`font-['Space_Grotesk'] tracking-tight ${cornerRankSize}`}>
-          {cornerRank}
-        </span>
+        {useUnsuitedActionArt && actionArt ? (
+          <>
+            {actionArt.icon === "draw_two" ||
+            actionArt.icon === "draw_four" ||
+            actionArt.icon === "wild_draw_four" ? (
+              <span
+                className={`font-['Space_Grotesk'] font-black tracking-tight ${
+                  isWildCard
+                    ? isNoir
+                      ? "text-[#F5C97B]"
+                      : "text-[#1B1E26]"
+                    : ""
+                } ${cornerRankSize}`}
+              >
+                +{actionArt.drawCount ?? (actionArt.icon === "draw_two" ? 2 : 4)}
+              </span>
+            ) : (
+              <CardActionCornerGlyph
+                art={actionArt}
+                className={
+                  size === "sm"
+                    ? "h-3.5 w-3.5"
+                    : size === "md"
+                      ? "h-4 w-4"
+                      : "h-4.5 w-4.5"
+                }
+              />
+            )}
+            {actionArt.icon === "wild_draw_four" && (
+              <span className="mt-0.5 h-1.5 w-3.5 rounded-full bg-gradient-to-r from-[#D64550] via-[#2563EB] to-[#D97706]" />
+            )}
+          </>
+        ) : (
+          <span className={`font-['Space_Grotesk'] tracking-tight ${cornerRankSize}`}>
+            {cornerRank}
+          </span>
+        )}
         {isSuited && card.suit && (
           <SuitSvg suit={card.suit} className={cornerPipSize} />
         )}
@@ -342,6 +393,27 @@ export function PlayingCard({
           >
             <SuitSvg suit={card.suit} className={centerSuitSize} />
           </div>
+        ) : useUnsuitedActionArt && actionArt ? (
+          <div className={`flex flex-col items-center justify-center ${textColor}`}>
+            <CardActionCenterSvg
+              art={actionArt}
+              size={size}
+              faceId={activeFaceId}
+            />
+            {size === "lg" && (
+              <span
+                className={`mt-1 text-[9px] font-bold uppercase tracking-widest opacity-85 ${
+                  isWildCard
+                    ? isNoir
+                      ? "text-[#F5C97B]"
+                      : "text-[#1B1E26]"
+                    : ""
+                }`}
+              >
+                {actionArt.label}
+              </span>
+            )}
+          </div>
         ) : hasCustomSuit && card.suit ? (
           <div
             className={`flex max-w-full flex-col items-center justify-center rounded-lg border border-current/25 px-2 py-1 text-center ${accentBg} ${textColor}`}
@@ -397,9 +469,40 @@ export function PlayingCard({
         className={`relative z-10 flex rotate-180 flex-col items-center self-end leading-none ${textColor}`}
         aria-hidden="true"
       >
-        <span className={`font-['Space_Grotesk'] tracking-tight ${cornerRankSize}`}>
-          {cornerRank}
-        </span>
+        {useUnsuitedActionArt && actionArt ? (
+          <>
+            {actionArt.icon === "draw_two" ||
+            actionArt.icon === "draw_four" ||
+            actionArt.icon === "wild_draw_four" ? (
+              <span
+                className={`font-['Space_Grotesk'] font-black tracking-tight ${
+                  isWildCard
+                    ? isNoir
+                      ? "text-[#F5C97B]"
+                      : "text-[#1B1E26]"
+                    : ""
+                } ${cornerRankSize}`}
+              >
+                +{actionArt.drawCount ?? (actionArt.icon === "draw_two" ? 2 : 4)}
+              </span>
+            ) : (
+              <CardActionCornerGlyph
+                art={actionArt}
+                className={
+                  size === "sm"
+                    ? "h-3.5 w-3.5"
+                    : size === "md"
+                      ? "h-4 w-4"
+                      : "h-4.5 w-4.5"
+                }
+              />
+            )}
+          </>
+        ) : (
+          <span className={`font-['Space_Grotesk'] tracking-tight ${cornerRankSize}`}>
+            {cornerRank}
+          </span>
+        )}
         {isSuited && card.suit && (
           <SuitSvg suit={card.suit} className={cornerPipSize} />
         )}

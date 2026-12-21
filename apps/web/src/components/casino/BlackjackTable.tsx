@@ -869,29 +869,67 @@ export function BlackjackTable({
           ) : state.phase === "hand_settlement" ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-xs text-[var(--text-muted)]">
-                {waitingForOthersNextHand
-                  ? "Confirmed — waiting for other players…"
-                  : "Inspect the hand outcome above, then deal the next hand."}
+                {viewerSeat &&
+                !viewerSeat.hasCashedOut &&
+                viewerSeat.chips < minBet &&
+                bj?.rebuyEnabled
+                  ? `Below minimum bet (${minBet}) — rebuy +${formatChips(bj.startingChips)} to keep playing.`
+                  : waitingForOthersNextHand
+                    ? "Confirmed — waiting for other players…"
+                    : "Inspect the hand outcome above, then deal the next hand."}
               </span>
-              <button
-                type="button"
-                disabled={
-                  isSubmitting ||
-                  waitingForOthersNextHand ||
-                  (viewerSeat?.isEliminated ?? false)
-                }
-                onClick={() => void onSubmitIntent({ type: "next_hand" })}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-6 py-2.5 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45"
-              >
-                <span>Next Hand</span>
-                <ArrowRight className="h-4 w-4" />
-                <kbd
-                  aria-hidden="true"
-                  className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+              <div className="flex flex-wrap items-center gap-2">
+                {viewerSeat &&
+                  !viewerSeat.hasCashedOut &&
+                  viewerSeat.chips < minBet &&
+                  bj?.rebuyEnabled &&
+                  (bj.maxRebuys < 0 || viewerSeat.rebuysUsed < bj.maxRebuys) && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() =>
+                        void onSubmitIntent({
+                          type: "rebuy",
+                          amount: bj.startingChips
+                        })
+                      }
+                      className="rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 px-4 py-2.5 text-xs font-bold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)] disabled:opacity-45"
+                    >
+                      Rebuy +{formatChips(bj.startingChips)}
+                    </button>
+                  )}
+                {state.sessionEndMode === "unlimited" &&
+                  viewerSeat &&
+                  !viewerSeat.hasCashedOut && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void onSubmitIntent({ type: "cash_out" })}
+                      className="rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-3.5 py-2.5 text-xs font-semibold text-[#FCA5A5] hover:bg-[var(--status-danger)]/20 disabled:opacity-45"
+                    >
+                      Cash Out
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  disabled={
+                    isSubmitting ||
+                    waitingForOthersNextHand ||
+                    (viewerSeat?.isEliminated ?? false)
+                  }
+                  onClick={() => void onSubmitIntent({ type: "next_hand" })}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-6 py-2.5 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-45"
                 >
-                  ↵
-                </kbd>
-              </button>
+                  <span>Next Hand</span>
+                  <ArrowRight className="h-4 w-4" />
+                  <kbd
+                    aria-hidden="true"
+                    className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+                  >
+                    ↵
+                  </kbd>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-center gap-2.5 sm:justify-end">

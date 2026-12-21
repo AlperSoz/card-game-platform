@@ -1,9 +1,11 @@
 import { evaluateBlackjackHand } from "./blackjack-engine.js";
+import { computePokerBuyInBounds } from "./poker-engine.js";
 import type {
   BlackjackSeatHand,
   CasinoViewState,
   MatchState,
   PlayerViewState,
+  PokerBuyInBounds,
   PublicPlayerView,
   RevealedPokerHand,
   VisibleExchangeView
@@ -30,6 +32,7 @@ function buildCasinoViewState(state: MatchState): CasinoViewState | undefined {
   const view: CasinoViewState = {
     mode: casino.mode,
     seats: casino.seats.map((s) => ({ ...s })),
+    endAfterCurrentHand: casino.endAfterCurrentHand,
     settlement: casino.settlement
       ? {
           handNumber: casino.settlement.handNumber,
@@ -67,7 +70,10 @@ function buildCasinoViewState(state: MatchState): CasinoViewState | undefined {
       shoeRemaining: state.drawPile.length,
       shoeTotal: bj.shoeTotal,
       minBet: rules.minBet,
-      maxBet: rules.maxBet
+      maxBet: rules.maxBet,
+      startingChips: rules.startingChips,
+      rebuyEnabled: rules.rebuy.enabled,
+      maxRebuys: rules.rebuy.maxRebuys
     };
   }
 
@@ -96,6 +102,14 @@ function buildCasinoViewState(state: MatchState): CasinoViewState | undefined {
       }
     }
 
+    const buyInBoundsByPlayer: Record<string, PokerBuyInBounds> = {};
+    for (const seat of casino.seats) {
+      buyInBoundsByPlayer[seat.playerId] = computePokerBuyInBounds(
+        state,
+        seat.playerId
+      );
+    }
+
     view.poker = {
       dealerButtonIndex: pk.dealerButtonIndex,
       smallBlindPlayerId: pk.smallBlindPlayerId,
@@ -117,8 +131,21 @@ function buildCasinoViewState(state: MatchState): CasinoViewState | undefined {
       foldedPlayerIds: [...pk.foldedPlayerIds],
       allInPlayerIds: [...pk.allInPlayerIds],
       revealedHands,
-      smallBlind: rules.smallBlind,
-      bigBlind: rules.bigBlind
+      blindLevelIndex: pk.blindLevelIndex,
+      currentSmallBlind: pk.currentSmallBlind,
+      currentBigBlind: pk.currentBigBlind,
+      currentAnte: pk.currentAnte,
+      handsUntilNextBlindLevel: pk.handsUntilNextBlindLevel,
+      smallBlind: pk.currentSmallBlind,
+      bigBlind: pk.currentBigBlind,
+      format: rules.format,
+      buyInPolicy: rules.buyIn.policy,
+      startingChips: rules.startingChips,
+      rebuyEnabled: rules.rebuy.enabled,
+      maxRebuys: rules.rebuy.maxRebuys,
+      allowTopUp: rules.rebuy.allowTopUp,
+      maxRebuyLevel: rules.rebuy.maxBlindLevel ?? null,
+      buyInBoundsByPlayer
     };
   }
 
@@ -184,6 +211,8 @@ export function filterStateForPlayer(
     phase: state.phase,
     roundNumber: state.roundNumber,
     totalRounds: state.definition.roundRules.totalRounds,
+    sessionEndMode: state.definition.roundRules.sessionEndMode,
+    scoringMode: state.definition.roundRules.scoring.mode,
     turnNumber: state.turnNumber,
     roundTurnNumber: state.roundTurnNumber,
     viewerPlayerId,

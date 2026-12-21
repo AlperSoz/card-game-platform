@@ -58,17 +58,36 @@ function buildColorRushCards(): CardTemplate[] {
     );
   }
 
-  cards.push({
-    id: "wild_color",
-    name: "Wild Card",
-    rank: "WILD",
-    rankValue: 30,
-    suit: null,
-    color: null,
-    count: 4,
-    effects: [{ type: "wild" }, { type: "choose_suit", target: "color" }],
-    tags: ["wild"]
-  });
+  cards.push(
+    {
+      id: "wild_color",
+      name: "Wild Card",
+      rank: "WILD",
+      rankValue: 30,
+      suit: null,
+      color: null,
+      count: 4,
+      effects: [{ type: "wild" }, { type: "choose_suit", target: "color" }],
+      tags: ["wild"],
+      artIcon: "wild_prism"
+    },
+    {
+      id: "wild_draw4",
+      name: "Wild +4",
+      rank: "WILD4",
+      rankValue: 32,
+      suit: null,
+      color: null,
+      count: 4,
+      effects: [
+        { type: "wild" },
+        { type: "choose_suit", target: "color" },
+        { type: "force_draw", count: 4, stackable: true }
+      ],
+      tags: ["wild", "wild_draw4"],
+      artIcon: "wild_draw_four"
+    }
+  );
 
   return cards;
 }
@@ -78,8 +97,8 @@ export const COLOR_RUSH_PRESET: GameDefinition = {
     id: "color_rush",
     name: "Color Rush",
     description:
-      "Fast-paced draw-and-discard custom preset with Skip, Reverse, Stackable +2, and Wild cards.",
-    version: "1.0.0",
+      "Fast-paced draw-and-discard preset with Skip, Reverse, Stackable +2, Wild, and Wild +4 cards.",
+    version: "1.1.0",
     category: "classic",
     minPlayers: 2,
     maxPlayers: 6
@@ -130,6 +149,7 @@ export const COLOR_RUSH_PRESET: GameDefinition = {
   },
   roundRules: {
     totalRounds: 1,
+    sessionEndMode: "fixed_rounds",
     endCondition: "single_winner",
     betweenRoundsExchange: {
       enabled: false,
@@ -139,7 +159,23 @@ export const COLOR_RUSH_PRESET: GameDefinition = {
       mode: "placement_points"
     }
   },
-  houseRules: [],
+  houseRules: [
+    {
+      id: "includeWildDraw4",
+      label: "Include Wild +4 Cards",
+      description:
+        "Adds four stackable Wild +4 cards that force the next player to draw four and let you pick the color.",
+      controlType: "boolean",
+      defaultValue: true,
+      applyWhen: false,
+      patches: [
+        {
+          op: "exclude_cards_by_tag",
+          tag: "wild_draw4"
+        }
+      ]
+    }
+  ],
   teamRules: {
     supported: true,
     allowedTeamCounts: [2, 3],

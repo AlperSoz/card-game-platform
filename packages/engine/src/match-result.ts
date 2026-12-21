@@ -56,6 +56,18 @@ export function buildMatchResult(state: MatchState): MatchResult {
       }
     }
 
+    // For Tournament elimination tie-breaking when stacks tie (e.g. both 0),
+    // the player who survived longer places higher.
+    if (state.casino && scoringMode === "chip_stack") {
+      const seatA = state.casino.seats.find((s) => s.playerId === a.playerId);
+      const seatB = state.casino.seats.find((s) => s.playerId === b.playerId);
+      const elimA = seatA?.eliminatedAtHand ?? Number.MAX_SAFE_INTEGER;
+      const elimB = seatB?.eliminatedAtHand ?? Number.MAX_SAFE_INTEGER;
+      if (elimB !== elimA) {
+        return elimB - elimA;
+      }
+    }
+
     const aWins = a.roundPlacements.filter((p) => p === 1).length;
     const bWins = b.roundPlacements.filter((p) => p === 1).length;
     if (bWins !== aWins) {

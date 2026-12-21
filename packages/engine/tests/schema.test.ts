@@ -14,6 +14,8 @@ describe("GameDefinition schema validation", () => {
     expect(Object.keys(BUILTIN_PRESETS)).toEqual([
       "murlan",
       "color_rush",
+      "crazy_eights",
+      "president",
       "blackjack",
       "texas_holdem"
     ]);

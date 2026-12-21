@@ -25,6 +25,23 @@ export const CardEffectSchema = z.discriminatedUnion("type", [
 
 export type CardEffect = z.infer<typeof CardEffectSchema>;
 
+export const CardArtIconSchema = z.enum([
+  "auto",
+  "skip",
+  "reverse",
+  "draw_two",
+  "draw_four",
+  "wild_prism",
+  "wild_draw_four",
+  "clear_flame",
+  "burn_quad",
+  "star",
+  "shield",
+  "crown"
+]);
+
+export type CardArtIcon = z.infer<typeof CardArtIconSchema>;
+
 export const CardTemplateSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(80),
@@ -34,7 +51,8 @@ export const CardTemplateSchema = z.object({
   color: z.string().min(1).max(32).nullable(),
   count: z.number().int().min(1).max(20),
   effects: CardEffectSchema.array().max(10).default([]),
-  tags: z.array(z.string().min(1).max(32)).max(20).default([])
+  tags: z.array(z.string().min(1).max(32)).max(20).default([]),
+  artIcon: CardArtIconSchema.optional()
 });
 
 export type CardTemplate = z.infer<typeof CardTemplateSchema>;
@@ -148,6 +166,13 @@ export const DEFAULT_TEAM_RULES: TeamRules = {
   trickControlWhenPartnerFinished: true
 };
 
+export const BlackjackRebuyRulesSchema = z.object({
+  enabled: z.boolean().default(false),
+  maxRebuys: z.number().int().min(-1).max(20).default(0)
+});
+
+export type BlackjackRebuyRules = z.infer<typeof BlackjackRebuyRulesSchema>;
+
 export const BlackjackTablePlayRulesSchema = z.object({
   mode: z.literal("blackjack_table"),
   startingChips: z.number().int().min(10).default(1000),
@@ -161,7 +186,8 @@ export const BlackjackTablePlayRulesSchema = z.object({
   maxHandsPerSeat: z.number().int().min(1).max(4).default(2),
   splitMatchingRule: z.enum(["same_value", "same_rank"]).default("same_value"),
   dealerPeeksForBlackjack: z.boolean().default(true),
-  reshuffleThresholdRatio: z.number().min(0.05).max(0.75).default(0.25)
+  reshuffleThresholdRatio: z.number().min(0.05).max(0.75).default(0.25),
+  rebuy: BlackjackRebuyRulesSchema.default({ enabled: false, maxRebuys: 0 })
 });
 
 export type BlackjackTablePlayRules = z.infer<
@@ -178,6 +204,41 @@ export type BettingShowdownStreet = z.infer<
   typeof BettingShowdownStreetSchema
 >;
 
+export const PokerBuyInPolicySchema = z.enum([
+  "fixed",
+  "range",
+  "match_leader",
+  "match_second_highest",
+  "match_average"
+]);
+
+export type PokerBuyInPolicy = z.infer<typeof PokerBuyInPolicySchema>;
+
+export const BlindLevelSchema = z.object({
+  smallBlind: z.number().int().min(1),
+  bigBlind: z.number().int().min(2),
+  ante: z.number().int().min(0).default(0)
+});
+
+export type BlindLevel = z.infer<typeof BlindLevelSchema>;
+
+export const PokerBuyInRulesSchema = z.object({
+  policy: PokerBuyInPolicySchema.default("fixed"),
+  minBuyIn: z.number().int().min(10).optional(),
+  maxBuyIn: z.number().int().min(10).optional()
+});
+
+export type PokerBuyInRules = z.infer<typeof PokerBuyInRulesSchema>;
+
+export const PokerRebuyRulesSchema = z.object({
+  enabled: z.boolean().default(false),
+  maxRebuys: z.number().int().min(-1).max(20).default(0),
+  allowTopUp: z.boolean().default(false),
+  maxBlindLevel: z.number().int().min(1).max(20).optional()
+});
+
+export type PokerRebuyRules = z.infer<typeof PokerRebuyRulesSchema>;
+
 export const BettingShowdownPlayRulesSchema = z.object({
   mode: z.literal("betting_showdown"),
   startingChips: z.number().int().min(10).default(1000),
@@ -189,7 +250,17 @@ export const BettingShowdownPlayRulesSchema = z.object({
   bettingStructure: z.enum(["no_limit"]).default("no_limit"),
   handEvaluator: z.enum(["poker_best_five"]).default("poker_best_five"),
   minRaiseMode: z.enum(["last_raise_or_bb"]).default("last_raise_or_bb"),
-  headsUpDealerPostsSmallBlind: z.boolean().default(true)
+  headsUpDealerPostsSmallBlind: z.boolean().default(true),
+  format: z.enum(["cash", "tournament"]).default("cash"),
+  buyIn: PokerBuyInRulesSchema.default({ policy: "fixed" }),
+  rebuy: PokerRebuyRulesSchema.default({
+    enabled: false,
+    maxRebuys: 0,
+    allowTopUp: false
+  }),
+  blindSchedule: BlindLevelSchema.array().max(20).default([]),
+  handsPerBlindLevel: z.number().int().min(0).max(50).default(0),
+  antesStartLevel: z.number().int().min(0).max(20).default(0)
 });
 
 export type BettingShowdownPlayRules = z.infer<
@@ -254,10 +325,25 @@ export const HouseRulePatchSchema = z.discriminatedUnion("op", [
     op: z.literal("exclude_cards_by_tag"),
     tag: z.string().min(1),
     whenValue: HouseRuleValueSchema.optional()
+  }),
+  z.object({
+    op: z.literal("strip_effects_by_tag"),
+    tag: z.string().min(1),
+    whenValue: HouseRuleValueSchema.optional()
   })
 ]);
 
 export type HouseRulePatch = z.infer<typeof HouseRulePatchSchema>;
+
+export const HouseRuleVisibleWhenSchema = z.object({
+  ruleId: z.string().min(1),
+  equals: z.union([
+    HouseRuleValueSchema,
+    z.array(HouseRuleValueSchema).min(1)
+  ])
+});
+
+export type HouseRuleVisibleWhen = z.infer<typeof HouseRuleVisibleWhenSchema>;
 
 export const HouseRuleDefinitionSchema = z.object({
   id: z.string().min(1),
@@ -276,6 +362,7 @@ export const HouseRuleDefinitionSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   applyWhen: HouseRuleValueSchema.optional(),
+  visibleWhen: HouseRuleVisibleWhenSchema.optional(),
   patches: HouseRulePatchSchema.array().max(30)
 });
 
@@ -338,6 +425,9 @@ export const GameDefinitionSchema = z
     playRules: PlayRulesSchema,
     roundRules: z.object({
       totalRounds: z.number().int().min(1).max(50),
+      sessionEndMode: z
+        .enum(["fixed_rounds", "unlimited", "elimination"])
+        .default("fixed_rounds"),
       endCondition: z.enum([
         "until_one_remains",
         "single_winner",
@@ -352,7 +442,8 @@ export const GameDefinitionSchema = z
           "placement_points",
           "hand_penalty_sum",
           "wins_only",
-          "chip_stack"
+          "chip_stack",
+          "net_profit"
         ])
       })
     }),
@@ -515,6 +606,28 @@ export const GameDefinitionSchema = z
     }
 
     if (def.playRules.mode === "betting_showdown") {
+      if (
+        def.playRules.buyIn.minBuyIn !== undefined &&
+        def.playRules.buyIn.maxBuyIn !== undefined &&
+        def.playRules.buyIn.maxBuyIn < def.playRules.buyIn.minBuyIn
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["playRules", "buyIn", "maxBuyIn"],
+          message: "playRules.buyIn.maxBuyIn must be >= minBuyIn"
+        });
+      }
+
+      def.playRules.blindSchedule.forEach((level, idx) => {
+        if (level.bigBlind < level.smallBlind) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["playRules", "blindSchedule", idx, "bigBlind"],
+            message: `blindSchedule[${idx}].bigBlind must be >= smallBlind`
+          });
+        }
+      });
+
       const totalCommunity = def.playRules.streets.reduce(
         (sum, s) => sum + s.dealCommunityCount,
         0

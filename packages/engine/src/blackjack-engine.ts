@@ -155,6 +155,27 @@ function findNextPlayableHand(
   return null;
 }
 
+function canBlackjackSeatRebuy(
+  state: MatchState,
+  seat: CasinoSeatState
+): boolean {
+  const rules = getRules(state);
+  if (!rules.rebuy.enabled || seat.hasCashedOut) return false;
+  if (seat.chips >= rules.minBet) return false;
+  return rules.rebuy.maxRebuys < 0 || seat.rebuysUsed < rules.rebuy.maxRebuys;
+}
+
+function syncBlackjackScores(state: MatchState): void {
+  const scoringMode = state.definition.roundRules.scoring.mode;
+  for (const player of state.players) {
+    const seat = state.casino!.seats.find((s) => s.playerId === player.playerId)!;
+    player.score =
+      scoringMode === "net_profit"
+        ? seat.chips - seat.totalBoughtIn
+        : seat.chips;
+  }
+}
+
 function formatOutcomeLabel(outcome: "blackjack" | "win" | "loss" | "push"): string {
   switch (outcome) {
     case "blackjack":
@@ -269,7 +290,6 @@ function settleBlackjackHand(
     seat.chips += totalPayout;
     seat.lastAction = null;
     seat.hasConfirmedNextHand = false;
-    player.score = seat.chips;
 
     const netDelta = totalPayout - totalWagered;
     if (netDelta > 0) winnerCount += 1;
@@ -305,8 +325,25 @@ function settleBlackjackHand(
   }
 
   for (const seat of state.casino!.seats) {
-    seat.isEliminated = seat.chips < rules.minBet;
+    if (seat.cashOutAfterHand && !seat.hasCashedOut) {
+      seat.hasCashedOut = true;
+      seat.cashOutAfterHand = false;
+      seat.isEliminated = true;
+      seat.eliminatedAtHand = seat.eliminatedAtHand ?? state.roundNumber;
+      seat.lastAction = "Cashed Out";
+      events.push({
+        type: "player_cashed_out",
+        playerId: seat.playerId,
+        chips: seat.chips,
+        netProfit: seat.chips - seat.totalBoughtIn
+      });
+    } else if (!seat.hasCashedOut && seat.chips < rules.minBet) {
+      seat.isEliminated = true;
+      seat.eliminatedAtHand = seat.eliminatedAtHand ?? state.roundNumber;
+    }
   }
+
+  syncBlackjackScores(state);
 
   const dealerText = dealerValue.isBlackjack
     ? "Dealer has Blackjack"
@@ -339,8 +376,13 @@ function settleBlackjackHand(
 
   syncPlayerHandsFromSeats(state);
 
-  const anyCanPlay = state.casino!.seats.some((s) => !s.isEliminated);
-  if (state.roundNumber >= state.definition.roundRules.totalRounds || !anyCanPlay) {
+  const anyCanPlay = state.casino!.seats.some(
+    (s) => !s.hasCashedOut && (!s.isEliminated || canBlackjackSeatRebuy(state, s))
+  );
+  const { sessionEndMode, totalRounds } = state.definition.roundRules;
+  const hitFixedCap =
+    sessionEndMode === "fixed_rounds" && state.roundNumber >= totalRounds;
+  if (state.casino!.endAfterCurrentHand || hitFixedCap || !anyCanPlay) {
     state.phase = "finished";
     state.finishedAt = nowIso;
     return { finished: true };
@@ -443,6 +485,7 @@ export function createBlackjackMatchState(
   }
 ): { state: MatchState; events: EngineEvent[] } {
   const rules = definition.playRules as BlackjackTablePlayRules;
+  const scoringMode = definition.roundRules.scoring.mode;
   const players: PlayerState[] = playersInput.map((input, seatIndex) => ({
     playerId: input.playerId,
     displayName: input.displayName,
@@ -451,7 +494,7 @@ export function createBlackjackMatchState(
     hand: [],
     hasPassed: false,
     finishedPlacement: null,
-    score: rules.startingChips,
+    score: scoringMode === "net_profit" ? 0 : rules.startingChips,
     roundPlacements: []
   }));
 
@@ -459,6 +502,12 @@ export function createBlackjackMatchState(
     playerId: p.playerId,
     chips: rules.startingChips,
     startingChips: rules.startingChips,
+    totalBoughtIn: rules.startingChips,
+    rebuysUsed: 0,
+    hasConfirmedBuyIn: true,
+    hasCashedOut: false,
+    cashOutAfterHand: false,
+    eliminatedAtHand: null,
     currentBet: 0,
     totalHandContribution: 0,
     isEliminated: rules.startingChips < rules.minBet,
@@ -508,6 +557,7 @@ export function createBlackjackMatchState(
       mode: "blackjack_table",
       seats,
       settlement: null,
+      endAfterCurrentHand: false,
       blackjack: {
         dealerHand: [],
         dealerHoleCardHidden: true,
@@ -561,6 +611,46 @@ export function validateBlackjackIntent(
     };
   }
 
+  if (intent.type === "end_session") {
+    return { valid: true };
+  }
+
+  if (intent.type === "cash_out") {
+    if (state.definition.roundRules.sessionEndMode !== "unlimited") {
+      return {
+        valid: false,
+        code: "CASH_OUT_NOT_ALLOWED",
+        message: "Cash out is only available in unlimited sessions"
+      };
+    }
+    if (seat.hasCashedOut) {
+      return {
+        valid: false,
+        code: "ALREADY_CASHED_OUT",
+        message: "You have already cashed out"
+      };
+    }
+    if (state.phase === "playing" && seat.cashOutAfterHand) {
+      return {
+        valid: false,
+        code: "CASH_OUT_ALREADY_SCHEDULED",
+        message: "Already scheduled to cash out after this hand"
+      };
+    }
+    if (
+      state.phase !== "hand_settlement" &&
+      state.phase !== "betting" &&
+      state.phase !== "playing"
+    ) {
+      return {
+        valid: false,
+        code: "INVALID_INTENT_FOR_PHASE",
+        message: "Cannot cash out during this phase"
+      };
+    }
+    return { valid: true };
+  }
+
   if (state.phase === "betting") {
     if (intent.type !== "place_bet") {
       return {
@@ -602,6 +692,16 @@ export function validateBlackjackIntent(
   }
 
   if (state.phase === "hand_settlement") {
+    if (intent.type === "rebuy") {
+      if (!canBlackjackSeatRebuy(state, seat)) {
+        return {
+          valid: false,
+          code: "REBUY_NOT_ALLOWED",
+          message: "Rebuy is not available right now"
+        };
+      }
+      return { valid: true };
+    }
     if (intent.type !== "next_hand") {
       return {
         valid: false,
@@ -718,6 +818,73 @@ export function applyBlackjackIntent(
   const seat = casino.seats.find((s) => s.playerId === intent.playerId)!;
 
   next.turnNumber += 1;
+
+  if (intent.type === "end_session") {
+    if (next.phase === "betting" || next.phase === "hand_settlement") {
+      syncBlackjackScores(next);
+      next.phase = "finished";
+      next.finishedAt = nowIso;
+      const matchResult = buildMatchResult(next);
+      events.push({ type: "match_ended", matchResult });
+      return { ok: true, state: next, events, matchResult };
+    }
+    casino.endAfterCurrentHand = true;
+    events.push({
+      type: "session_end_scheduled",
+      requestedByPlayerId: intent.playerId
+    });
+    return { ok: true, state: next, events };
+  }
+
+  if (intent.type === "rebuy") {
+    const amount = intent.amount ?? rules.startingChips;
+    seat.chips += amount;
+    seat.totalBoughtIn += amount;
+    seat.rebuysUsed += 1;
+    seat.isEliminated = seat.chips < rules.minBet;
+    seat.eliminatedAtHand = null;
+    seat.hasConfirmedNextHand = false;
+    seat.lastAction = `Rebuy +${amount}`;
+    syncBlackjackScores(next);
+    events.push({
+      type: "player_rebought",
+      playerId: intent.playerId,
+      amount,
+      isTopUp: false
+    });
+    return { ok: true, state: next, events };
+  }
+
+  if (intent.type === "cash_out") {
+    if (next.phase === "playing") {
+      seat.cashOutAfterHand = true;
+      seat.lastAction = "Cash Out Pending";
+      return { ok: true, state: next, events };
+    }
+    seat.hasCashedOut = true;
+    seat.cashOutAfterHand = false;
+    seat.isEliminated = true;
+    seat.eliminatedAtHand = seat.eliminatedAtHand ?? next.roundNumber;
+    seat.lastAction = "Cashed Out";
+    syncBlackjackScores(next);
+    events.push({
+      type: "player_cashed_out",
+      playerId: intent.playerId,
+      chips: seat.chips,
+      netProfit: seat.chips - seat.totalBoughtIn
+    });
+    const anyLeft = casino.seats.some(
+      (s) => !s.hasCashedOut && (!s.isEliminated || canBlackjackSeatRebuy(next, s))
+    );
+    if (!anyLeft) {
+      next.phase = "finished";
+      next.finishedAt = nowIso;
+      const matchResult = buildMatchResult(next);
+      events.push({ type: "match_ended", matchResult });
+      return { ok: true, state: next, events, matchResult };
+    }
+    return { ok: true, state: next, events };
+  }
 
   if (intent.type === "place_bet") {
     seat.chips -= intent.amount;

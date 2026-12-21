@@ -80,9 +80,10 @@ describe("PlayingCard", () => {
       tags: ["wild"]
     };
 
-    render(<PlayingCard card={wild} />);
+    const { container } = render(<PlayingCard card={wild} />);
     expect(screen.getByLabelText("Wild Card")).toBeInTheDocument();
-    expect(screen.getAllByText("WLD").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Wild")).toBeInTheDocument();
+    expect(container.querySelectorAll("svg").length).toBeGreaterThanOrEqual(2);
   });
 
   it("renders custom non-standard suits and colors cleanly", () => {

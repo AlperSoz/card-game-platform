@@ -112,7 +112,9 @@ export function MatchTableView() {
   >(null);
   const [tableInfoTab, setTableInfoTab] = useState<TableInfoTab | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const [showEndSessionConfirm, setShowEndSessionConfirm] = useState(false);
   const leaveDialogRef = useRef<HTMLDivElement>(null);
+  const endSessionDialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setChatOpen(tableInfoTab === "chat");
@@ -178,6 +180,9 @@ export function MatchTableView() {
   }, [displayState, wildPickerTarget, selectedCardIds]);
 
   useFocusTrap(leaveDialogRef, showLeaveConfirm, () => setShowLeaveConfirm(false));
+  useFocusTrap(endSessionDialogRef, showEndSessionConfirm, () =>
+    setShowEndSessionConfirm(false)
+  );
 
   const isCasinoMode = Boolean(displayState?.casino);
   const isSpectator = Boolean(
@@ -196,6 +201,7 @@ export function MatchTableView() {
 
   const isAnyModalOpen =
     showLeaveConfirm ||
+    showEndSessionConfirm ||
     isThemeDrawerOpen ||
     tableInfoTab !== null ||
     wildPickerTarget !== null ||
@@ -392,8 +398,11 @@ export function MatchTableView() {
             {displayState.presetName}
           </span>
           <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-xs text-[var(--text-primary)]">
-            {isCasinoMode ? "Hand" : "Round"} {displayState.roundNumber}/
-            {displayState.totalRounds}
+            {isCasinoMode ? "Hand" : "Round"} {displayState.roundNumber}
+            {displayState.sessionEndMode === "unlimited" ||
+            displayState.sessionEndMode === "elimination"
+              ? ""
+              : `/${displayState.totalRounds}`}
           </span>
           {hasTeams && (
             <div
@@ -508,6 +517,21 @@ export function MatchTableView() {
             <BookOpen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span className="hidden sm:inline">Rules</span>
           </button>
+
+          {isCasinoMode && isHost && !isSpectator && matchState && !postMatchResult && (
+            <button
+              type="button"
+              disabled={isSubmittingIntent || Boolean(displayState.casino?.endAfterCurrentHand)}
+              onClick={() => setShowEndSessionConfirm(true)}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-2.5 py-1 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/22 disabled:opacity-55"
+            >
+              <span>
+                {displayState.casino?.endAfterCurrentHand
+                  ? "Ending…"
+                  : "End Session"}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -839,11 +863,62 @@ export function MatchTableView() {
         </div>
       )}
 
+      {showEndSessionConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowEndSessionConfirm(false);
+          }}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+            ref={endSessionDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="end-session-title"
+          >
+            <h2
+              id="end-session-title"
+              className="font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]"
+            >
+              End Casino Session?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
+              {displayState.phase === "playing"
+                ? "The current hand will finish normally, then final standings will be recorded for everyone."
+                : "Final standings will be calculated and saved to Match History right away."}
+            </p>
+            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setShowEndSessionConfirm(false)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50"
+              >
+                Keep Playing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEndSessionConfirm(false);
+                  void submitIntent({ type: "end_session" });
+                }}
+                className="rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-xs font-bold text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+              >
+                End &amp; Record Results
+              </button>
+            </div>
+          </motion.div>
+        </div>
+      )}
+
       {postMatchResult && (
         <MatchResultsOverlay
           matchResult={postMatchResult.matchResult}
           viewerPlayerId={postMatchResult.finalState.viewerPlayerId}
           isCasino={Boolean(postMatchResult.finalState.casino)}
+          scoringMode={postMatchResult.finalState.scoringMode}
           onPlayAgain={isHost ? () => void rematch() : undefined}
           onReturnToLobby={dismissPostMatch}
           onReturnToBuilder={

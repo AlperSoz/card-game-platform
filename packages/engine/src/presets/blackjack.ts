@@ -58,10 +58,15 @@ export const BLACKJACK_PRESET: GameDefinition = {
     maxHandsPerSeat: 2,
     splitMatchingRule: "same_value",
     dealerPeeksForBlackjack: true,
-    reshuffleThresholdRatio: 0.25
+    reshuffleThresholdRatio: 0.25,
+    rebuy: {
+      enabled: false,
+      maxRebuys: 0
+    }
   },
   roundRules: {
     totalRounds: 10,
+    sessionEndMode: "fixed_rounds",
     endCondition: "hand_settlement",
     betweenRoundsExchange: {
       enabled: false,
@@ -114,20 +119,39 @@ export const BLACKJACK_PRESET: GameDefinition = {
     {
       id: "handsPerSession",
       label: "Hands per Session",
-      description: "Number of hands played before final chip standings.",
+      description:
+        "Number of hands played before final standings, or play unlimited until the host ends the session.",
       controlType: "select",
       defaultValue: 10,
       options: [
         { label: "5 hands", value: 5 },
         { label: "10 hands", value: 10 },
-        { label: "20 hands", value: 20 }
+        { label: "20 hands", value: 20 },
+        { label: "Unlimited (Host Ends)", value: "unlimited" }
       ],
       patches: [
-        {
-          op: "set",
-          path: "roundRules.totalRounds",
-          value: "$value"
-        }
+        { op: "set", path: "roundRules.sessionEndMode", value: "fixed_rounds", whenValue: 5 },
+        { op: "set", path: "roundRules.totalRounds", value: 5, whenValue: 5 },
+        { op: "set", path: "roundRules.sessionEndMode", value: "fixed_rounds", whenValue: 10 },
+        { op: "set", path: "roundRules.totalRounds", value: 10, whenValue: 10 },
+        { op: "set", path: "roundRules.sessionEndMode", value: "fixed_rounds", whenValue: 20 },
+        { op: "set", path: "roundRules.totalRounds", value: 20, whenValue: 20 },
+        { op: "set", path: "roundRules.sessionEndMode", value: "unlimited", whenValue: "unlimited" }
+      ]
+    },
+    {
+      id: "allowRebuys",
+      label: "Allow Rebuys",
+      description:
+        "Let players who bust below the minimum bet rebuy their starting chips and rank by Net Profit.",
+      controlType: "boolean",
+      defaultValue: false,
+      patches: [
+        { op: "set", path: "playRules.rebuy.enabled", value: "$value" },
+        { op: "set", path: "playRules.rebuy.maxRebuys", value: -1, whenValue: true },
+        { op: "set", path: "playRules.rebuy.maxRebuys", value: 0, whenValue: false },
+        { op: "set", path: "roundRules.scoring.mode", value: "net_profit", whenValue: true },
+        { op: "set", path: "roundRules.scoring.mode", value: "chip_stack", whenValue: false }
       ]
     },
     {
