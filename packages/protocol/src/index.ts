@@ -74,6 +74,7 @@ export {
   PresetRecordSchema,
   PresetSourceSchema,
   PresetSummarySchema,
+  TogglePresetLikeResponseSchema,
   UpdatePresetRequestSchema,
   type CreatePresetRequest,
   type ListMatchResultsResponse,
@@ -82,8 +83,26 @@ export {
   type PresetRecord,
   type PresetSource,
   type PresetSummary,
+  type TogglePresetLikeResponse,
   type UpdatePresetRequest
 } from "./presets.js";
+
+export {
+  FriendEntrySchema,
+  FriendRequestEntrySchema,
+  FriendshipStatusSchema,
+  FriendsListResponseSchema,
+  PlayerRelationshipSchema,
+  PublicPlayerProfileResponseSchema,
+  SendFriendRequestBodySchema,
+  type FriendEntry,
+  type FriendRequestEntry,
+  type FriendshipStatus,
+  type FriendsListResponse,
+  type PlayerRelationship,
+  type PublicPlayerProfileResponse,
+  type SendFriendRequestBody
+} from "./friends.js";
 
 export {
   BotDifficultySchema,

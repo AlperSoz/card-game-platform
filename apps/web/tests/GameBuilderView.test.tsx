@@ -23,6 +23,9 @@ describe("GameBuilderView", () => {
       updatedAt: "2026-12-18T00:00:00.000Z",
       authorPlayerId: null,
       authorDisplayName: null,
+      likeCount: 0,
+      likedByMe: false,
+      playCount: 0,
       definition: {
         ...cloned,
         meta: {

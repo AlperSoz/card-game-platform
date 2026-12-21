@@ -4,6 +4,7 @@ import { ArrowRight, Clock, Eye, Star, Users } from "lucide-react";
 interface PublicLobbyCardProps {
   lobby: PublicLobbySummary;
   isFavorite: boolean;
+  isFriendTable?: boolean | undefined;
   onToggleFavorite: (presetId: string) => void;
   onJoin: (roomId: string) => void;
   onWatch: (roomId: string) => void;
@@ -13,6 +14,7 @@ interface PublicLobbyCardProps {
 export function PublicLobbyCard({
   lobby,
   isFavorite,
+  isFriendTable = false,
   onToggleFavorite,
   onJoin,
   onWatch,
@@ -22,10 +24,21 @@ export function PublicLobbyCard({
   const isLive = lobby.status === "in_match";
 
   return (
-    <div className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition hover:border-[var(--accent-primary)]/40">
+    <div
+      className={`flex flex-col justify-between rounded-2xl border bg-[var(--bg-surface)] p-5 transition ${
+        isFriendTable
+          ? "border-[var(--accent-primary)]/55 shadow-[0_0_20px_rgba(229,184,105,0.08)] hover:border-[var(--accent-primary)]/80"
+          : "border-[var(--border-subtle)] hover:border-[var(--accent-primary)]/40"
+      }`}
+    >
       <div>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
+            {isFriendTable && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/18 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+                Friend
+              </span>
+            )}
             <span className="rounded-full border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
               {lobby.presetName}
             </span>

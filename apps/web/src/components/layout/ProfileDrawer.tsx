@@ -33,6 +33,7 @@ export function ProfileDrawer() {
   const updateProfileDisplayName = useAppStore(
     (s) => s.updateProfileDisplayName
   );
+  const togglePublicProfile = useAppStore((s) => s.togglePublicProfile);
   const changePassword = useAppStore((s) => s.changePassword);
   const rotateRecoveryCode = useAppStore((s) => s.rotateRecoveryCode);
   const pendingRecoveryCode = useAppStore((s) => s.pendingRecoveryCode);
@@ -231,6 +232,44 @@ export function ProfileDrawer() {
                   </button>
                 </div>
               </form>
+
+              {/* Profile Privacy (Registered Accounts) */}
+              {isRegistered && (
+                <section className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      Public Profile
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      {profile?.isPublicProfile
+                        ? "Anyone can view your stats, history, and custom games."
+                        : "Friends only — hidden from other players."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(profile?.isPublicProfile)}
+                    aria-label="Public Profile"
+                    onClick={() =>
+                      void togglePublicProfile(!profile?.isPublicProfile)
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition ${
+                      profile?.isPublicProfile
+                        ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition ${
+                        profile?.isPublicProfile
+                          ? "translate-x-6 bg-[var(--accent-contrast)]"
+                          : "translate-x-1 bg-[var(--text-muted)]"
+                      }`}
+                    />
+                  </button>
+                </section>
+              )}
 
               {/* Career Stats */}
               <section aria-labelledby="profile-stats-heading">

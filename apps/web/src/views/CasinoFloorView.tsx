@@ -189,6 +189,7 @@ export function CasinoFloorView() {
   const presets = useAppStore((s) => s.presets);
   const lobbies = useAppStore((s) => s.lobbies);
   const favoritePresetIds = useAppStore((s) => s.favoritePresetIds);
+  const friends = useAppStore((s) => s.friends);
   const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
   const isLoadingLobbies = useAppStore((s) => s.isLoadingLobbies);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
@@ -207,8 +208,15 @@ export function CasinoFloorView() {
     return () => window.clearInterval(timer);
   }, [refreshLobbies]);
 
+  const friendIdSet = new Set(friends.map((f) => f.playerId));
+  const isFriendLobby = (lobby: (typeof lobbies)[number]) =>
+    (lobby.hostPlayerId !== undefined && friendIdSet.has(lobby.hostPlayerId)) ||
+    (lobby.seatedPlayerIds ?? []).some((id) => friendIdSet.has(id));
+
   const casinoPresets = presets.filter((p) => p.category === "casino");
-  const casinoLobbies = lobbies.filter((l) => l.category === "casino");
+  const casinoLobbies = lobbies
+    .filter((l) => l.category === "casino")
+    .sort((a, b) => Number(isFriendLobby(b)) - Number(isFriendLobby(a)));
 
   const handleJoinCode = async (e: FormEvent) => {
     e.preventDefault();
@@ -307,6 +315,7 @@ export function CasinoFloorView() {
                 key={lobby.roomId}
                 lobby={lobby}
                 isFavorite={favoritePresetIds.includes(lobby.presetId)}
+                isFriendTable={isFriendLobby(lobby)}
                 onToggleFavorite={toggleFavoritePreset}
                 onJoin={(roomId) => void joinRoom({ roomId })}
                 onWatch={(roomId) =>

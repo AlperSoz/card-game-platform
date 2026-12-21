@@ -12,12 +12,15 @@ import type {
   ChatMessage,
   ClientGameIntent,
   CosmeticCatalogItem,
+  FriendEntry,
+  FriendRequestEntry,
   GuestSession,
   MatchResultRecord,
   PresetRecord,
   PresetSummary,
   ProfileCosmetics,
   PublicLobbySummary,
+  PublicPlayerProfileResponse,
   QuickReactionId,
   RoomSnapshot,
   RoomVisibility,
@@ -30,6 +33,7 @@ import type {
 } from "@talo/protocol";
 import { create } from "zustand";
 import {
+  acceptFriendRequestApi,
   adminDeleteUserApi,
   adminListUsersApi,
   adminUpdateUserRoleApi,
@@ -39,6 +43,8 @@ import {
   createPresetApi,
   deleteMyAccountApi,
   deletePresetApi,
+  fetchFriendsApi,
+  fetchPlayerProfileApi,
   getPresetApi,
   getProfileMeApi,
   listLobbiesApi,
@@ -46,8 +52,11 @@ import {
   listPresetsApi,
   loginAccountApi,
   registerAccountApi,
+  removeFriendApi,
   resetPasswordApi,
   rotateRecoveryCodeApi,
+  sendFriendRequestApi,
+  togglePresetLikeApi,
   updatePresetApi,
   updateProfileMeApi
 } from "../lib/api.js";
@@ -139,7 +148,12 @@ export interface PostMatchState {
 }
 
 export type MainView = "lobbies" | "casino" | "studio" | "history";
-export type LobbyFilterTab = "all" | "builtin" | "custom" | "favorites";
+export type LobbyFilterTab =
+  | "all"
+  | "friends"
+  | "builtin"
+  | "custom"
+  | "favorites";
 export type PlaytestOrigin = "builder" | "studio" | "casino" | null;
 export type AuthModalMode = "upgrade" | "login" | "register" | "reset" | null;
 
@@ -203,6 +217,15 @@ interface AppState {
   adminUsers: AdminUserSummary[];
   isLoadingAdminUsers: boolean;
 
+  isFriendsDrawerOpen: boolean;
+  friends: FriendEntry[];
+  incomingFriendRequests: FriendRequestEntry[];
+  outgoingFriendRequests: FriendRequestEntry[];
+  isLoadingFriends: boolean;
+  viewedProfileUsername: string | null;
+  viewedProfile: PublicPlayerProfileResponse | null;
+  isLoadingViewedProfile: boolean;
+
   sound: SoundPreferences;
   matchHistory: MatchResultRecord[];
   isLoadingHistory: boolean;
@@ -265,6 +288,16 @@ interface AppState {
     password: string;
   }) => Promise<boolean>;
   updateProfileDisplayName: (displayName: string) => Promise<boolean>;
+  togglePublicProfile: (enabled: boolean) => Promise<boolean>;
+  openFriendsDrawer: () => void;
+  closeFriendsDrawer: () => void;
+  refreshFriends: () => Promise<void>;
+  sendFriendRequest: (username: string) => Promise<boolean>;
+  acceptFriendRequest: (requestId: string) => Promise<boolean>;
+  removeFriend: (targetId: string) => Promise<boolean>;
+  openPlayerProfile: (username: string) => Promise<void>;
+  closePlayerProfile: () => void;
+  togglePresetLike: (presetId: string) => Promise<boolean>;
 
   toggleSoundMuted: () => void;
   setSoundVolume: (volume: number) => void;
@@ -489,6 +522,9 @@ export const useAppStore = create<AppState>((set, get) => {
         void get().ensurePresetDefinition(payload.room.presetId);
       }
       void get().refreshProfile({ syncTheme: true });
+      if (payload.session.accountKind === "registered") {
+        void get().refreshFriends();
+      }
 
       const pendingInvite = get().pendingInviteCode;
       const pendingPreset = get().pendingPresetCode;
@@ -905,6 +941,15 @@ export const useAppStore = create<AppState>((set, get) => {
     isAdminDrawerOpen: false,
     adminUsers: [],
     isLoadingAdminUsers: false,
+
+    isFriendsDrawerOpen: false,
+    friends: [],
+    incomingFriendRequests: [],
+    outgoingFriendRequests: [],
+    isLoadingFriends: false,
+    viewedProfileUsername: null,
+    viewedProfile: null,
+    isLoadingViewedProfile: false,
 
     sound: loadStoredSoundPreferences(),
     matchHistory: [],
@@ -1325,6 +1370,7 @@ export const useAppStore = create<AppState>((set, get) => {
         });
 
         await get().refreshCatalog();
+        void get().refreshFriends();
         connectWithToken(res.session.token);
         pushToast({
           tone: "success",
@@ -1512,6 +1558,7 @@ export const useAppStore = create<AppState>((set, get) => {
         });
 
         await get().refreshCatalog();
+        void get().refreshFriends();
         if (!get().room) {
           connectWithToken(res.session.token);
         }
@@ -1570,6 +1617,7 @@ export const useAppStore = create<AppState>((set, get) => {
         });
 
         await get().refreshCatalog();
+        void get().refreshFriends();
         connectWithToken(res.session.token);
 
         pushToast({
@@ -1704,6 +1752,12 @@ export const useAppStore = create<AppState>((set, get) => {
         isProfileDrawerOpen: false,
         isAdminDrawerOpen: false,
         adminUsers: [],
+        isFriendsDrawerOpen: false,
+        friends: [],
+        incomingFriendRequests: [],
+        outgoingFriendRequests: [],
+        viewedProfileUsername: null,
+        viewedProfile: null,
         authModalMode: null,
         authError: null,
         pendingRecoveryCode: null,
@@ -1725,10 +1779,225 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
 
+    async togglePublicProfile(enabled) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        const res = await updateProfileMeApi({ isPublicProfile: enabled }, token);
+        set({ profile: res.profile });
+        pushToast({
+          tone: "success",
+          title: enabled ? "Profile set to Public" : "Profile set to Friends Only",
+          message: enabled
+            ? "Anyone can now view your stats, history, and custom games."
+            : "Only accepted friends can view your stats, history, and custom games."
+        });
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not update privacy",
+          message:
+            error instanceof ApiClientError ? error.message : "Request failed"
+        });
+        return false;
+      }
+    },
+
+    openFriendsDrawer() {
+      set({ isFriendsDrawerOpen: true });
+      if (get().session?.accountKind === "registered") {
+        void get().refreshFriends();
+      }
+    },
+
+    closeFriendsDrawer() {
+      set({ isFriendsDrawerOpen: false });
+    },
+
+    async refreshFriends() {
+      const session = get().session;
+      if (!session || session.accountKind !== "registered") return;
+      set({ isLoadingFriends: true });
+      try {
+        const res = await fetchFriendsApi(session.token);
+        set({
+          friends: res.friends,
+          incomingFriendRequests: res.incomingRequests,
+          outgoingFriendRequests: res.outgoingRequests,
+          isLoadingFriends: false
+        });
+      } catch {
+        set({ isLoadingFriends: false });
+      }
+    },
+
+    async sendFriendRequest(username) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        const res = await sendFriendRequestApi(username, token);
+        pushToast({
+          tone: "success",
+          title:
+            res.status === "accepted"
+              ? "Friend added!"
+              : "Friend request sent",
+          message:
+            res.status === "accepted"
+              ? `You and @${username.replace(/^@/, "")} are now friends.`
+              : `Waiting for @${username.replace(/^@/, "")} to accept.`
+        });
+        await get().refreshFriends();
+        const viewed = get().viewedProfileUsername;
+        if (viewed && viewed.toLowerCase() === username.replace(/^@/, "").toLowerCase()) {
+          await get().openPlayerProfile(viewed);
+        }
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not add friend",
+          message:
+            error instanceof ApiClientError ? error.message : "Request failed"
+        });
+        return false;
+      }
+    },
+
+    async acceptFriendRequest(requestId) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        await acceptFriendRequestApi(requestId, token);
+        pushToast({ tone: "success", title: "Friend request accepted" });
+        await get().refreshFriends();
+        const viewed = get().viewedProfileUsername;
+        if (viewed) {
+          await get().openPlayerProfile(viewed);
+        }
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not accept request",
+          message:
+            error instanceof ApiClientError ? error.message : "Request failed"
+        });
+        return false;
+      }
+    },
+
+    async removeFriend(targetId) {
+      const token = get().session?.token;
+      if (!token) return false;
+      try {
+        await removeFriendApi(targetId, token);
+        pushToast({ tone: "info", title: "Updated friends list" });
+        await get().refreshFriends();
+        const viewed = get().viewedProfileUsername;
+        if (viewed) {
+          await get().openPlayerProfile(viewed);
+        }
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not remove friend",
+          message:
+            error instanceof ApiClientError ? error.message : "Request failed"
+        });
+        return false;
+      }
+    },
+
+    async openPlayerProfile(username) {
+      const clean = username.trim().replace(/^@/, "");
+      if (!clean) return;
+      set({
+        viewedProfileUsername: clean,
+        isLoadingViewedProfile: true
+      });
+      try {
+        const res = await fetchPlayerProfileApi(
+          clean,
+          get().session?.token ?? null
+        );
+        set({ viewedProfile: res, isLoadingViewedProfile: false });
+      } catch (error) {
+        set({
+          viewedProfile: null,
+          viewedProfileUsername: null,
+          isLoadingViewedProfile: false
+        });
+        pushToast({
+          tone: "error",
+          title: "Profile unavailable",
+          message:
+            error instanceof ApiClientError ? error.message : "Player not found"
+        });
+      }
+    },
+
+    closePlayerProfile() {
+      set({ viewedProfileUsername: null, viewedProfile: null });
+    },
+
+    async togglePresetLike(presetId) {
+      const session = get().session;
+      if (!session || session.accountKind !== "registered") {
+        pushToast({
+          tone: "info",
+          title: "Account required to upvote",
+          message: "Create a free account to upvote community games."
+        });
+        set({ authModalMode: "upgrade", authError: null });
+        return false;
+      }
+      try {
+        const res = await togglePresetLikeApi(presetId, session.token);
+        set((state) => ({
+          presets: state.presets.map((p) =>
+            p.id === presetId
+              ? { ...p, likeCount: res.likeCount, likedByMe: res.liked }
+              : p
+          ),
+          previewPreset:
+            state.previewPreset && state.previewPreset.id === presetId
+              ? {
+                  ...state.previewPreset,
+                  likeCount: res.likeCount,
+                  likedByMe: res.liked
+                }
+              : state.previewPreset,
+          viewedProfile: state.viewedProfile
+            ? {
+                ...state.viewedProfile,
+                customPresets: state.viewedProfile.customPresets.map((p) =>
+                  p.id === presetId
+                    ? { ...p, likeCount: res.likeCount, likedByMe: res.liked }
+                    : p
+                )
+              }
+            : null
+        }));
+        return true;
+      } catch (error) {
+        pushToast({
+          tone: "error",
+          title: "Could not upvote",
+          message:
+            error instanceof ApiClientError ? error.message : "Request failed"
+        });
+        return false;
+      }
+    },
+
     async refreshCatalog() {
       try {
+        const token = get().session?.token ?? null;
         const [presets, lobbies] = await Promise.all([
-          listPresetsApi(),
+          listPresetsApi(token),
           listLobbiesApi()
         ]);
         set({ presets, lobbies });
@@ -1758,7 +2027,10 @@ export const useAppStore = create<AppState>((set, get) => {
       if (cached) return cached;
 
       try {
-        const record = await getPresetApi(presetId);
+        const record = await getPresetApi(
+          presetId,
+          get().session?.token ?? null
+        );
         set((state) => ({
           presetDefinitions: {
             ...state.presetDefinitions,
@@ -1832,7 +2104,7 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!key) return null;
       set({ isLoadingPreset: true });
       try {
-        const record = await getPresetApi(key);
+        const record = await getPresetApi(key, get().session?.token ?? null);
         set((state) => ({
           previewPreset: record,
           isLoadingPreset: false,
@@ -1880,7 +2152,10 @@ export const useAppStore = create<AppState>((set, get) => {
     async openBuilderClone(idOrCode) {
       set({ isLoadingPreset: true });
       try {
-        const record = await getPresetApi(idOrCode);
+        const record = await getPresetApi(
+          idOrCode,
+          get().session?.token ?? null
+        );
         const existingIds = new Set(get().presets.map((p) => p.id));
         const cloned = cloneGameDefinition(record.definition, existingIds);
         set((state) => ({
@@ -1916,7 +2191,7 @@ export const useAppStore = create<AppState>((set, get) => {
     async openBuilderEdit(id) {
       set({ isLoadingPreset: true });
       try {
-        const record = await getPresetApi(id);
+        const record = await getPresetApi(id, get().session?.token ?? null);
         if (record.source !== "custom") {
           set({ isLoadingPreset: false });
           pushToast({
@@ -1978,7 +2253,9 @@ export const useAppStore = create<AppState>((set, get) => {
           saved = await updatePresetApi(definition.meta.id, definition, token);
         }
 
-        const refreshedPresets = await listPresetsApi().catch(() => null);
+        const refreshedPresets = await listPresetsApi(
+          get().session?.token ?? null
+        ).catch(() => null);
         set((state) => {
           const nextSummary = {
             id: saved.id,
@@ -1994,7 +2271,10 @@ export const useAppStore = create<AppState>((set, get) => {
             createdAt: saved.createdAt,
             updatedAt: saved.updatedAt,
             authorPlayerId: saved.authorPlayerId,
-            authorDisplayName: saved.authorDisplayName
+            authorDisplayName: saved.authorDisplayName,
+            likeCount: saved.likeCount ?? 0,
+            likedByMe: saved.likedByMe ?? false,
+            playCount: saved.playCount ?? 0
           };
           const fallbackPresets = state.presets.some((p) => p.id === saved.id)
             ? state.presets.map((p) => (p.id === saved.id ? nextSummary : p))

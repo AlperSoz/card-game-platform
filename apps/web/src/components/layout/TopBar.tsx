@@ -7,6 +7,7 @@ import {
   Shield,
   ShieldCheck,
   Sparkles,
+  Users,
   Wifi,
   WifiOff
 } from "lucide-react";
@@ -32,6 +33,8 @@ export function TopBar() {
   const setActiveMainView = useAppStore((s) => s.setActiveMainView);
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
   const openProfileDrawer = useAppStore((s) => s.openProfileDrawer);
+  const openFriendsDrawer = useAppStore((s) => s.openFriendsDrawer);
+  const incomingFriendRequests = useAppStore((s) => s.incomingFriendRequests);
   const openAdminDrawer = useAppStore((s) => s.openAdminDrawer);
   const openAuthModal = useAppStore((s) => s.openAuthModal);
   const signOut = useAppStore((s) => s.signOut);
@@ -121,6 +124,23 @@ export function TopBar() {
 
         <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
           <SoundControl />
+          {session && (
+            <button
+              type="button"
+              onClick={openFriendsDrawer}
+              className="relative inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] xl:px-2.5"
+              title="Friends"
+              aria-label="Friends"
+            >
+              <Users className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden xl:inline">Friends</span>
+              {incomingFriendRequests.length > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1 font-mono text-[9px] font-bold text-[var(--accent-contrast)]">
+                  {incomingFriendRequests.length}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={openThemeDrawer}

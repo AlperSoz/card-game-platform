@@ -58,6 +58,16 @@ const AccountAuthModal = lazy(() =>
     default: m.AccountAuthModal
   }))
 );
+const FriendsDrawer = lazy(() =>
+  import("./components/social/FriendsDrawer.js").then((m) => ({
+    default: m.FriendsDrawer
+  }))
+);
+const PlayerProfileModal = lazy(() =>
+  import("./components/social/PlayerProfileModal.js").then((m) => ({
+    default: m.PlayerProfileModal
+  }))
+);
 
 function ViewLoadingFallback() {
   return (
@@ -86,6 +96,7 @@ export function App() {
   const openBuilderClone = useAppStore((s) => s.openBuilderClone);
   const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
   const deleteCustomPreset = useAppStore((s) => s.deleteCustomPreset);
+  const togglePresetLike = useAppStore((s) => s.togglePresetLike);
   const closeHostModal = useAppStore((s) => s.closeHostModal);
   const cancelPendingJoinRequest = useAppStore(
     (s) => s.cancelPendingJoinRequest
@@ -123,6 +134,8 @@ export function App() {
         <ProfileDrawer />
         <AdminDrawer />
         <AccountAuthModal />
+        <FriendsDrawer />
+        <PlayerProfileModal />
       </Suspense>
 
       {isBootstrapping ? (
@@ -170,6 +183,7 @@ export function App() {
                 : false
             }
             onToggleFavorite={(presetId) => toggleFavoritePreset(presetId)}
+            onToggleLike={(presetId) => void togglePresetLike(presetId)}
             onClose={closePresetPreview}
             onHostRoom={(presetId) => openHostModalForPreset(presetId)}
             onPlaytestWithBots={(presetId) =>

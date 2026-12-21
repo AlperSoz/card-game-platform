@@ -350,6 +350,7 @@ export class CosmeticsService {
       equippedCosmetics,
       unlockedCosmeticIds: unlockedIds,
       favoritePresetIds: user.favoritePresetIds,
+      isPublicProfile: user.isPublicProfile,
       virtualBankroll: user.virtualBankroll,
       stats
     };

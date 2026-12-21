@@ -65,6 +65,7 @@ const SAMPLE_PROFILE: UserProfile = {
   username: null,
   accountKind: "guest",
   role: "user",
+  isPublicProfile: false,
   createdAt: "2026-12-19T12:00:00.000Z",
   updatedAt: "2026-12-19T12:00:00.000Z",
   equippedCosmetics: {
@@ -98,7 +99,10 @@ const OWNED_PRESET: PresetSummary = {
   createdAt: "2026-12-19T12:00:00.000Z",
   updatedAt: "2026-12-19T12:00:00.000Z",
   authorPlayerId: "usr_guest",
-  authorDisplayName: "AlperGuest"
+  authorDisplayName: "AlperGuest",
+  likeCount: 0,
+  likedByMe: false,
+  playCount: 0
 };
 
 const OTHER_PRESET: PresetSummary = {
@@ -115,7 +119,10 @@ const OTHER_PRESET: PresetSummary = {
   createdAt: "2026-12-19T12:00:00.000Z",
   updatedAt: "2026-12-19T12:00:00.000Z",
   authorPlayerId: "usr_someone_else",
-  authorDisplayName: "Besa"
+  authorDisplayName: "Besa",
+  likeCount: 0,
+  likedByMe: false,
+  playCount: 0
 };
 
 describe("Phase 10 — Profiles, Auth, Entitlements & Ownership UI", () => {

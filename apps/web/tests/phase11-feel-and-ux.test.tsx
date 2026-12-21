@@ -51,7 +51,10 @@ const PRESETS: PresetSummary[] = [
     createdAt: null,
     updatedAt: null,
     authorPlayerId: null,
-    authorDisplayName: null
+    authorDisplayName: null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   },
   {
     id: "turbo_custom_a",
@@ -67,7 +70,10 @@ const PRESETS: PresetSummary[] = [
     createdAt: "2026-12-19T10:00:00.000Z",
     updatedAt: "2026-12-19T10:00:00.000Z",
     authorPlayerId: "p1",
-    authorDisplayName: "Alper"
+    authorDisplayName: "Alper",
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   },
   {
     id: "turbo_custom_b",
@@ -83,7 +89,10 @@ const PRESETS: PresetSummary[] = [
     createdAt: "2026-12-19T10:00:00.000Z",
     updatedAt: "2026-12-19T10:00:00.000Z",
     authorPlayerId: "p1",
-    authorDisplayName: "Alper"
+    authorDisplayName: "Alper",
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   }
 ];
 
@@ -103,6 +112,7 @@ const LOBBIES: PublicLobbySummary[] = [
     minPlayers: 2,
     maxPlayers: 6,
     hostDisplayName: "HostA",
+    seatedPlayerIds: [],
     createdAt: "2026-12-19T12:00:00.000Z"
   },
   {
@@ -120,6 +130,7 @@ const LOBBIES: PublicLobbySummary[] = [
     minPlayers: 2,
     maxPlayers: 4,
     hostDisplayName: "HostB",
+    seatedPlayerIds: [],
     createdAt: "2026-12-19T12:01:00.000Z"
   }
 ];

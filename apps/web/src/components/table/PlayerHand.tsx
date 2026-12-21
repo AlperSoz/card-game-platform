@@ -268,7 +268,14 @@ export function PlayerHand({
   }
 
   const maxTiltDeg =
-    containerWidth < 520 ? Math.min(4.5, count * 0.35) : Math.min(8, count * 0.55);
+    count >= 18
+      ? 2.5
+      : count >= 13
+        ? 4
+        : containerWidth < 520
+          ? Math.min(4.5, count * 0.35)
+          : Math.min(8, count * 0.55);
+  const arcAmplitude = count >= 18 ? 5 : count >= 13 ? 8 : 12;
 
   return (
     <div ref={containerRef} className="flex w-full min-w-0 flex-col items-center">
@@ -380,7 +387,7 @@ export function PlayerHand({
               const normalized =
                 count > 1 ? (idx / (count - 1)) * 2 - 1 : 0; // -1 .. +1
               const angle = normalized * maxTiltDeg;
-              const arcDrop = Math.pow(normalized, 2) * 12;
+              const arcDrop = Math.pow(normalized, 2) * arcAmplitude;
               const badgeText = isExchangeHighlight
                 ? highlightBadge
                 : isOpeningRequired
@@ -491,16 +498,15 @@ export function PlayerHand({
                   }}
                   style={{
                     marginLeft: idx === 0 ? 0 : `${overlapPx}px`,
-                    zIndex: isDragging ? idx + 1 : selected ? 40 + idx : idx + 1,
+                    zIndex: idx + 1,
                     transformOrigin: "bottom center"
                   }}
                   animate={{
-                    y: selected ? -24 : arcDrop,
-                    rotate: selected ? angle * 0.35 : angle
+                    y: selected ? -26 : arcDrop,
+                    rotate: selected ? 0 : angle
                   }}
                   whileHover={{
-                    y: selected ? -28 : arcDrop - 12,
-                    zIndex: isDragging ? idx + 1 : 60
+                    y: selected ? -30 : arcDrop - 10
                   }}
                   transition={{ type: "spring", stiffness: 380, damping: 26 }}
                 >

@@ -39,7 +39,10 @@ const PRESET_SUMMARIES: PresetSummary[] = [
     createdAt: null,
     updatedAt: null,
     authorPlayerId: null,
-    authorDisplayName: null
+    authorDisplayName: null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   },
   {
     id: "color_rush",
@@ -55,7 +58,10 @@ const PRESET_SUMMARIES: PresetSummary[] = [
     createdAt: null,
     updatedAt: null,
     authorPlayerId: null,
-    authorDisplayName: null
+    authorDisplayName: null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   }
 ];
 

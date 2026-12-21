@@ -8,10 +8,14 @@ import {
   LoginAccountRequestSchema,
   RegisterAccountRequestSchema,
   ResetPasswordRequestSchema,
+  SendFriendRequestBodySchema,
   UpdatePresetRequestSchema,
   UpdateProfileRequestSchema,
   type AdminUserSummary,
-  type MatchResultRecord
+  type FriendEntry,
+  type FriendRequestEntry,
+  type MatchResultRecord,
+  type PlayerRelationship
 } from "@talo/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ZodError, z } from "zod";
@@ -162,6 +166,22 @@ export function registerHttpRoutes(
       return null;
     }
     return { session: auth.session, user: liveUser };
+  };
+
+  const requireRegisteredUser = async (
+    request: FastifyRequest,
+    reply: FastifyReply
+  ): Promise<{ session: SessionTokenPayload; user: StoredUserRecord } | null> => {
+    const auth = await requireUser(request, reply);
+    if (!auth) return null;
+    if (auth.user.accountKind !== "registered") {
+      void reply.code(403).send({
+        code: "REGISTERED_ACCOUNT_REQUIRED",
+        message: "Create a free registered account to use this feature"
+      });
+      return null;
+    }
+    return auth;
   };
 
   const toAdminSummary = (
@@ -481,12 +501,16 @@ export function registerHttpRoutes(
         displayName?: string | undefined;
         equippedCosmetics?: typeof nextCosmetics;
         favoritePresetIds?: string[] | undefined;
+        isPublicProfile?: boolean | undefined;
       } = {};
       if (parsed.data.displayName !== undefined) {
         patch.displayName = parsed.data.displayName;
       }
       if (nextCosmetics !== undefined) {
         patch.equippedCosmetics = nextCosmetics;
+      }
+      if (parsed.data.isPublicProfile !== undefined) {
+        patch.isPublicProfile = parsed.data.isPublicProfile;
       }
       if (parsed.data.favoritePresetIds !== undefined) {
         const seen = new Set<string>();
@@ -750,14 +774,21 @@ export function registerHttpRoutes(
     return { deleted: true, playerId: targetId, deletePresets };
   });
 
-  app.get("/api/presets", async () => {
-    return { presets: presetService.listPresets() };
+  app.get("/api/presets", async (request) => {
+    const caller = resolveActiveUser(request);
+    return {
+      presets: presetService.listPresets(caller?.user.playerId ?? null)
+    };
   });
 
   app.get<{ Params: { idOrCode: string } }>(
     "/api/presets/:idOrCode",
     async (request, reply) => {
-      const preset = presetService.getPreset(request.params.idOrCode);
+      const caller = resolveActiveUser(request);
+      const preset = presetService.getPreset(
+        request.params.idOrCode,
+        caller?.user.playerId ?? null
+      );
       if (!preset) {
         return reply.code(404).send({
           code: "PRESET_NOT_FOUND",
@@ -765,6 +796,271 @@ export function registerHttpRoutes(
         });
       }
       return { preset };
+    }
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/presets/:id/like",
+    rateCfg(120, "1 minute"),
+    async (request, reply) => {
+      const auth = await requireRegisteredUser(request, reply);
+      if (!auth) return;
+      try {
+        return presetService.toggleCustomPresetLike(
+          request.params.id,
+          auth.user.playerId
+        );
+      } catch (error) {
+        if (error instanceof PresetServiceError) {
+          return reply.code(error.statusCode).send({
+            code: error.code,
+            message: error.message
+          });
+        }
+        throw error;
+      }
+    }
+  );
+
+  // Friends & Social Profiles (Phase 15)
+  app.get("/api/friends", async (request, reply) => {
+    const auth = await requireRegisteredUser(request, reply);
+    if (!auth) return;
+
+    const myId = auth.user.playerId;
+    const rows = storage.listFriendshipsForUser(myId);
+    const friends: FriendEntry[] = [];
+    const incomingRequests: FriendRequestEntry[] = [];
+    const outgoingRequests: FriendRequestEntry[] = [];
+
+    for (const row of rows) {
+      const otherId = row.requesterId === myId ? row.addresseeId : row.requesterId;
+      const other = storage.getUserById(otherId);
+      if (!other || other.accountKind !== "registered" || !other.username) {
+        continue;
+      }
+
+      if (row.status === "accepted") {
+        const presence = roomManager.getPlayerPublicPresence(other.playerId);
+        friends.push({
+          playerId: other.playerId,
+          username: other.username,
+          displayName: other.displayName,
+          isPublicProfile: other.isPublicProfile,
+          since: row.updatedAt,
+          isOnline: presence.isOnline,
+          activeRoomId: presence.activeRoomId,
+          activeRoomName: presence.activeRoomName,
+          activePresetName: presence.activePresetName
+        });
+      } else if (row.addresseeId === myId) {
+        incomingRequests.push({
+          requestId: row.id,
+          playerId: other.playerId,
+          username: other.username,
+          displayName: other.displayName,
+          createdAt: row.createdAt,
+          direction: "incoming"
+        });
+      } else {
+        outgoingRequests.push({
+          requestId: row.id,
+          playerId: other.playerId,
+          username: other.username,
+          displayName: other.displayName,
+          createdAt: row.createdAt,
+          direction: "outgoing"
+        });
+      }
+    }
+
+    friends.sort((a, b) => {
+      if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+
+    return { friends, incomingRequests, outgoingRequests };
+  });
+
+  app.post(
+    "/api/friends/request",
+    rateCfg(40, "10 minutes"),
+    async (request, reply) => {
+      const auth = await requireRegisteredUser(request, reply);
+      if (!auth) return;
+
+      const parsed = SendFriendRequestBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send(formatZodError(parsed.error));
+      }
+
+      const target = storage.getUserByUsername(
+        parsed.data.username.trim().replace(/^@/, "")
+      );
+      if (!target || target.accountKind !== "registered" || !target.username) {
+        return reply.code(404).send({
+          code: "USER_NOT_FOUND",
+          message: `No registered player found with username '@${parsed.data.username.trim().replace(/^@/, "")}'`
+        });
+      }
+
+      if (target.playerId === auth.user.playerId) {
+        return reply.code(400).send({
+          code: "CANNOT_ADD_SELF",
+          message: "You cannot send a friend request to yourself"
+        });
+      }
+
+      const existing = storage.getFriendshipBetween(
+        auth.user.playerId,
+        target.playerId
+      );
+      if (existing) {
+        if (existing.status === "accepted") {
+          return reply.code(409).send({
+            code: "ALREADY_FRIENDS",
+            message: `You are already friends with @${target.username}`
+          });
+        }
+        if (existing.requesterId === auth.user.playerId) {
+          return reply.code(409).send({
+            code: "REQUEST_ALREADY_SENT",
+            message: `Friend request already sent to @${target.username}`
+          });
+        }
+        // Mutual incoming request -> auto-accept cleanly!
+        const accepted = storage.acceptFriendRequest(
+          existing.id,
+          auth.user.playerId
+        );
+        return reply.code(200).send({
+          status: "accepted",
+          friendship: accepted
+        });
+      }
+
+      const created = storage.createFriendRequest(
+        auth.user.playerId,
+        target.playerId
+      );
+      return reply.code(201).send({
+        status: "pending",
+        friendship: created
+      });
+    }
+  );
+
+  app.post<{ Params: { requestId: string } }>(
+    "/api/friends/requests/:requestId/accept",
+    async (request, reply) => {
+      const auth = await requireRegisteredUser(request, reply);
+      if (!auth) return;
+
+      const accepted = storage.acceptFriendRequest(
+        request.params.requestId,
+        auth.user.playerId
+      );
+      if (!accepted) {
+        return reply.code(404).send({
+          code: "REQUEST_NOT_FOUND",
+          message: "Incoming friend request not found"
+        });
+      }
+      return { status: "accepted", friendship: accepted };
+    }
+  );
+
+  app.delete<{ Params: { targetId: string } }>(
+    "/api/friends/:targetId",
+    async (request, reply) => {
+      const auth = await requireRegisteredUser(request, reply);
+      if (!auth) return;
+
+      const deleted = storage.deleteFriendship(
+        auth.user.playerId,
+        request.params.targetId
+      );
+      if (!deleted) {
+        return reply.code(404).send({
+          code: "FRIENDSHIP_NOT_FOUND",
+          message: "Friend or request not found"
+        });
+      }
+      return { removed: true };
+    }
+  );
+
+  app.get<{ Params: { username: string } }>(
+    "/api/users/:username/profile",
+    async (request, reply) => {
+      const cleanUsername = request.params.username.trim().replace(/^@/, "");
+      const target = storage.getUserByUsername(cleanUsername);
+      if (!target || target.accountKind !== "registered" || !target.username) {
+        return reply.code(404).send({
+          code: "USER_NOT_FOUND",
+          message: `Player '@${cleanUsername}' was not found`
+        });
+      }
+
+      const caller = resolveActiveUser(request);
+      let relationship: PlayerRelationship = "none";
+      if (caller) {
+        if (caller.user.playerId === target.playerId) {
+          relationship = "self";
+        } else if (caller.user.accountKind === "registered") {
+          const fs = storage.getFriendshipBetween(
+            caller.user.playerId,
+            target.playerId
+          );
+          if (fs) {
+            if (fs.status === "accepted") {
+              relationship = "friend";
+            } else if (fs.requesterId === caller.user.playerId) {
+              relationship = "outgoing_request";
+            } else {
+              relationship = "incoming_request";
+            }
+          }
+        }
+      }
+
+      const canViewDetails =
+        relationship === "self" ||
+        relationship === "friend" ||
+        target.isPublicProfile;
+
+      if (!canViewDetails) {
+        return {
+          playerId: target.playerId,
+          username: target.username,
+          displayName: target.displayName,
+          createdAt: target.createdAt,
+          isPublicProfile: target.isPublicProfile,
+          relationship,
+          canViewDetails: false,
+          stats: null,
+          recentMatches: [],
+          customPresets: []
+        };
+      }
+
+      return {
+        playerId: target.playerId,
+        username: target.username,
+        displayName: target.displayName,
+        createdAt: target.createdAt,
+        isPublicProfile: target.isPublicProfile,
+        relationship,
+        canViewDetails: true,
+        stats: storage.getPlayerCareerStats(target.playerId),
+        recentMatches: storage
+          .listMatchResultsForPlayer(target.playerId, 15)
+          .map(redactMatchRecord),
+        customPresets: presetService.listPresetsByAuthor(
+          target.playerId,
+          caller?.user.playerId ?? null
+        )
+      };
     }
   );
 

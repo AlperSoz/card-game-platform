@@ -5,28 +5,34 @@ import {
   AuthSessionProfileResponseSchema,
   CosmeticCatalogItemSchema,
   CreateGuestSessionResponseSchema,
+  FriendsListResponseSchema,
   ListLobbiesResponseSchema,
   ListMatchResultsResponseSchema,
   ListPresetsResponseSchema,
   MatchResultRecordSchema,
   PresetRecordSchema,
   ProfileMeResponseSchema,
+  PublicPlayerProfileResponseSchema,
   RotateRecoveryCodeResponseSchema,
+  TogglePresetLikeResponseSchema,
   UpdateProfileResponseSchema,
   type AdminUserSummary,
   type AuthSessionProfileResponse,
   type ChangePasswordRequest,
   type CosmeticCatalogItem,
   type CreateGuestSessionResponse,
+  type FriendsListResponse,
   type LoginAccountRequest,
   type MatchResultRecord,
   type PresetRecord,
   type PresetSummary,
   type ProfileMeResponse,
   type PublicLobbySummary,
+  type PublicPlayerProfileResponse,
   type RegisterAccountRequest,
   type ResetPasswordRequest,
   type RotateRecoveryCodeResponse,
+  type TogglePresetLikeResponse,
   type UpdateProfileRequest,
   type UpdateProfileResponse,
   type UserRole
@@ -270,14 +276,21 @@ export async function adminDeleteUserApi(
   );
 }
 
-export async function listPresetsApi(): Promise<PresetSummary[]> {
-  const res = await fetchJson("/api/presets", (raw) =>
-    ListPresetsResponseSchema.parse(raw)
+export async function listPresetsApi(
+  token?: string | null
+): Promise<PresetSummary[]> {
+  const res = await fetchJson(
+    "/api/presets",
+    (raw) => ListPresetsResponseSchema.parse(raw),
+    token ? { headers: buildHeaders(token, false) } : undefined
   );
   return res.presets;
 }
 
-export async function getPresetApi(idOrCode: string): Promise<PresetRecord> {
+export async function getPresetApi(
+  idOrCode: string,
+  token?: string | null
+): Promise<PresetRecord> {
   return fetchJson(
     `/api/presets/${encodeURIComponent(idOrCode)}`,
     (raw) => {
@@ -285,7 +298,98 @@ export async function getPresetApi(idOrCode: string): Promise<PresetRecord> {
         throw new Error("Missing preset field");
       }
       return PresetRecordSchema.parse((raw as { preset: unknown }).preset);
+    },
+    token ? { headers: buildHeaders(token, false) } : undefined
+  );
+}
+
+export async function togglePresetLikeApi(
+  presetId: string,
+  token: string
+): Promise<TogglePresetLikeResponse> {
+  return fetchJson(
+    `/api/presets/${encodeURIComponent(presetId)}/like`,
+    (raw) => TogglePresetLikeResponseSchema.parse(raw),
+    {
+      method: "POST",
+      headers: buildHeaders(token, false)
     }
+  );
+}
+
+export async function fetchFriendsApi(
+  token: string
+): Promise<FriendsListResponse> {
+  return fetchJson(
+    "/api/friends",
+    (raw) => FriendsListResponseSchema.parse(raw),
+    {
+      headers: buildHeaders(token, false)
+    }
+  );
+}
+
+export async function sendFriendRequestApi(
+  username: string,
+  token: string
+): Promise<{ status: "pending" | "accepted" }> {
+  return fetchJson(
+    "/api/friends/request",
+    (raw) => {
+      if (raw === null || typeof raw !== "object" || !("status" in raw)) {
+        throw new Error("Missing status field");
+      }
+      return {
+        status:
+          (raw as { status: string }).status === "accepted"
+            ? "accepted"
+            : "pending"
+      };
+    },
+    {
+      method: "POST",
+      headers: buildHeaders(token, true),
+      body: JSON.stringify({ username })
+    }
+  );
+}
+
+export async function acceptFriendRequestApi(
+  requestId: string,
+  token: string
+): Promise<{ status: "accepted" }> {
+  return fetchJson(
+    `/api/friends/requests/${encodeURIComponent(requestId)}/accept`,
+    () => ({ status: "accepted" as const }),
+    {
+      method: "POST",
+      headers: buildHeaders(token, false)
+    }
+  );
+}
+
+export async function removeFriendApi(
+  targetId: string,
+  token: string
+): Promise<{ removed: boolean }> {
+  return fetchJson(
+    `/api/friends/${encodeURIComponent(targetId)}`,
+    () => ({ removed: true }),
+    {
+      method: "DELETE",
+      headers: buildHeaders(token, false)
+    }
+  );
+}
+
+export async function fetchPlayerProfileApi(
+  username: string,
+  token?: string | null
+): Promise<PublicPlayerProfileResponse> {
+  return fetchJson(
+    `/api/users/${encodeURIComponent(username.trim().replace(/^@/, ""))}/profile`,
+    (raw) => PublicPlayerProfileResponseSchema.parse(raw),
+    token ? { headers: buildHeaders(token, false) } : undefined
   );
 }
 

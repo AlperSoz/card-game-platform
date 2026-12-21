@@ -25,6 +25,7 @@ export interface StoredUserRecord {
   role: UserRole;
   equippedCosmetics: ProfileCosmetics;
   favoritePresetIds: string[];
+  isPublicProfile: boolean;
   virtualBankroll: number;
   createdAt: string;
   updatedAt: string;
@@ -46,6 +47,15 @@ export interface UserEntitlementRecord {
 
 export type PlayerCareerStats = UserProfileStats;
 
+export interface StoredFriendshipRecord {
+  id: string;
+  requesterId: string;
+  addresseeId: string;
+  status: "pending" | "accepted";
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StorageRepository {
   createPreset(
     definition: GameDefinition,
@@ -55,10 +65,18 @@ export interface StorageRepository {
   getPresetById(id: string): PresetRecord | null;
   getPresetByShareCode(shareCode: string): PresetRecord | null;
   listCustomPresets(): PresetRecord[];
+  listCustomPresetsByAuthor(playerId: string): PresetRecord[];
   updatePreset(id: string, definition: GameDefinition): PresetRecord | null;
   deletePreset(id: string): boolean;
   countCustomPresetsByAuthor(playerId: string): number;
   listCustomPresetCountsByAuthor(): Record<string, number>;
+  incrementPresetPlayCount(presetId: string): void;
+  togglePresetLike(
+    presetId: string,
+    playerId: string
+  ): { liked: boolean; likeCount: number };
+  getPresetLikeCounts(): Record<string, number>;
+  listUserLikedPresetIds(playerId: string): string[];
 
   upsertGuestUser(input: {
     playerId: string;
@@ -87,6 +105,7 @@ export interface StorageRepository {
       displayName?: string | undefined;
       equippedCosmetics?: ProfileCosmetics | undefined;
       favoritePresetIds?: string[] | undefined;
+      isPublicProfile?: boolean | undefined;
     }
   ): StoredUserRecord | null;
   updateUserRole(
@@ -128,8 +147,28 @@ export interface StorageRepository {
     presetId?: string;
     limit?: number;
   }): MatchResultRecord[];
+  listMatchResultsForPlayer(
+    playerId: string,
+    limit?: number
+  ): MatchResultRecord[];
   getPlayerCareerStats(playerId: string): PlayerCareerStats;
   listAllUserMatchCounts(): Record<string, number>;
+
+  getFriendshipBetween(
+    playerAId: string,
+    playerBId: string
+  ): StoredFriendshipRecord | null;
+  getFriendshipById(requestId: string): StoredFriendshipRecord | null;
+  listFriendshipsForUser(playerId: string): StoredFriendshipRecord[];
+  createFriendRequest(
+    requesterId: string,
+    addresseeId: string
+  ): StoredFriendshipRecord;
+  acceptFriendRequest(
+    requestId: string,
+    addresseeId: string
+  ): StoredFriendshipRecord | null;
+  deleteFriendship(playerId: string, targetOrRequestId: string): boolean;
 
   close(): void;
 }

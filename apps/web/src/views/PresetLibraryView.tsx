@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Star,
+  ThumbsUp,
   Trash2,
   Users
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { buildPresetShareUrl } from "../lib/storage.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 type SourceFilter = "all" | "builtin" | "custom" | "favorites";
+type CommunitySort = "newest" | "popular" | "most_played";
 
 export interface PresetLibraryViewProps {
   presetsOverride?: readonly PresetSummary[];
@@ -28,6 +30,7 @@ export interface PresetLibraryViewProps {
   isAdminOverride?: boolean;
   favoritePresetIdsOverride?: readonly string[];
   onToggleFavorite?: (presetId: string) => void;
+  onToggleLike?: (presetId: string) => void;
   onCreateScratch?: () => void;
   onImportCode?: (code: string) => void;
   onPreviewPreset?: (idOrCode: string) => void;
@@ -44,6 +47,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const storeProfile = useAppStore((s) => s.profile);
   const storeFavoriteIds = useAppStore((s) => s.favoritePresetIds);
   const storeToggleFavorite = useAppStore((s) => s.toggleFavoritePreset);
+  const storeToggleLike = useAppStore((s) => s.togglePresetLike);
   const isLoadingPreset = useAppStore((s) => s.isLoadingPreset);
   const refreshCatalog = useAppStore((s) => s.refreshCatalog);
   const openBuilderCreate = useAppStore((s) => s.openBuilderCreate);
@@ -63,6 +67,8 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   );
   const onToggleFavorite =
     props.onToggleFavorite ?? ((id: string) => storeToggleFavorite(id));
+  const onToggleLike =
+    props.onToggleLike ?? ((id: string) => void storeToggleLike(id));
   const currentPlayerId =
     props.currentPlayerIdOverride !== undefined
       ? props.currentPlayerIdOverride
@@ -91,6 +97,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
 
   const [shareCodeInput, setShareCodeInput] = useState("");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [sortBy, setSortBy] = useState<CommunitySort>("newest");
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -112,7 +119,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
 
   const filteredPresets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return presets.filter((preset) => {
+    const matched = presets.filter((preset) => {
       if (sourceFilter === "favorites" && !favoriteSet.has(preset.id)) {
         return false;
       }
@@ -130,7 +137,18 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
         (preset.shareCode?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [presets, searchQuery, sourceFilter, favoriteSet]);
+    if (sortBy === "popular") {
+      return [...matched].sort(
+        (a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0) || (b.playCount ?? 0) - (a.playCount ?? 0)
+      );
+    }
+    if (sortBy === "most_played") {
+      return [...matched].sort(
+        (a, b) => (b.playCount ?? 0) - (a.playCount ?? 0) || (b.likeCount ?? 0) - (a.likeCount ?? 0)
+      );
+    }
+    return matched;
+  }, [presets, searchQuery, sourceFilter, favoriteSet, sortBy]);
 
   const builtinCount = presets.filter((p) => p.source === "builtin").length;
   const customCount = presets.filter((p) => p.source === "custom").length;
@@ -260,16 +278,29 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
           ))}
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search presets or codes..."
-            aria-label="Search presets"
-            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none"
-          />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as CommunitySort)}
+            aria-label="Sort presets"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+          >
+            <option value="newest">Newest</option>
+            <option value="popular">Popular (Likes)</option>
+            <option value="most_played">Most Played</option>
+          </select>
+
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search presets or codes..."
+              aria-label="Search presets"
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 pl-9 pr-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -378,13 +409,45 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                   <p className="mt-1 line-clamp-2 min-h-[2.5rem] text-xs leading-relaxed text-[var(--text-muted)]">
                     {preset.description}
                   </p>
-                  {preset.source === "custom" && preset.authorDisplayName && (
-                    <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                      By{" "}
-                      <span className="font-semibold text-[var(--text-primary)]">
-                        {preset.authorDisplayName}
+                  {preset.source === "custom" && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span>
+                        {preset.authorDisplayName ? (
+                          <>
+                            By{" "}
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {preset.authorDisplayName}
+                            </span>
+                          </>
+                        ) : (
+                          "Community Preset"
+                        )}
                       </span>
-                    </p>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Play className="h-2.5 w-2.5" />
+                          {preset.playCount ?? 0} plays
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onToggleLike(preset.id)}
+                          aria-label={`Upvote ${preset.name}`}
+                          aria-pressed={Boolean(preset.likedByMe)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono transition ${
+                            preset.likedByMe
+                              ? "border-[var(--accent-primary)]/60 bg-[var(--accent-primary)]/18 font-bold text-[var(--accent-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <ThumbsUp
+                            className={`h-3 w-3 ${
+                              preset.likedByMe ? "fill-[var(--accent-primary)]" : ""
+                            }`}
+                          />
+                          <span>{preset.likeCount ?? 0}</span>
+                        </button>
+                      </div>
+                    </div>
                   )}
 
                   {preset.shareCode && (

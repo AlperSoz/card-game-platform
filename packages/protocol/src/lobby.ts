@@ -118,7 +118,9 @@ export const PublicLobbySummarySchema = z.object({
   teamsEnabled: z.boolean().default(false),
   minPlayers: z.number().int().min(1),
   maxPlayers: z.number().int().min(1),
+  hostPlayerId: z.string().min(1).optional(),
   hostDisplayName: DisplayNameSchema,
+  seatedPlayerIds: z.array(z.string().min(1)).default([]),
   createdAt: z.string().min(1)
 });
 export type PublicLobbySummary = z.infer<typeof PublicLobbySummarySchema>;

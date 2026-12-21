@@ -1231,7 +1231,7 @@ export function PokerTable({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={!isViewerTurn || isSubmitting}
+                    disabled={!isViewerTurn || isSubmitting || toCall === 0}
                     onClick={() =>
                       void onSubmitIntent({
                         type: "poker_action",

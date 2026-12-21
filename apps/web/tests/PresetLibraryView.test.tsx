@@ -18,7 +18,10 @@ const SAMPLE_PRESETS: PresetSummary[] = [
     createdAt: null,
     updatedAt: null,
     authorPlayerId: null,
-    authorDisplayName: null
+    authorDisplayName: null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   },
   {
     id: "turbo_custom",
@@ -34,7 +37,10 @@ const SAMPLE_PRESETS: PresetSummary[] = [
     createdAt: "2026-12-18T00:00:00.000Z",
     updatedAt: "2026-12-18T00:00:00.000Z",
     authorPlayerId: null,
-    authorDisplayName: null
+    authorDisplayName: null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0
   }
 ];
 

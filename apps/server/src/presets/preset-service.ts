@@ -21,7 +21,12 @@ export class PresetServiceError extends Error {
   }
 }
 
-function toSummary(record: PresetRecord): PresetSummary {
+function toSummary(
+  record: PresetRecord,
+  likeCounts?: Record<string, number>,
+  likedSet?: Set<string>
+): PresetSummary {
+  const isCustom = record.source === "custom";
   return {
     id: record.id,
     shareCode: record.shareCode,
@@ -36,7 +41,10 @@ function toSummary(record: PresetRecord): PresetSummary {
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     authorPlayerId: record.authorPlayerId,
-    authorDisplayName: record.authorDisplayName
+    authorDisplayName: record.authorDisplayName,
+    likeCount: isCustom ? (likeCounts?.[record.id] ?? record.likeCount ?? 0) : 0,
+    likedByMe: isCustom ? (likedSet?.has(record.id) ?? record.likedByMe ?? false) : false,
+    playCount: isCustom ? (record.playCount ?? 0) : 0
   };
 }
 
@@ -56,6 +64,9 @@ function builtinToRecord(definition: GameDefinition): PresetRecord {
     updatedAt: null,
     authorPlayerId: null,
     authorDisplayName: null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: 0,
     definition
   };
 }
@@ -71,15 +82,37 @@ function generateShareCode(): string {
 export class PresetService {
   constructor(private readonly storage: StorageRepository) {}
 
-  listPresets(): PresetSummary[] {
+  listPresets(viewerPlayerId?: string | null): PresetSummary[] {
     const builtins = Object.values(BUILTIN_PRESETS).map((def) =>
       toSummary(builtinToRecord(def))
     );
-    const custom = this.storage.listCustomPresets().map(toSummary);
+    const likeCounts = this.storage.getPresetLikeCounts();
+    const likedSet = viewerPlayerId
+      ? new Set(this.storage.listUserLikedPresetIds(viewerPlayerId))
+      : undefined;
+    const custom = this.storage
+      .listCustomPresets()
+      .map((rec) => toSummary(rec, likeCounts, likedSet));
     return [...builtins, ...custom];
   }
 
-  getPreset(idOrShareCode: string): PresetRecord | null {
+  listPresetsByAuthor(
+    authorPlayerId: string,
+    viewerPlayerId?: string | null
+  ): PresetSummary[] {
+    const likeCounts = this.storage.getPresetLikeCounts();
+    const likedSet = viewerPlayerId
+      ? new Set(this.storage.listUserLikedPresetIds(viewerPlayerId))
+      : undefined;
+    return this.storage
+      .listCustomPresetsByAuthor(authorPlayerId)
+      .map((rec) => toSummary(rec, likeCounts, likedSet));
+  }
+
+  getPreset(
+    idOrShareCode: string,
+    viewerPlayerId?: string | null
+  ): PresetRecord | null {
     const key = idOrShareCode.trim();
     if (!key) return null;
 
@@ -88,12 +121,43 @@ export class PresetService {
       return builtinToRecord(builtin);
     }
 
-    const byId = this.storage.getPresetById(key);
-    if (byId) {
-      return byId;
-    }
+    const record =
+      this.storage.getPresetById(key) ??
+      this.storage.getPresetByShareCode(key.toUpperCase());
+    if (!record) return null;
 
-    return this.storage.getPresetByShareCode(key.toUpperCase());
+    const likeCounts = this.storage.getPresetLikeCounts();
+    const likedSet = viewerPlayerId
+      ? new Set(this.storage.listUserLikedPresetIds(viewerPlayerId))
+      : undefined;
+    return {
+      ...record,
+      likeCount: likeCounts[record.id] ?? 0,
+      likedByMe: likedSet?.has(record.id) ?? false
+    };
+  }
+
+  toggleCustomPresetLike(
+    presetId: string,
+    playerId: string
+  ): { presetId: string; liked: boolean; likeCount: number } {
+    if (BUILTIN_PRESETS[presetId]) {
+      throw new PresetServiceError(
+        "NOT_CUSTOM_PRESET",
+        "Only custom Studio games can be upvoted",
+        400
+      );
+    }
+    const existing = this.storage.getPresetById(presetId);
+    if (!existing) {
+      throw new PresetServiceError(
+        "PRESET_NOT_FOUND",
+        `Custom preset '${presetId}' was not found`,
+        404
+      );
+    }
+    const result = this.storage.togglePresetLike(presetId, playerId);
+    return { presetId: existing.id, ...result };
   }
 
   createCustomPreset(

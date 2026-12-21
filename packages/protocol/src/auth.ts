@@ -54,6 +54,7 @@ export const UserProfileSchema = z.object({
   equippedCosmetics: ProfileCosmeticsSchema,
   unlockedCosmeticIds: z.string().min(1).array(),
   favoritePresetIds: z.string().min(1).array().default([]),
+  isPublicProfile: z.boolean().default(false),
   virtualBankroll: z.number().int().nonnegative(),
   stats: UserProfileStatsSchema
 });
@@ -99,7 +100,8 @@ export type LoginAccountRequest = z.infer<typeof LoginAccountRequestSchema>;
 export const UpdateProfileRequestSchema = z.object({
   displayName: DisplayNameSchema.optional(),
   equippedCosmetics: ProfileCosmeticsSchema.partial().optional(),
-  favoritePresetIds: z.string().min(1).max(64).array().max(100).optional()
+  favoritePresetIds: z.string().min(1).max(64).array().max(100).optional(),
+  isPublicProfile: z.boolean().optional()
 });
 export type UpdateProfileRequest = z.infer<typeof UpdateProfileRequestSchema>;
 

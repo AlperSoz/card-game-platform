@@ -10,6 +10,7 @@ import {
   Play,
   SlidersHorizontal,
   Star,
+  ThumbsUp,
   Trash2,
   Trophy,
   Users,
@@ -31,6 +32,7 @@ interface PresetPreviewModalProps {
   isAdmin?: boolean;
   isFavorite?: boolean;
   onToggleFavorite?: (presetId: string) => void;
+  onToggleLike?: (presetId: string) => void;
   onClose: () => void;
   onHostRoom: (presetId: string) => void;
   onPlaytestWithBots?: (presetId: string) => void;
@@ -102,6 +104,7 @@ export function PresetPreviewModal({
   isAdmin = false,
   isFavorite = false,
   onToggleFavorite,
+  onToggleLike,
   onClose,
   onHostRoom,
   onPlaytestWithBots,
@@ -204,6 +207,34 @@ export function PresetPreviewModal({
                 <span className="rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
                   Yours
                 </span>
+              )}
+              {preset.source === "custom" && (
+                <>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                    <Play className="h-2.5 w-2.5" />
+                    {preset.playCount ?? 0} plays
+                  </span>
+                  {onToggleLike && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleLike(preset.id)}
+                      aria-label={`Upvote ${preset.name}`}
+                      aria-pressed={Boolean(preset.likedByMe)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] transition ${
+                        preset.likedByMe
+                          ? "border-[var(--accent-primary)]/60 bg-[var(--accent-primary)]/18 font-bold text-[var(--accent-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-muted)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <ThumbsUp
+                        className={`h-3 w-3 ${
+                          preset.likedByMe ? "fill-[var(--accent-primary)]" : ""
+                        }`}
+                      />
+                      <span>{preset.likeCount ?? 0}</span>
+                    </button>
+                  )}
+                </>
               )}
               {preset.source === "custom" && preset.authorDisplayName && (
                 <span className="text-[11px] text-[var(--text-muted)]">

@@ -366,13 +366,52 @@ export class RoomManager {
           teamsEnabled: room.teamsEnabled,
           minPlayers: room.effectiveDefinition.meta.minPlayers,
           maxPlayers: room.effectiveDefinition.meta.maxPlayers,
+          hostPlayerId: room.hostPlayerId,
           hostDisplayName: host?.displayName ?? "Host",
+          seatedPlayerIds: room.players
+            .filter((p) => !p.isBot)
+            .map((p) => p.playerId),
           createdAt: room.createdAt
         });
       }
     }
     lobbies.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return lobbies;
+  }
+
+  getPlayerPublicPresence(playerId: string): {
+    isOnline: boolean;
+    activeRoomId: string | null;
+    activeRoomName: string | null;
+    activePresetName: string | null;
+  } {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return {
+        isOnline: false,
+        activeRoomId: null,
+        activeRoomName: null,
+        activePresetName: null
+      };
+    }
+    const seated = room.players.find((p) => p.playerId === playerId);
+    const spectator = room.spectators.find((s) => s.playerId === playerId);
+    const isOnline = Boolean(seated?.isConnected || spectator?.isConnected);
+    // Only expose room details when public so private invite codes/rooms never leak.
+    if (room.visibility === "public") {
+      return {
+        isOnline,
+        activeRoomId: room.roomId,
+        activeRoomName: room.name,
+        activePresetName: room.effectiveDefinition.meta.name
+      };
+    }
+    return {
+      isOnline,
+      activeRoomId: null,
+      activeRoomName: null,
+      activePresetName: null
+    };
   }
 
   createRoom(
@@ -1617,6 +1656,12 @@ export class RoomManager {
     room.matchState = created.state;
     room.lastMatchResult = null;
     room.consecutiveBotActions = 0;
+
+    try {
+      this.storage.incrementPresetPlayCount(room.presetId);
+    } catch {
+      // Built-in presets have no row in custom_presets; safe to ignore.
+    }
 
     const perPlayerStates = this.buildPerPlayerViews(room, created.state);
     this.callbacks.onMatchStarted?.(

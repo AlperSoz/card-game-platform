@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   GameDefinitionSchema,
@@ -19,6 +20,7 @@ import type {
   PlayerCareerStats,
   PresetAuthorInfo,
   StorageRepository,
+  StoredFriendshipRecord,
   StoredUserRecord,
   UserEntitlementRecord
 } from "./repository.js";
@@ -31,6 +33,16 @@ interface PresetRow {
   definition_json: string;
   author_player_id: string | null;
   author_display_name: string | null;
+  play_count: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface FriendshipRow {
+  id: string;
+  requester_id: string;
+  addressee_id: string;
+  status: string;
   created_at: string;
   updated_at: string;
 }
@@ -47,6 +59,7 @@ interface UserRow {
   role: string | null;
   equipped_cosmetics_json: string;
   favorite_preset_ids_json: string | null;
+  is_public_profile: number | null;
   virtual_bankroll: number;
   created_at: string;
   updated_at: string;
@@ -89,7 +102,21 @@ function mapPresetRow(row: PresetRow): PresetRecord {
     updatedAt: row.updated_at,
     authorPlayerId: row.author_player_id ?? null,
     authorDisplayName: row.author_display_name ?? null,
+    likeCount: 0,
+    likedByMe: false,
+    playCount: typeof row.play_count === "number" ? Math.max(0, row.play_count) : 0,
     definition
+  };
+}
+
+function mapFriendshipRow(row: FriendshipRow): StoredFriendshipRecord {
+  return {
+    id: row.id,
+    requesterId: row.requester_id,
+    addresseeId: row.addressee_id,
+    status: row.status === "accepted" ? "accepted" : "pending",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
   };
 }
 
@@ -147,6 +174,7 @@ function mapUserRow(row: UserRow): StoredUserRecord {
     role,
     equippedCosmetics: parseCosmetics(row.equipped_cosmetics_json),
     favoritePresetIds: parseFavoritePresetIds(row.favorite_preset_ids_json),
+    isPublicProfile: Number(row.is_public_profile ?? 0) === 1,
     virtualBankroll: row.virtual_bankroll,
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -175,9 +203,12 @@ function mapMatchResultRow(row: MatchResultRow): MatchResultRecord {
 }
 
 const USER_SELECT_COLUMNS =
-  "player_id, username, password_hash, recovery_code_hash, token_version, admin_demoted_at, display_name, account_kind, role, equipped_cosmetics_json, favorite_preset_ids_json, virtual_bankroll, created_at, updated_at";
+  "player_id, username, password_hash, recovery_code_hash, token_version, admin_demoted_at, display_name, account_kind, role, equipped_cosmetics_json, favorite_preset_ids_json, is_public_profile, virtual_bankroll, created_at, updated_at";
 
-const LATEST_SCHEMA_VERSION = 13;
+const PRESET_SELECT_COLUMNS =
+  "id, share_code, name, version, definition_json, author_player_id, author_display_name, play_count, created_at, updated_at";
+
+const LATEST_SCHEMA_VERSION = 14;
 
 export class SqliteStorageRepository implements StorageRepository {
   private readonly db: DatabaseSync;
@@ -283,6 +314,27 @@ export class SqliteStorageRepository implements StorageRepository {
         details_json TEXT NOT NULL,
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS friendships (
+        id TEXT PRIMARY KEY,
+        requester_id TEXT NOT NULL,
+        addressee_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (requester_id, addressee_id),
+        FOREIGN KEY (requester_id) REFERENCES users(player_id) ON DELETE CASCADE,
+        FOREIGN KEY (addressee_id) REFERENCES users(player_id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS preset_likes (
+        preset_id TEXT NOT NULL,
+        player_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (preset_id, player_id),
+        FOREIGN KEY (preset_id) REFERENCES custom_presets(id) ON DELETE CASCADE,
+        FOREIGN KEY (player_id) REFERENCES users(player_id) ON DELETE CASCADE
+      );
     `);
 
     // Legacy safe column migrations
@@ -300,6 +352,11 @@ export class SqliteStorageRepository implements StorageRepository {
         "ALTER TABLE custom_presets ADD COLUMN author_display_name TEXT;"
       );
     }
+    if (!presetColNames.has("play_count")) {
+      this.db.exec(
+        "ALTER TABLE custom_presets ADD COLUMN play_count INTEGER NOT NULL DEFAULT 0;"
+      );
+    }
 
     const userCols = this.db
       .prepare("PRAGMA table_info(users)")
@@ -308,6 +365,11 @@ export class SqliteStorageRepository implements StorageRepository {
     if (!userColNames.has("favorite_preset_ids_json")) {
       this.db.exec(
         "ALTER TABLE users ADD COLUMN favorite_preset_ids_json TEXT NOT NULL DEFAULT '[]';"
+      );
+    }
+    if (!userColNames.has("is_public_profile")) {
+      this.db.exec(
+        "ALTER TABLE users ADD COLUMN is_public_profile INTEGER NOT NULL DEFAULT 0;"
       );
     }
     if (!userColNames.has("role")) {
@@ -342,6 +404,12 @@ export class SqliteStorageRepository implements StorageRepository {
         ON match_participants (player_id, recorded_at DESC);
       CREATE INDEX IF NOT EXISTS idx_users_kind_updated
         ON users (account_kind, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_friendships_requester
+        ON friendships (requester_id, status);
+      CREATE INDEX IF NOT EXISTS idx_friendships_addressee
+        ON friendships (addressee_id, status);
+      CREATE INDEX IF NOT EXISTS idx_preset_likes_preset
+        ON preset_likes (preset_id);
     `);
 
     const versionRow = this.db
@@ -440,7 +508,7 @@ export class SqliteStorageRepository implements StorageRepository {
 
   getPresetById(id: string): PresetRecord | null {
     const stmt = this.db.prepare(`
-      SELECT id, share_code, name, version, definition_json, author_player_id, author_display_name, created_at, updated_at
+      SELECT ${PRESET_SELECT_COLUMNS}
       FROM custom_presets
       WHERE id = ?
     `);
@@ -450,7 +518,7 @@ export class SqliteStorageRepository implements StorageRepository {
 
   getPresetByShareCode(shareCode: string): PresetRecord | null {
     const stmt = this.db.prepare(`
-      SELECT id, share_code, name, version, definition_json, author_player_id, author_display_name, created_at, updated_at
+      SELECT ${PRESET_SELECT_COLUMNS}
       FROM custom_presets
       WHERE share_code = ?
     `);
@@ -462,12 +530,86 @@ export class SqliteStorageRepository implements StorageRepository {
 
   listCustomPresets(): PresetRecord[] {
     const stmt = this.db.prepare(`
-      SELECT id, share_code, name, version, definition_json, author_player_id, author_display_name, created_at, updated_at
+      SELECT ${PRESET_SELECT_COLUMNS}
       FROM custom_presets
       ORDER BY updated_at DESC, id ASC
     `);
     const rows = stmt.all() as unknown as PresetRow[];
     return rows.map(mapPresetRow);
+  }
+
+  listCustomPresetsByAuthor(playerId: string): PresetRecord[] {
+    const stmt = this.db.prepare(`
+      SELECT ${PRESET_SELECT_COLUMNS}
+      FROM custom_presets
+      WHERE author_player_id = ?
+      ORDER BY updated_at DESC, id ASC
+    `);
+    const rows = stmt.all(playerId) as unknown as PresetRow[];
+    return rows.map(mapPresetRow);
+  }
+
+  incrementPresetPlayCount(presetId: string): void {
+    this.db
+      .prepare(
+        "UPDATE custom_presets SET play_count = play_count + 1 WHERE id = ?"
+      )
+      .run(presetId);
+  }
+
+  togglePresetLike(
+    presetId: string,
+    playerId: string
+  ): { liked: boolean; likeCount: number } {
+    return this.runInTransaction(() => {
+      const existing = this.db
+        .prepare(
+          "SELECT 1 as ok FROM preset_likes WHERE preset_id = ? AND player_id = ?"
+        )
+        .get(presetId, playerId) as { ok: number } | undefined;
+      let liked: boolean;
+      if (existing) {
+        this.db
+          .prepare(
+            "DELETE FROM preset_likes WHERE preset_id = ? AND player_id = ?"
+          )
+          .run(presetId, playerId);
+        liked = false;
+      } else {
+        this.db
+          .prepare(
+            "INSERT INTO preset_likes (preset_id, player_id, created_at) VALUES (?, ?, ?)"
+          )
+          .run(presetId, playerId, new Date().toISOString());
+        liked = true;
+      }
+      const countRow = this.db
+        .prepare(
+          "SELECT COUNT(*) as cnt FROM preset_likes WHERE preset_id = ?"
+        )
+        .get(presetId) as { cnt: number } | undefined;
+      return { liked, likeCount: countRow ? Number(countRow.cnt) : 0 };
+    });
+  }
+
+  getPresetLikeCounts(): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        "SELECT preset_id, COUNT(*) as cnt FROM preset_likes GROUP BY preset_id"
+      )
+      .all() as unknown as Array<{ preset_id: string; cnt: number }>;
+    const counts: Record<string, number> = {};
+    for (const row of rows) {
+      counts[row.preset_id] = Number(row.cnt);
+    }
+    return counts;
+  }
+
+  listUserLikedPresetIds(playerId: string): string[] {
+    const rows = this.db
+      .prepare("SELECT preset_id FROM preset_likes WHERE player_id = ?")
+      .all(playerId) as unknown as Array<{ preset_id: string }>;
+    return rows.map((r) => r.preset_id);
   }
 
   updatePreset(id: string, definition: GameDefinition): PresetRecord | null {
@@ -699,6 +841,7 @@ export class SqliteStorageRepository implements StorageRepository {
       displayName?: string | undefined;
       equippedCosmetics?: ProfileCosmetics | undefined;
       favoritePresetIds?: string[] | undefined;
+      isPublicProfile?: boolean | undefined;
     }
   ): StoredUserRecord | null {
     return this.runInTransaction(() => {
@@ -711,18 +854,23 @@ export class SqliteStorageRepository implements StorageRepository {
         patch.favoritePresetIds !== undefined
           ? patch.favoritePresetIds
           : existing.favoritePresetIds;
+      const nextPublicProfile =
+        patch.isPublicProfile !== undefined
+          ? patch.isPublicProfile
+          : existing.isPublicProfile;
       const now = new Date().toISOString();
 
       this.db
         .prepare(`
           UPDATE users
-          SET display_name = ?, equipped_cosmetics_json = ?, favorite_preset_ids_json = ?, updated_at = ?
+          SET display_name = ?, equipped_cosmetics_json = ?, favorite_preset_ids_json = ?, is_public_profile = ?, updated_at = ?
           WHERE player_id = ?
         `)
         .run(
           nextDisplayName,
           JSON.stringify(nextCosmetics),
           JSON.stringify(nextFavorites),
+          nextPublicProfile ? 1 : 0,
           now,
           playerId
         );
@@ -1076,6 +1224,120 @@ export class SqliteStorageRepository implements StorageRepository {
       counts[row.player_id] = Number(row.cnt);
     }
     return counts;
+  }
+
+  listMatchResultsForPlayer(
+    playerId: string,
+    limit = 20
+  ): MatchResultRecord[] {
+    const safeLimit = Math.max(1, Math.min(limit, 100));
+    const rows = this.db
+      .prepare(`
+        SELECT m.match_id, m.room_id, m.recorded_at, m.result_json
+        FROM match_participants mp
+        JOIN match_results m ON m.match_id = mp.match_id
+        WHERE mp.player_id = ?
+        ORDER BY mp.recorded_at DESC
+        LIMIT ?
+      `)
+      .all(playerId, safeLimit) as unknown as MatchResultRow[];
+    return rows.map(mapMatchResultRow);
+  }
+
+  getFriendshipBetween(
+    playerAId: string,
+    playerBId: string
+  ): StoredFriendshipRecord | null {
+    const row = this.db
+      .prepare(`
+        SELECT id, requester_id, addressee_id, status, created_at, updated_at
+        FROM friendships
+        WHERE (requester_id = ? AND addressee_id = ?)
+           OR (requester_id = ? AND addressee_id = ?)
+        LIMIT 1
+      `)
+      .get(playerAId, playerBId, playerBId, playerAId) as
+      | FriendshipRow
+      | undefined;
+    return row ? mapFriendshipRow(row) : null;
+  }
+
+  getFriendshipById(requestId: string): StoredFriendshipRecord | null {
+    const row = this.db
+      .prepare(`
+        SELECT id, requester_id, addressee_id, status, created_at, updated_at
+        FROM friendships
+        WHERE id = ?
+      `)
+      .get(requestId) as FriendshipRow | undefined;
+    return row ? mapFriendshipRow(row) : null;
+  }
+
+  listFriendshipsForUser(playerId: string): StoredFriendshipRecord[] {
+    const rows = this.db
+      .prepare(`
+        SELECT id, requester_id, addressee_id, status, created_at, updated_at
+        FROM friendships
+        WHERE requester_id = ? OR addressee_id = ?
+        ORDER BY updated_at DESC
+      `)
+      .all(playerId, playerId) as unknown as FriendshipRow[];
+    return rows.map(mapFriendshipRow);
+  }
+
+  createFriendRequest(
+    requesterId: string,
+    addresseeId: string
+  ): StoredFriendshipRecord {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        INSERT INTO friendships (id, requester_id, addressee_id, status, created_at, updated_at)
+        VALUES (?, ?, ?, 'pending', ?, ?)
+      `)
+      .run(id, requesterId, addresseeId, now, now);
+    return {
+      id,
+      requesterId,
+      addresseeId,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now
+    };
+  }
+
+  acceptFriendRequest(
+    requestId: string,
+    addresseeId: string
+  ): StoredFriendshipRecord | null {
+    const now = new Date().toISOString();
+    const result = this.db
+      .prepare(`
+        UPDATE friendships
+        SET status = 'accepted', updated_at = ?
+        WHERE id = ? AND addressee_id = ? AND status = 'pending'
+      `)
+      .run(now, requestId, addresseeId);
+    if (result.changes === 0) return null;
+    return this.getFriendshipById(requestId);
+  }
+
+  deleteFriendship(playerId: string, targetOrRequestId: string): boolean {
+    const result = this.db
+      .prepare(`
+        DELETE FROM friendships
+        WHERE (requester_id = ? OR addressee_id = ?)
+          AND (id = ? OR requester_id = ? OR addressee_id = ?)
+      `)
+      .run(
+        playerId,
+        playerId,
+        targetOrRequestId,
+        targetOrRequestId,
+        targetOrRequestId
+      );
+    return Number(result.changes) > 0;
   }
 
   ping(): boolean {

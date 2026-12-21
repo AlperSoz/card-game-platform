@@ -130,7 +130,10 @@ describe("Phase 9 — Social Multiplayer UI", () => {
           createdAt: null,
           updatedAt: null,
           authorPlayerId: null,
-          authorDisplayName: null
+          authorDisplayName: null,
+          likeCount: 0,
+          likedByMe: false,
+          playCount: 0
         }
       ],
       lobbies: [],
@@ -201,6 +204,7 @@ describe("Phase 9 — Social Multiplayer UI", () => {
       minPlayers: 2,
       maxPlayers: 6,
       hostDisplayName: "Alper",
+      seatedPlayerIds: [],
       createdAt: "2026-12-19T12:00:00.000Z"
     };
     useAppStore.setState({ lobbies: [liveLobby], joinRoom });

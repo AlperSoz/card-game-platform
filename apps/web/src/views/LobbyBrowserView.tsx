@@ -87,6 +87,7 @@ export function LobbyBrowserView() {
   const lobbyFilterTab = useAppStore((s) => s.lobbyFilterTab);
   const lobbySearchQuery = useAppStore((s) => s.lobbySearchQuery);
   const favoritePresetIds = useAppStore((s) => s.favoritePresetIds);
+  const friends = useAppStore((s) => s.friends);
   const setLobbyFilterTab = useAppStore((s) => s.setLobbyFilterTab);
   const setLobbySearchQuery = useAppStore((s) => s.setLobbySearchQuery);
   const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
@@ -159,6 +160,18 @@ export function LobbyBrowserView() {
     [favoritePresetIds]
   );
 
+  const friendIdSet = useMemo(
+    () => new Set(friends.map((f) => f.playerId)),
+    [friends]
+  );
+
+  const isLobbyWithFriend = useMemo(
+    () => (lobby: (typeof lobbies)[number]) =>
+      (lobby.hostPlayerId !== undefined && friendIdSet.has(lobby.hostPlayerId)) ||
+      (lobby.seatedPlayerIds ?? []).some((id) => friendIdSet.has(id)),
+    [friendIdSet]
+  );
+
   const classicLobbies = useMemo(
     () => lobbies.filter((lobby) => lobby.category !== "casino"),
     [lobbies]
@@ -168,24 +181,30 @@ export function LobbyBrowserView() {
     let builtin = 0;
     let custom = 0;
     let favorites = 0;
+    let friendCount = 0;
     for (const lobby of classicLobbies) {
       const source = presetSourceById.get(lobby.presetId) ?? "builtin";
       if (source === "custom") custom += 1;
       else builtin += 1;
       if (favoriteSet.has(lobby.presetId)) favorites += 1;
+      if (isLobbyWithFriend(lobby)) friendCount += 1;
     }
     return {
       all: classicLobbies.length,
+      friends: friendCount,
       builtin,
       custom,
       favorites
     };
-  }, [classicLobbies, presetSourceById, favoriteSet]);
+  }, [classicLobbies, presetSourceById, favoriteSet, isLobbyWithFriend]);
 
   const filteredLobbies = useMemo(() => {
     const q = lobbySearchQuery.trim().toLowerCase();
-    return classicLobbies.filter((lobby) => {
+    const matched = classicLobbies.filter((lobby) => {
       const source = presetSourceById.get(lobby.presetId) ?? "builtin";
+      if (lobbyFilterTab === "friends" && !isLobbyWithFriend(lobby)) {
+        return false;
+      }
       if (lobbyFilterTab === "builtin" && source !== "builtin") return false;
       if (lobbyFilterTab === "custom" && source !== "custom") return false;
       if (lobbyFilterTab === "favorites" && !favoriteSet.has(lobby.presetId)) {
@@ -198,12 +217,19 @@ export function LobbyBrowserView() {
         lobby.hostDisplayName.toLowerCase().includes(q)
       );
     });
+    // Always pin friends' tables to the top!
+    return [...matched].sort((a, b) => {
+      const aFriend = isLobbyWithFriend(a) ? 1 : 0;
+      const bFriend = isLobbyWithFriend(b) ? 1 : 0;
+      return bFriend - aFriend;
+    });
   }, [
     classicLobbies,
     lobbyFilterTab,
     lobbySearchQuery,
     presetSourceById,
-    favoriteSet
+    favoriteSet,
+    isLobbyWithFriend
   ]);
 
   const filterTabs: ReadonlyArray<{
@@ -213,6 +239,7 @@ export function LobbyBrowserView() {
     star?: boolean;
   }> = [
     { id: "all", label: "All", count: counts.all },
+    { id: "friends", label: "Friends", count: counts.friends },
     { id: "builtin", label: "Built-in", count: counts.builtin },
     { id: "custom", label: "Custom", count: counts.custom },
     { id: "favorites", label: "Favorites", count: counts.favorites, star: true }
@@ -389,14 +416,18 @@ export function LobbyBrowserView() {
         <div className="mt-8 rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/50 p-12 text-center">
           <Users className="mx-auto h-9 w-9 text-[var(--text-muted)]/60" />
           <h2 className="mt-3 font-['Space_Grotesk'] text-lg font-semibold text-[var(--text-primary)]">
-            {lobbyFilterTab === "favorites"
-              ? "No open lobbies for your favorite games"
-              : "No public lobbies open yet"}
+            {lobbyFilterTab === "friends"
+              ? "No friends at open tables right now"
+              : lobbyFilterTab === "favorites"
+                ? "No open lobbies for your favorite games"
+                : "No public lobbies open yet"}
           </h2>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
-            {lobbyFilterTab === "favorites"
-              ? "Star games in Game Studio or switch to All to browse every table."
-              : "Create a table in seconds and share your invite code with friends."}
+            {lobbyFilterTab === "friends"
+              ? "Add friends by username to see their public tables pinned here automatically."
+              : lobbyFilterTab === "favorites"
+                ? "Star games in Game Studio or switch to All to browse every table."
+                : "Create a table in seconds and share your invite code with friends."}
           </p>
           <button
             type="button"
@@ -414,6 +445,7 @@ export function LobbyBrowserView() {
               key={lobby.roomId}
               lobby={lobby}
               isFavorite={favoriteSet.has(lobby.presetId)}
+              isFriendTable={isLobbyWithFriend(lobby)}
               onToggleFavorite={toggleFavoritePreset}
               onJoin={(roomId) => void joinRoom({ roomId })}
               onWatch={(roomId) =>

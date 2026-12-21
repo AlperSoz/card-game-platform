@@ -141,7 +141,10 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
         createdAt: "2026-12-20T01:00:00.000Z",
         updatedAt: "2026-12-20T01:00:00.000Z",
         authorPlayerId: "user_2",
-        authorDisplayName: "Mira"
+        authorDisplayName: "Mira",
+        likeCount: 0,
+        likedByMe: false,
+        playCount: 0
       }
     ];
     const onDeletePreset = vi.fn();
@@ -286,7 +289,10 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
           createdAt: "2026-12-20T00:00:00.000Z",
           updatedAt: "2026-12-20T00:00:00.000Z",
           authorPlayerId: null,
-          authorDisplayName: null
+          authorDisplayName: null,
+          likeCount: 0,
+          likedByMe: false,
+          playCount: 0
         }
       ],
       room: {

@@ -23,7 +23,10 @@ export const PresetSummarySchema = z.object({
   createdAt: z.string().min(1).nullable(),
   updatedAt: z.string().min(1).nullable(),
   authorPlayerId: z.string().nullable().default(null),
-  authorDisplayName: z.string().nullable().default(null)
+  authorDisplayName: z.string().nullable().default(null),
+  likeCount: z.number().int().nonnegative().default(0),
+  likedByMe: z.boolean().default(false),
+  playCount: z.number().int().nonnegative().default(0)
 });
 export type PresetSummary = z.infer<typeof PresetSummarySchema>;
 
@@ -60,4 +63,13 @@ export const ListMatchResultsResponseSchema = z.object({
 });
 export type ListMatchResultsResponse = z.infer<
   typeof ListMatchResultsResponseSchema
+>;
+
+export const TogglePresetLikeResponseSchema = z.object({
+  presetId: z.string().min(1),
+  liked: z.boolean(),
+  likeCount: z.number().int().nonnegative()
+});
+export type TogglePresetLikeResponse = z.infer<
+  typeof TogglePresetLikeResponseSchema
 >;
