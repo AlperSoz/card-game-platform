@@ -11,6 +11,7 @@ import {
   MatchResultRecordSchema,
   PresetRecordSchema,
   ProfileMeResponseSchema,
+  RotateRecoveryCodeResponseSchema,
   UpdateProfileResponseSchema,
   type AdminUserSummary,
   type AuthSessionProfileResponse,
@@ -24,6 +25,8 @@ import {
   type ProfileMeResponse,
   type PublicLobbySummary,
   type RegisterAccountRequest,
+  type ResetPasswordRequest,
+  type RotateRecoveryCodeResponse,
   type UpdateProfileRequest,
   type UpdateProfileResponse,
   type UserRole
@@ -162,14 +165,41 @@ export async function updateProfileMeApi(
 export async function changePasswordApi(
   input: ChangePasswordRequest,
   token: string
-): Promise<{ changed: boolean }> {
+): Promise<{ changed: boolean; session?: CreateGuestSessionResponse }> {
   return fetchJson(
     "/api/profile/change-password",
-    (raw) => raw as { changed: boolean },
+    (raw) => raw as { changed: boolean; session?: CreateGuestSessionResponse },
     {
       method: "POST",
       headers: buildHeaders(token, true),
       body: JSON.stringify(input)
+    }
+  );
+}
+
+export async function resetPasswordApi(
+  input: ResetPasswordRequest
+): Promise<AuthSessionProfileResponse> {
+  return fetchJson(
+    "/api/auth/reset-password",
+    (raw) => AuthSessionProfileResponseSchema.parse(raw),
+    {
+      method: "POST",
+      headers: buildHeaders(null, true),
+      body: JSON.stringify(input)
+    }
+  );
+}
+
+export async function rotateRecoveryCodeApi(
+  token: string
+): Promise<RotateRecoveryCodeResponse> {
+  return fetchJson(
+    "/api/profile/recovery-code",
+    (raw) => RotateRecoveryCodeResponseSchema.parse(raw),
+    {
+      method: "POST",
+      headers: buildHeaders(token, false)
     }
   );
 }

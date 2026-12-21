@@ -593,11 +593,14 @@ export function diagnoseGameDefinition(
     }
   }
 
+  const hasErrorAtPath = (path: string) =>
+    errors.some((e) => e.path === path || e.path.startsWith(`${path}.`));
+
   if (draft.deal.mode === "fixed_count") {
     const perPlayer = draft.deal.cardsPerPlayer ?? 0;
     const minNeeded = perPlayer * draft.meta.minPlayers;
     const maxNeeded = perPlayer * draft.meta.maxPlayers;
-    if (perPlayer > 0 && minNeeded > totalCards) {
+    if (perPlayer > 0 && minNeeded > totalCards && !hasErrorAtPath("deal.cardsPerPlayer")) {
       errors.push({
         severity: "error",
         tab: "zones",
@@ -612,7 +615,7 @@ export function diagnoseGameDefinition(
         message: `A full ${draft.meta.maxPlayers}-player table needs ${maxNeeded} cards, but deck only has ${totalCards}.`
       });
     }
-  } else if (totalCards < draft.meta.minPlayers) {
+  } else if (totalCards < draft.meta.minPlayers && !hasErrorAtPath("deck.cards")) {
     errors.push({
       severity: "error",
       tab: "deck",
@@ -634,14 +637,132 @@ export function diagnoseGameDefinition(
     }
   }
 
-  if (draft.playRules.mode === "match_top" && !draft.zones.drawPile.enabled) {
-    warnings.push({
-      severity: "warning",
-      tab: "zones",
-      path: "zones.drawPile.enabled",
-      message:
-        "Match Top games typically enable the Draw Pile so players can draw when unable to play."
-    });
+  if (draft.playRules.mode === "match_top") {
+    if (!draft.zones.drawPile.enabled && !hasErrorAtPath("zones.drawPile.enabled")) {
+      errors.push({
+        severity: "error",
+        tab: "zones",
+        path: "zones.drawPile.enabled",
+        message:
+          "Match Top games require the Draw Pile to be enabled so players never deadlock."
+      });
+    }
+    if (
+      draft.playRules.allowPlayDrawnCard &&
+      !draft.playRules.passAfterDraw &&
+      !hasErrorAtPath("playRules.passAfterDraw")
+    ) {
+      errors.push({
+        severity: "error",
+        tab: "play",
+        path: "playRules.passAfterDraw",
+        message:
+          "Allow Pass After Draw must be enabled when Allow Playing Drawn Card is on."
+      });
+    }
+  } else if (draft.playRules.mode === "climb_combo") {
+    if (
+      !draft.playRules.passing.clearTrickWhenAllOthersPass &&
+      !hasErrorAtPath("playRules.passing.clearTrickWhenAllOthersPass")
+    ) {
+      errors.push({
+        severity: "error",
+        tab: "play",
+        path: "playRules.passing.clearTrickWhenAllOthersPass",
+        message:
+          "Clear Trick When All Others Pass must be enabled in Climb & Combo mode."
+      });
+    }
+  } else if (draft.playRules.mode === "blackjack_table") {
+    if (draft.playRules.startingChips < draft.playRules.minBet && !hasErrorAtPath("playRules.startingChips")) {
+      errors.push({
+        severity: "error",
+        tab: "play",
+        path: "playRules.startingChips",
+        message: "Starting Chips must be at least Minimum Bet."
+      });
+    }
+    if (draft.playRules.minBet > draft.playRules.maxBet && !hasErrorAtPath("playRules.maxBet")) {
+      errors.push({
+        severity: "error",
+        tab: "play",
+        path: "playRules.maxBet",
+        message: "Maximum Bet must be greater than or equal to Minimum Bet."
+      });
+    }
+    if (!draft.zones.dealerHand?.enabled && !hasErrorAtPath("zones.dealerHand")) {
+      warnings.push({
+        severity: "warning",
+        tab: "zones",
+        path: "zones.dealerHand.enabled",
+        message: "Blackjack tables should enable the Dealer Hand zone."
+      });
+    }
+    if (draft.roundRules.scoring.mode !== "chip_stack") {
+      warnings.push({
+        severity: "warning",
+        tab: "rounds",
+        path: "roundRules.scoring.mode",
+        message: "Casino Blackjack tables should use chip_stack scoring."
+      });
+    }
+    if (draft.roundRules.endCondition !== "hand_settlement") {
+      warnings.push({
+        severity: "warning",
+        tab: "rounds",
+        path: "roundRules.endCondition",
+        message: "Casino Blackjack tables should use hand_settlement end condition."
+      });
+    }
+  } else if (draft.playRules.mode === "betting_showdown") {
+    if (draft.playRules.bigBlind < draft.playRules.smallBlind && !hasErrorAtPath("playRules.bigBlind")) {
+      errors.push({
+        severity: "error",
+        tab: "play",
+        path: "playRules.bigBlind",
+        message: "Big Blind must be greater than or equal to Small Blind."
+      });
+    }
+    const streetCards = draft.playRules.streets.reduce(
+      (sum, s) => sum + s.dealCommunityCount,
+      0
+    );
+    if (
+      draft.playRules.holeCardsCount + streetCards < 5 &&
+      !hasErrorAtPath("playRules.streets")
+    ) {
+      errors.push({
+        severity: "error",
+        tab: "play",
+        path: "playRules.streets",
+        message:
+          "Total hole cards plus community street cards must be at least 5."
+      });
+    }
+    if (!draft.zones.communityBoard?.enabled && !hasErrorAtPath("zones.communityBoard")) {
+      warnings.push({
+        severity: "warning",
+        tab: "zones",
+        path: "zones.communityBoard.enabled",
+        message: "Poker Showdown tables should enable the Community Board zone."
+      });
+    }
+    if (draft.roundRules.scoring.mode !== "chip_stack") {
+      warnings.push({
+        severity: "warning",
+        tab: "rounds",
+        path: "roundRules.scoring.mode",
+        message: "Poker Showdown tables should use chip_stack scoring."
+      });
+    }
+    if (draft.roundRules.endCondition !== "hand_settlement") {
+      warnings.push({
+        severity: "warning",
+        tab: "rounds",
+        path: "roundRules.endCondition",
+        message: "Poker Showdown tables should use hand_settlement end condition."
+      });
+    }
   }
 
   if (

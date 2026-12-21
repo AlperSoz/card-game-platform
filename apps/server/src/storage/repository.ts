@@ -17,6 +17,9 @@ export interface StoredUserRecord {
   playerId: string;
   username: string | null;
   passwordHash: string | null;
+  recoveryCodeHash: string | null;
+  tokenVersion: number;
+  adminDemotedAt: string | null;
   displayName: string;
   accountKind: AccountKind;
   role: UserRole;
@@ -25,6 +28,13 @@ export interface StoredUserRecord {
   virtualBankroll: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminAuditLogEntry {
+  actorPlayerId: string;
+  action: string;
+  targetId: string;
+  details: Record<string, unknown>;
 }
 
 export interface UserEntitlementRecord {
@@ -48,6 +58,7 @@ export interface StorageRepository {
   updatePreset(id: string, definition: GameDefinition): PresetRecord | null;
   deletePreset(id: string): boolean;
   countCustomPresetsByAuthor(playerId: string): number;
+  listCustomPresetCountsByAuthor(): Record<string, number>;
 
   upsertGuestUser(input: {
     playerId: string;
@@ -58,12 +69,18 @@ export interface StorageRepository {
     playerId: string;
     username: string;
     passwordHash: string;
+    recoveryCodeHash?: string | null | undefined;
     displayName: string;
     defaultCosmetics: ProfileCosmetics;
   }): StoredUserRecord;
   getUserById(playerId: string): StoredUserRecord | null;
   getUserByUsername(username: string): StoredUserRecord | null;
-  listUsers(): StoredUserRecord[];
+  listUsers(options?: {
+    limit?: number | undefined;
+    offset?: number | undefined;
+    search?: string | undefined;
+  }): StoredUserRecord[];
+  countUsers(search?: string | undefined): number;
   updateUserProfile(
     playerId: string,
     patch: {
@@ -72,8 +89,22 @@ export interface StorageRepository {
       favoritePresetIds?: string[] | undefined;
     }
   ): StoredUserRecord | null;
-  updateUserRole(playerId: string, role: UserRole): StoredUserRecord | null;
-  updateUserPassword(playerId: string, passwordHash: string): boolean;
+  updateUserRole(
+    playerId: string,
+    role: UserRole,
+    options?: { markDemoted?: boolean | undefined }
+  ): StoredUserRecord | null;
+  updateUserPassword(
+    playerId: string,
+    passwordHash: string,
+    options?: {
+      bumpTokenVersion?: boolean | undefined;
+      clearRecoveryCode?: boolean | undefined;
+    }
+  ): StoredUserRecord | null;
+  setRecoveryCodeHash(playerId: string, recoveryCodeHash: string | null): boolean;
+  incrementTokenVersion(playerId: string): number | null;
+  logAdminAction(entry: AdminAuditLogEntry): void;
   deleteUser(
     playerId: string,
     options?: { deletePresets?: boolean | undefined }

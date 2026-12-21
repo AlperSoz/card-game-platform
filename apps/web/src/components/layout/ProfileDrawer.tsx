@@ -1,11 +1,13 @@
 import {
   Check,
   Coins,
+  Copy,
   Crown,
   KeyRound,
   Lock,
   LogOut,
   Palette,
+  RefreshCw,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -15,7 +17,8 @@ import {
   X
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
 
 export function ProfileDrawer() {
@@ -31,14 +34,21 @@ export function ProfileDrawer() {
     (s) => s.updateProfileDisplayName
   );
   const changePassword = useAppStore((s) => s.changePassword);
+  const rotateRecoveryCode = useAppStore((s) => s.rotateRecoveryCode);
+  const pendingRecoveryCode = useAppStore((s) => s.pendingRecoveryCode);
+  const clearPendingRecoveryCode = useAppStore((s) => s.clearPendingRecoveryCode);
   const deleteMyAccount = useAppStore((s) => s.deleteMyAccount);
   const signOut = useAppStore((s) => s.signOut);
 
+  const drawerRef = useRef<HTMLElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [isSavingName, setIsSavingName] = useState(false);
   const [currentPw, setCurrentPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [isChangingPw, setIsChangingPw] = useState(false);
+  const [isRotatingCode, setIsRotatingCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [showDeleteAccount, setShowDeleteAccount] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
@@ -50,15 +60,14 @@ export function ProfileDrawer() {
   }, [isOpen, profile?.displayName, session?.displayName]);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        closeProfileDrawer();
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, closeProfileDrawer]);
+  }, []);
+
+  useFocusTrap(drawerRef, isOpen, closeProfileDrawer);
 
   const isRegistered =
     (profile?.accountKind ?? session?.accountKind) === "registered";
@@ -96,6 +105,7 @@ export function ProfileDrawer() {
           />
 
           <motion.aside
+            ref={drawerRef}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -404,6 +414,91 @@ export function ProfileDrawer() {
                     <KeyRound className="h-3.5 w-3.5" />
                     <span>Security</span>
                   </h3>
+
+                  {/* One-time Recovery Code Banner / Rotation */}
+                  <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[var(--text-primary)]">
+                          Account Recovery Code
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Used to reset your password if you forget it.
+                        </p>
+                      </div>
+                    </div>
+
+                    {pendingRecoveryCode ? (
+                      <div className="space-y-2 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--bg-canvas)] p-2.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+                          Save this code now — shown only once
+                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <code className="select-all font-mono text-xs font-bold tracking-wider text-[var(--text-primary)]">
+                            {pendingRecoveryCode}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(pendingRecoveryCode);
+                                setCopiedCode(true);
+                                if (copyTimerRef.current !== null) {
+                                  window.clearTimeout(copyTimerRef.current);
+                                }
+                                copyTimerRef.current = window.setTimeout(
+                                  () => setCopiedCode(false),
+                                  1800
+                                );
+                              } catch {
+                                // Ignore clipboard errors.
+                              }
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)]"
+                          >
+                            {copiedCode ? (
+                              <>
+                                <Check className="h-3 w-3 text-[var(--status-success)]" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={clearPendingRecoveryCode}
+                          className="w-full rounded-md bg-[var(--accent-primary)]/15 py-1 text-[11px] font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/25"
+                        >
+                          I&apos;ve saved it
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isRotatingCode}
+                        onClick={async () => {
+                          setIsRotatingCode(true);
+                          await rotateRecoveryCode();
+                          setIsRotatingCode(false);
+                        }}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/50 disabled:opacity-45"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isRotatingCode ? "animate-spin" : ""}`}
+                        />
+                        <span>
+                          {isRotatingCode
+                            ? "Generating..."
+                            : "Generate New Recovery Code"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
 
                   <form
                     onSubmit={async (e) => {

@@ -229,7 +229,7 @@ describe("Full playable Murlan match over Socket.IO & SQLite MatchResult persist
     const byMatchBody = (await byMatchRes.json()) as {
       result: MatchResultRecord;
     };
-    expect(byMatchBody.result.roomId).toBe(created.room.roomId);
+    expect(byMatchBody.result.roomId).toBe("hidden");
     expect(byMatchBody.result.matchResult.placements).toEqual(
       p1End!.matchResult.placements
     );

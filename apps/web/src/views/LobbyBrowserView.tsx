@@ -1,17 +1,66 @@
 import {
-  ArrowRight,
-  Clock,
-  Eye,
+  Bot,
+  Coins,
   Plus,
   RefreshCw,
   Search,
+  Spade,
   Star,
   Ticket,
   Users
 } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { CreateRoomModal } from "../components/lobby/CreateRoomModal.js";
+import { PublicLobbyCard } from "../components/lobby/PublicLobbyCard.js";
 import { useAppStore, type LobbyFilterTab } from "../store/useAppStore.js";
+
+const QUICK_PLAY_MODES = [
+  {
+    id: "murlan-solo",
+    presetId: "murlan",
+    label: "Murlan",
+    hint: "Climbing combos & bombs vs 3 bots",
+    botCount: 3,
+    teams: false,
+    category: "classic"
+  },
+  {
+    id: "murlan-2v2",
+    presetId: "murlan",
+    label: "2v2 Murlan",
+    hint: "Team partner play vs bots",
+    botCount: 3,
+    teams: true,
+    category: "classic"
+  },
+  {
+    id: "color-rush",
+    presetId: "color_rush",
+    label: "Color Rush",
+    hint: "Fast wild & action shedding",
+    botCount: 3,
+    teams: false,
+    category: "classic"
+  },
+  {
+    id: "blackjack",
+    presetId: "blackjack",
+    label: "Blackjack",
+    hint: "Solo vs the House Dealer",
+    botCount: 0,
+    teams: false,
+    category: "casino"
+  },
+  {
+    id: "texas-holdem",
+    presetId: "texas_holdem",
+    label: "Texas Hold'em",
+    hint: "No-Limit table vs 3 bots",
+    botCount: 3,
+    teams: false,
+    category: "casino"
+  }
+] as const;
 
 export function LobbyBrowserView() {
   const presets = useAppStore((s) => s.presets);
@@ -25,9 +74,51 @@ export function LobbyBrowserView() {
   const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
   const joinRoom = useAppStore((s) => s.joinRoom);
+  const playtestPresetWithBots = useAppStore((s) => s.playtestPresetWithBots);
+  const quickSeatCasino = useAppStore((s) => s.quickSeatCasino);
+  const createRoom = useAppStore((s) => s.createRoom);
+  const setTeamsEnabled = useAppStore((s) => s.setTeamsEnabled);
+  const autoBalanceTeams = useAppStore((s) => s.autoBalanceTeams);
+  const startMatch = useAppStore((s) => s.startMatch);
 
   const [inviteCode, setInviteCode] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [launchingModeId, setLaunchingModeId] = useState<string | null>(null);
+
+  const handleQuickPlay = async (mode: (typeof QUICK_PLAY_MODES)[number]) => {
+    if (launchingModeId) return;
+    setLaunchingModeId(mode.id);
+    try {
+      if (mode.teams) {
+        const created = await createRoom({
+          name: "2v2 Murlan Quick Play",
+          presetId: mode.presetId,
+          visibility: "private",
+          botCount: mode.botCount,
+          botDifficulty: "standard"
+        });
+        if (created) {
+          await setTeamsEnabled(true);
+          await autoBalanceTeams();
+          await startMatch();
+        }
+      } else if (mode.category === "casino") {
+        await quickSeatCasino(mode.presetId, {
+          presetName: mode.label,
+          botCount: mode.botCount,
+          difficulty: "standard"
+        });
+      } else {
+        await playtestPresetWithBots(mode.presetId, {
+          presetName: mode.label,
+          botCount: mode.botCount,
+          difficulty: "standard"
+        });
+      }
+    } finally {
+      setLaunchingModeId(null);
+    }
+  };
 
   useEffect(() => {
     void refreshLobbies();
@@ -162,6 +253,51 @@ export function LobbyBrowserView() {
         </div>
       </div>
 
+      {/* Quick Play vs Bots Strip */}
+      <section
+        aria-label="Quick Play vs Bots"
+        className="mt-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-4"
+      >
+        <div className="mb-3 flex items-center gap-2">
+          <Bot className="h-4 w-4 text-[var(--accent-primary)]" />
+          <h2 className="font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+            Quick Play vs Bots
+          </h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            Instant 1-click tables
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+          {QUICK_PLAY_MODES.map((mode) => {
+            const busy = launchingModeId === mode.id;
+            const disabled = launchingModeId !== null;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                disabled={disabled}
+                onClick={() => void handleQuickPlay(mode)}
+                className="group flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 p-3 text-left transition hover:border-[var(--accent-primary)]/60 hover:bg-[var(--accent-primary)]/10 disabled:opacity-55"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-['Space_Grotesk'] text-xs font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-primary)]">
+                    {busy ? "Starting…" : mode.label}
+                  </span>
+                  {mode.category === "casino" ? (
+                    <Coins className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                  ) : (
+                    <Spade className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+                  )}
+                </div>
+                <span className="mt-1 text-[10px] leading-snug text-[var(--text-muted)]">
+                  {mode.hint}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Filter Tabs + Search + Refresh */}
       <div className="mt-7 flex flex-col gap-3 border-b border-[var(--border-subtle)] pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div
@@ -219,6 +355,7 @@ export function LobbyBrowserView() {
             type="button"
             onClick={() => void refreshLobbies()}
             disabled={isLoadingLobbies}
+            aria-label="Refresh lobbies"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
           >
             <RefreshCw
@@ -254,121 +391,18 @@ export function LobbyBrowserView() {
         </div>
       ) : (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredLobbies.map((lobby) => {
-            const isFull = lobby.playerCount >= lobby.maxPlayers;
-            const isLive = lobby.status === "in_match";
-            const isFavorite = favoriteSet.has(lobby.presetId);
-            return (
-              <div
-                key={lobby.roomId}
-                className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition hover:border-[var(--accent-primary)]/40"
-              >
-                <div>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
-                        {lobby.presetName}
-                      </span>
-                      {isLive && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--status-success)]">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
-                          Live
-                        </span>
-                      )}
-                      {lobby.turnTimerSeconds > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                          <Clock className="h-2.5 w-2.5 text-[var(--accent-primary)]" />
-                          {lobby.turnTimerSeconds}s
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-muted)]">
-                      <button
-                        type="button"
-                        onClick={() => toggleFavoritePreset(lobby.presetId)}
-                        aria-label={
-                          isFavorite
-                            ? `Unfavorite ${lobby.presetName}`
-                            : `Favorite ${lobby.presetName}`
-                        }
-                        aria-pressed={isFavorite}
-                        title={
-                          isFavorite
-                            ? "Remove from Favorites"
-                            : "Add to Favorites"
-                        }
-                        className={`rounded-md p-1 transition hover:bg-[var(--bg-elevated)] ${
-                          isFavorite
-                            ? "text-[var(--accent-primary)]"
-                            : "text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
-                        }`}
-                      >
-                        <Star
-                          className={`h-3.5 w-3.5 ${isFavorite ? "fill-[var(--accent-primary)]" : ""}`}
-                        />
-                      </button>
-                      <span className="flex items-center gap-1">
-                        <Users className="h-3.5 w-3.5" />
-                        {lobby.playerCount}/{lobby.maxPlayers}
-                      </span>
-                      {(isLive || lobby.spectatorCount > 0) && (
-                        <span
-                          className="flex items-center gap-1"
-                          title="Spectators watching"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          {lobby.spectatorCount}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <h3 className="mt-3 truncate font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
-                    {lobby.name}
-                  </h3>
-                  <p className="mt-1 text-xs text-[var(--text-muted)]">
-                    Hosted by{" "}
-                    <span className="font-medium text-[var(--text-primary)]">
-                      {lobby.hostDisplayName}
-                    </span>
-                  </p>
-                </div>
-
-                {isLive ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void joinRoom({ roomId: lobby.roomId, asSpectator: true })
-                    }
-                    className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--status-success)]/45 bg-[var(--status-success)]/12 px-4 py-2.5 text-sm font-semibold text-[var(--status-success)] transition hover:bg-[var(--status-success)]/22"
-                  >
-                    <Eye className="h-4 w-4" />
-                    <span>Watch</span>
-                  </button>
-                ) : isFull ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void joinRoom({ roomId: lobby.roomId, asSpectator: true })
-                    }
-                    className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/50 hover:text-[var(--text-primary)]"
-                  >
-                    <Eye className="h-4 w-4" />
-                    <span>Full · Watch</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void joinRoom({ roomId: lobby.roomId })}
-                    className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)]"
-                  >
-                    <span>Join Table</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          {filteredLobbies.map((lobby) => (
+            <PublicLobbyCard
+              key={lobby.roomId}
+              lobby={lobby}
+              isFavorite={favoriteSet.has(lobby.presetId)}
+              onToggleFavorite={toggleFavoritePreset}
+              onJoin={(roomId) => void joinRoom({ roomId })}
+              onWatch={(roomId) =>
+                void joinRoom({ roomId, asSpectator: true })
+              }
+            />
+          ))}
         </div>
       )}
 

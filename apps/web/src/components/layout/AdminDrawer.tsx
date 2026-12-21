@@ -11,7 +11,8 @@ import {
   X
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
 
 type AdminTab = "users" | "presets";
@@ -64,14 +65,8 @@ export function AdminDrawer(props: AdminDrawerProps = {}) {
     string | null
   >(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  const drawerRef = useRef<HTMLElement>(null);
+  useFocusTrap(drawerRef, isOpen, onClose);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -110,6 +105,7 @@ export function AdminDrawer(props: AdminDrawerProps = {}) {
           />
 
           <motion.aside
+            ref={drawerRef}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}

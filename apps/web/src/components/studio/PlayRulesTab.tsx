@@ -41,10 +41,73 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
     mode: "climb_combo" | "match_top" | "blackjack_table" | "betting_showdown"
   ) => {
     if (draft.playRules.mode === mode) return;
-    onChange((prev) => ({
-      ...prev,
-      playRules: createDefaultPlayRules(mode)
-    }));
+    onChange((prev) => {
+      const isCasino =
+        mode === "blackjack_table" || mode === "betting_showdown";
+      const nextMinPlayers =
+        mode === "blackjack_table"
+          ? Math.max(1, prev.meta.minPlayers)
+          : Math.max(2, prev.meta.minPlayers);
+      const nextMaxPlayers = Math.max(nextMinPlayers, prev.meta.maxPlayers);
+
+      return {
+        ...prev,
+        meta: {
+          ...prev.meta,
+          category: isCasino ? "casino" : "classic",
+          minPlayers: nextMinPlayers,
+          maxPlayers: nextMaxPlayers
+        },
+        zones: {
+          ...prev.zones,
+          drawPile: {
+            ...prev.zones.drawPile,
+            enabled:
+              mode === "match_top" || isCasino
+                ? true
+                : prev.zones.drawPile.enabled
+          },
+          dealerHand: {
+            enabled: mode === "blackjack_table"
+          },
+          communityBoard:
+            mode === "betting_showdown"
+              ? { enabled: true, maxCards: 5 }
+              : { enabled: false, maxCards: 0 }
+        },
+        deal:
+          mode === "climb_combo"
+            ? { mode: "deal_all_evenly", flipInitialPlayCard: false }
+            : mode === "match_top"
+              ? {
+                  mode: "fixed_count",
+                  cardsPerPlayer: 7,
+                  flipInitialPlayCard: true
+                }
+              : {
+                  mode: "fixed_count",
+                  cardsPerPlayer: 2,
+                  flipInitialPlayCard: false
+                },
+        turnOrder: {
+          ...prev.turnOrder,
+          subsequentRoundLeader:
+            mode === "betting_showdown"
+              ? "rotate_button"
+              : mode === "blackjack_table"
+                ? "seat_zero"
+                : "previous_loser"
+        },
+        playRules: createDefaultPlayRules(mode),
+        roundRules: {
+          ...prev.roundRules,
+          endCondition: isCasino ? "hand_settlement" : "until_one_remains",
+          scoring: isCasino
+            ? { mode: "chip_stack" }
+            : { mode: "placement_points" }
+        }
+      };
+    });
   };
 
   const updateClimbRules = (
@@ -119,6 +182,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <button
             type="button"
+            aria-pressed={draft.playRules.mode === "climb_combo"}
             onClick={() => switchMode("climb_combo")}
             className={`rounded-xl border p-4 text-left transition ${
               draft.playRules.mode === "climb_combo"
@@ -136,6 +200,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
 
           <button
             type="button"
+            aria-pressed={draft.playRules.mode === "match_top"}
             onClick={() => switchMode("match_top")}
             className={`rounded-xl border p-4 text-left transition ${
               draft.playRules.mode === "match_top"
@@ -153,6 +218,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
 
           <button
             type="button"
+            aria-pressed={draft.playRules.mode === "blackjack_table"}
             onClick={() => switchMode("blackjack_table")}
             className={`rounded-xl border p-4 text-left transition ${
               draft.playRules.mode === "blackjack_table"
@@ -170,6 +236,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
 
           <button
             type="button"
+            aria-pressed={draft.playRules.mode === "betting_showdown"}
             onClick={() => switchMode("betting_showdown")}
             className={`rounded-xl border p-4 text-left transition ${
               draft.playRules.mode === "betting_showdown"
@@ -541,6 +608,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
                   <button
                     key={attr}
                     type="button"
+                    aria-pressed={active}
                     onClick={() =>
                       updateMatchTopRules((rules) => {
                         const has = rules.matchBy.includes(attr);
@@ -725,24 +793,114 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               />
             </label>
           </div>
-          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
-            <span className="font-semibold text-[var(--text-primary)]">
-              Dealer Hits Soft 17
-            </span>
-            <input
-              type="checkbox"
-              checked={draft.playRules.dealerHitsSoft17}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                onChange((prev) =>
-                  prev.playRules.mode === "blackjack_table"
-                    ? { ...prev, playRules: { ...prev.playRules, dealerHitsSoft17: checked } }
-                    : prev
-                );
-              }}
-              className="h-4 w-4 accent-[var(--accent-primary)]"
-            />
-          </label>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Blackjack Payout</span>
+              <select
+                value={String(draft.playRules.blackjackPayoutRatio)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, blackjackPayoutRatio: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              >
+                <option value="1.5">3:2 (1.5x)</option>
+                <option value="1.2">6:5 (1.2x)</option>
+                <option value="1">1:1 (1.0x)</option>
+              </select>
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Split Matching Rule</span>
+              <select
+                value={draft.playRules.splitMatchingRule}
+                onChange={(e) => {
+                  const val = e.target.value as "same_value" | "same_rank";
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, splitMatchingRule: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                <option value="same_value">Same Value (10/J/Q/K)</option>
+                <option value="same_rank">Exact Rank Only</option>
+              </select>
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Max Hands Per Seat</span>
+              <input
+                type="number"
+                min={1}
+                max={4}
+                value={draft.playRules.maxHandsPerSeat}
+                onChange={(e) => {
+                  const val = Math.min(4, Math.max(1, Math.trunc(Number(e.target.value)) || 2));
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, maxHandsPerSeat: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Shoe Reshuffle Threshold</span>
+              <input
+                type="number"
+                step={0.05}
+                min={0.05}
+                max={0.75}
+                value={draft.playRules.reshuffleThresholdRatio}
+                onChange={(e) => {
+                  const val = Math.min(0.75, Math.max(0.05, Number(e.target.value) || 0.25));
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? { ...prev, playRules: { ...prev.playRules, reshuffleThresholdRatio: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                ["dealerHitsSoft17", "Dealer Hits Soft 17"],
+                ["dealerPeeksForBlackjack", "Dealer Peeks for Blackjack"],
+                ["allowDoubleDown", "Allow Double Down"],
+                ["allowDoubleAfterSplit", "Allow Double After Split"],
+                ["allowSplit", "Allow Pair Split"]
+              ] as const
+            ).map(([field, label]) => (
+              <label
+                key={field}
+                className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs"
+              >
+                <span className="font-semibold text-[var(--text-primary)]">{label}</span>
+                <input
+                  type="checkbox"
+                  checked={draft.playRules.mode === "blackjack_table" ? draft.playRules[field] : false}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    onChange((prev) =>
+                      prev.playRules.mode === "blackjack_table"
+                        ? { ...prev, playRules: { ...prev.playRules, [field]: checked } }
+                        : prev
+                    );
+                  }}
+                  className="h-4 w-4 accent-[var(--accent-primary)]"
+                />
+              </label>
+            ))}
+          </div>
         </section>
       ) : (
         <section className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
@@ -802,6 +960,67 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               />
             </label>
           </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Ante</span>
+              <input
+                type="number"
+                min={0}
+                value={draft.playRules.ante}
+                onChange={(e) => {
+                  const val = Math.max(0, Math.trunc(Number(e.target.value)) || 0);
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, ante: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Hole Cards Per Player</span>
+              <input
+                type="number"
+                min={1}
+                max={4}
+                value={draft.playRules.holeCardsCount}
+                onChange={(e) => {
+                  const val = Math.min(4, Math.max(1, Math.trunc(Number(e.target.value)) || 2));
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, holeCardsCount: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+            <span className="font-semibold text-[var(--text-primary)]">
+              Heads-Up Dealer Posts Small Blind
+            </span>
+            <input
+              type="checkbox"
+              checked={draft.playRules.headsUpDealerPostsSmallBlind}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                onChange((prev) =>
+                  prev.playRules.mode === "betting_showdown"
+                    ? {
+                        ...prev,
+                        playRules: {
+                          ...prev.playRules,
+                          headsUpDealerPostsSmallBlind: checked
+                        }
+                      }
+                    : prev
+                );
+              }}
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
           <p className="text-xs text-[var(--text-muted)]">
             Customize street structure, blinds, or starting stacks further in the JSON tab or House Rules designer.
           </p>

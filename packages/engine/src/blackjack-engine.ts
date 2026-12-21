@@ -1,3 +1,4 @@
+import { buildDeckInstances } from "./deck.js";
 import { buildMatchResult } from "./match-result.js";
 import { normalizeSeed, shuffleCards } from "./rng.js";
 import type { BlackjackTablePlayRules, GameDefinition, HouseRuleValue } from "./schema.js";
@@ -15,28 +16,6 @@ import type {
   PlayerSettlementEntry,
   PlayerState
 } from "./types.js";
-
-function buildShoeInstances(definition: GameDefinition): CardInstance[] {
-  const deck: CardInstance[] = [];
-  for (let d = 1; d <= definition.deck.decksCount; d++) {
-    for (const template of definition.deck.cards) {
-      for (let copy = 1; copy <= template.count; copy++) {
-        deck.push({
-          instanceId: `${template.id}#${d}-${copy}`,
-          templateId: template.id,
-          name: template.name,
-          rank: template.rank,
-          rankValue: template.rankValue,
-          suit: template.suit,
-          color: template.color,
-          effects: template.effects.map((e) => ({ ...e })),
-          tags: [...template.tags]
-        });
-      }
-    }
-  }
-  return deck;
-}
 
 export function getBlackjackCardPoints(card: Pick<CardInstance, "rank" | "rankValue">): number {
   const rank = card.rank.toUpperCase();
@@ -85,17 +64,37 @@ function getRules(state: MatchState): BlackjackTablePlayRules {
   return state.definition.playRules;
 }
 
+function buildActiveTableCardIds(state: MatchState): Set<string> {
+  const active = new Set<string>();
+  const bj = state.casino?.blackjack;
+  if (!bj) return active;
+  for (const card of bj.dealerHand) {
+    active.add(card.instanceId);
+  }
+  for (const hands of Object.values(bj.seatHands)) {
+    for (const hand of hands) {
+      for (const card of hand.cards) {
+        active.add(card.instanceId);
+      }
+    }
+  }
+  return active;
+}
+
 function drawFromShoe(
   state: MatchState,
   events: EngineEvent[]
 ): CardInstance {
   if (state.drawPile.length === 0) {
-    const raw = buildShoeInstances(state.definition);
-    const shuffled = shuffleCards(raw, state.rngState);
+    const activeIds = buildActiveTableCardIds(state);
+    const fullShoe = buildDeckInstances(state.definition);
+    const available = fullShoe.filter((card) => !activeIds.has(card.instanceId));
+    const pool = available.length > 0 ? available : fullShoe;
+    const shuffled = shuffleCards(pool, state.rngState);
     state.drawPile = shuffled.items;
     state.rngState = shuffled.nextState;
     if (state.casino?.blackjack) {
-      state.casino.blackjack.shoeTotal = raw.length;
+      state.casino.blackjack.shoeTotal = fullShoe.length;
       state.casino.blackjack.needsReshuffle = false;
     }
     events.push({
@@ -184,7 +183,9 @@ function settleBlackjackHand(
   );
 
   let dealerValue = evaluateBlackjackHand(bj.dealerHand, false);
-  if (!options.dealerNaturalBlackjack && anyStandingHand) {
+  const effectiveDealerBlackjack =
+    options.dealerNaturalBlackjack || dealerValue.isBlackjack;
+  if (!effectiveDealerBlackjack && anyStandingHand) {
     while (
       dealerValue.total < 17 ||
       (dealerValue.total === 17 && dealerValue.isSoft && rules.dealerHitsSoft17)
@@ -235,7 +236,7 @@ function settleBlackjackHand(
       if (hv.isBust) {
         outcome = "loss";
         payout = 0;
-      } else if (options.dealerNaturalBlackjack) {
+      } else if (effectiveDealerBlackjack) {
         if (hv.isBlackjack) {
           outcome = "push";
           payout = hand.bet;
@@ -436,7 +437,7 @@ export function createBlackjackMatchState(
   playersInput: readonly PlayerInput[],
   options: {
     matchId: string;
-    seed: number | string;
+    seed?: number | string | undefined;
     startedAt?: string;
     houseRulesApplied?: Record<string, HouseRuleValue>;
   }
@@ -465,7 +466,7 @@ export function createBlackjackMatchState(
     lastAction: null
   }));
 
-  const rawShoe = buildShoeInstances(definition);
+  const rawShoe = buildDeckInstances(definition);
   const shuffled = shuffleCards(rawShoe, normalizeSeed(options.seed));
 
   const state: MatchState = {
@@ -774,7 +775,7 @@ export function applyBlackjackIntent(
         bj.needsReshuffle ||
         next.drawPile.length < activeCount * 6 + 6
       ) {
-        const rawShoe = buildShoeInstances(next.definition);
+        const rawShoe = buildDeckInstances(next.definition);
         const shuffled = shuffleCards(rawShoe, next.rngState);
         next.drawPile = shuffled.items;
         next.rngState = shuffled.nextState;
@@ -839,11 +840,12 @@ export function applyBlackjackIntent(
     seat.chips -= splitBet;
     seat.totalHandContribution += splitBet;
     const secondCard = hand.cards.pop()!;
+    const isSplitAces = hand.cards[0]!.rank.toUpperCase() === "A";
 
     hand.isSplitHand = true;
     hand.cards.push(drawFromShoe(next, events));
     hand.value = evaluateBlackjackHand(hand.cards, true);
-    hand.status = hand.value.total === 21 ? "stood" : "playing";
+    hand.status = isSplitAces || hand.value.total === 21 ? "stood" : "playing";
 
     const newCards = [secondCard, drawFromShoe(next, events)];
     const newValue = evaluateBlackjackHand(newCards, true);
@@ -851,7 +853,7 @@ export function applyBlackjackIntent(
       handId: `${bjIntent.playerId}-h${hands.length}`,
       cards: newCards,
       bet: splitBet,
-      status: newValue.total === 21 ? "stood" : "playing",
+      status: isSplitAces || newValue.total === 21 ? "stood" : "playing",
       isSplitHand: true,
       isDoubled: false,
       value: newValue

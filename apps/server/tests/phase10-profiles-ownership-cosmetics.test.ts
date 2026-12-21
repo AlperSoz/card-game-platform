@@ -294,10 +294,7 @@ describe("Phase 10 — Persistent Profiles, Preset Ownership & Cosmetics/Entitle
     const anonDelete = await fetch(`${url}/api/presets/owned_murlan`, {
       method: "DELETE"
     });
-    expect(anonDelete.status).toBe(403);
-    expect(((await anonDelete.json()) as { code: string }).code).toBe(
-      "NOT_PRESET_OWNER"
-    );
+    expect(anonDelete.status).toBe(401);
 
     // Owner PUT & DELETE succeed
     const ownerUpdateDef = cloneCustomPreset("owned_murlan", "Owned Murlan v2");
@@ -319,20 +316,21 @@ describe("Phase 10 — Persistent Profiles, Preset Ownership & Cosmetics/Entitle
     });
     expect(ownerDel.status).toBe(200);
 
-    // Legacy unowned preset (created without Bearer header) remains editable/deletable
+    // Unowned/orphaned presets are locked to admin-only editing/deletion
     const legacyDef = cloneCustomPreset("legacy_open", "Legacy Open");
-    const createLegacy = await fetch(`${url}/api/presets`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ definition: legacyDef })
-    });
-    expect(createLegacy.status).toBe(201);
-    const legacyEdit = await fetch(`${url}/api/presets/legacy_open`, {
+    server.storage.createPreset(legacyDef, "LEGACY23");
+    const visitorEditOrphan = await fetch(`${url}/api/presets/legacy_open`, {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${visitor.token}`
+      },
       body: JSON.stringify({ definition: legacyDef })
     });
-    expect(legacyEdit.status).toBe(200);
+    expect(visitorEditOrphan.status).toBe(403);
+    expect(((await visitorEditOrphan.json()) as { code: string }).code).toBe(
+      "NOT_PRESET_OWNER"
+    );
   });
 
   it("grants royal-gilded after 3 wins and safely migrates pre-Phase-10 SQLite databases", async () => {

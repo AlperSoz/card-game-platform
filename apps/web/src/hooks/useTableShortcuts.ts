@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 export interface TableShortcutHandlers {
   disabled?: boolean | undefined;
@@ -21,58 +21,58 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export function useTableShortcuts(handlers: TableShortcutHandlers): void {
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const h = handlersRef.current;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
 
       const lower = event.key.toLowerCase();
 
-      if (event.key === "Escape" && handlers.onEscape) {
-        handlers.onEscape();
+      if (event.key === "Escape" && h.onEscape) {
+        h.onEscape();
         return;
       }
 
-      if (handlers.disabled) return;
+      if (h.disabled) return;
 
-      if (lower === "m" && handlers.onToggleMute) {
+      if (lower === "m" && h.onToggleMute) {
         event.preventDefault();
-        handlers.onToggleMute();
+        h.onToggleMute();
         return;
       }
-      if (lower === "t" && handlers.onToggleChat) {
+      if (lower === "t" && h.onToggleChat) {
         event.preventDefault();
-        handlers.onToggleChat();
+        h.onToggleChat();
         return;
       }
-      if (lower === "l" && handlers.onToggleLog) {
+      if (lower === "l" && h.onToggleLog) {
         event.preventDefault();
-        handlers.onToggleLog();
+        h.onToggleLog();
         return;
       }
-      if (event.key === "?" && handlers.onToggleShortcuts) {
+      if (event.key === "?" && h.onToggleShortcuts) {
         event.preventDefault();
-        handlers.onToggleShortcuts();
+        h.onToggleShortcuts();
         return;
       }
 
-      if (
-        (event.key === "Enter" || event.key === " ") &&
-        handlers.onConfirm
-      ) {
-        // Avoid double-triggering focused native buttons
+      if ((event.key === "Enter" || event.key === " ") && h.onConfirm) {
         if (event.target instanceof HTMLButtonElement) return;
         event.preventDefault();
-        handlers.onConfirm();
+        h.onConfirm();
         return;
       }
 
-      if (handlers.onKey && handlers.onKey(lower, event)) {
+      if (h.onKey && h.onKey(lower, event)) {
         event.preventDefault();
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handlers]);
+  }, []);
 }

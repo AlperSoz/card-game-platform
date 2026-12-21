@@ -185,12 +185,17 @@ export class CosmeticsService {
     return CATALOG_BY_ID.get(id) ?? null;
   }
 
-  evaluateAndGrantUnlocks(playerId: string): CosmeticCatalogItem[] {
+  evaluateAndGrantUnlocks(
+    playerId: string,
+    precomputed?: { stats: PlayerCareerStats; presetsCreated: number }
+  ): CosmeticCatalogItem[] {
     const user = this.storage.getUserById(playerId);
     if (!user) return [];
 
-    const stats = this.storage.getPlayerCareerStats(playerId);
-    const presetsCreated = this.storage.countCustomPresetsByAuthor(playerId);
+    const stats = precomputed?.stats ?? this.storage.getPlayerCareerStats(playerId);
+    const presetsCreated =
+      precomputed?.presetsCreated ??
+      this.storage.countCustomPresetsByAuthor(playerId);
     const newlyUnlocked: CosmeticCatalogItem[] = [];
 
     for (const item of COSMETIC_CATALOG) {
@@ -252,13 +257,18 @@ export class CosmeticsService {
     return unlocked;
   }
 
-  buildAnnotatedCatalog(playerId: string): {
+  buildAnnotatedCatalog(
+    playerId: string,
+    precomputed?: { stats: PlayerCareerStats; presetsCreated: number }
+  ): {
     catalog: CosmeticCatalogItem[];
     unlockedIds: string[];
     stats: PlayerCareerStats;
   } {
-    const stats = this.storage.getPlayerCareerStats(playerId);
-    const presetsCreated = this.storage.countCustomPresetsByAuthor(playerId);
+    const stats = precomputed?.stats ?? this.storage.getPlayerCareerStats(playerId);
+    const presetsCreated =
+      precomputed?.presetsCreated ??
+      this.storage.countCustomPresetsByAuthor(playerId);
     const unlockedSet = this.getUnlockedIds(playerId);
 
     const catalog: CosmeticCatalogItem[] = COSMETIC_CATALOG.map((item) => {
@@ -297,7 +307,10 @@ export class CosmeticsService {
     catalog: CosmeticCatalogItem[];
     newlyUnlocked: CosmeticCatalogItem[];
   } {
-    const newlyUnlocked = this.evaluateAndGrantUnlocks(playerId);
+    const stats = this.storage.getPlayerCareerStats(playerId);
+    const presetsCreated = this.storage.countCustomPresetsByAuthor(playerId);
+    const precomputed = { stats, presetsCreated };
+    const newlyUnlocked = this.evaluateAndGrantUnlocks(playerId, precomputed);
     const user = this.storage.getUserById(playerId);
     if (!user) {
       throw new CosmeticsServiceError(
@@ -307,8 +320,10 @@ export class CosmeticsService {
       );
     }
 
-    const { catalog, unlockedIds, stats } =
-      this.buildAnnotatedCatalog(playerId);
+    const { catalog, unlockedIds } = this.buildAnnotatedCatalog(
+      playerId,
+      precomputed
+    );
     const unlockedSet = new Set(unlockedIds);
 
     const equippedCosmetics: ProfileCosmetics = {
@@ -388,6 +403,26 @@ export class CosmeticsService {
     }
 
     if (patch.avatarBadge !== undefined) {
+      const allowedBadges = new Set([
+        "crown",
+        "spade",
+        "heart",
+        "diamond",
+        "club",
+        "star",
+        "flame",
+        "shield"
+      ]);
+      if (
+        patch.avatarBadge !== null &&
+        !allowedBadges.has(patch.avatarBadge)
+      ) {
+        throw new CosmeticsServiceError(
+          "INVALID_COSMETIC",
+          `Unknown avatar badge '${patch.avatarBadge}'`,
+          400
+        );
+      }
       next.avatarBadge = patch.avatarBadge;
     }
 

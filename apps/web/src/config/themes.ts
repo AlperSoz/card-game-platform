@@ -72,7 +72,7 @@ export const TABLE_FELTS: readonly TableFeltTheme[] = [
     id: "obsidian-gold",
     name: "Obsidian Gold",
     subtitle: "Talo Signature",
-    imageUrl: "/themes/felts/obsidian-gold.jpg",
+    imageUrl: "/themes/felts/obsidian-gold.webp",
     fallbackGradient:
       "radial-gradient(ellipse at 50% 42%, rgba(229, 184, 105, 0.09) 0%, rgba(32, 35, 44, 0.94) 48%, rgba(18, 20, 26, 0.98) 100%)",
     railBorderColor: "rgba(229, 184, 105, 0.28)",
@@ -84,7 +84,7 @@ export const TABLE_FELTS: readonly TableFeltTheme[] = [
     id: "monte-carlo-emerald",
     name: "Monte Carlo Emerald",
     subtitle: "Classic Casino Brass",
-    imageUrl: "/themes/felts/monte-carlo-emerald.jpg",
+    imageUrl: "/themes/felts/monte-carlo-emerald.webp",
     fallbackGradient:
       "radial-gradient(ellipse at 50% 42%, rgba(22, 92, 68, 0.92) 0%, rgba(14, 58, 42, 0.96) 56%, rgba(8, 34, 25, 0.99) 100%)",
     railBorderColor: "rgba(204, 170, 96, 0.34)",
@@ -96,7 +96,7 @@ export const TABLE_FELTS: readonly TableFeltTheme[] = [
     id: "royal-velvet-burgundy",
     name: "Royal Velvet Burgundy",
     subtitle: "High-Roller Club",
-    imageUrl: "/themes/felts/royal-velvet-burgundy.jpg",
+    imageUrl: "/themes/felts/royal-velvet-burgundy.webp",
     fallbackGradient:
       "radial-gradient(ellipse at 50% 42%, rgba(88, 26, 40, 0.92) 0%, rgba(56, 16, 26, 0.96) 56%, rgba(30, 9, 15, 0.99) 100%)",
     railBorderColor: "rgba(232, 201, 142, 0.32)",
@@ -108,7 +108,7 @@ export const TABLE_FELTS: readonly TableFeltTheme[] = [
     id: "midnight-sapphire",
     name: "Midnight Sapphire",
     subtitle: "Private Salon Navy",
-    imageUrl: "/themes/felts/midnight-sapphire.jpg",
+    imageUrl: "/themes/felts/midnight-sapphire.webp",
     fallbackGradient:
       "radial-gradient(ellipse at 50% 42%, rgba(28, 52, 86, 0.92) 0%, rgba(16, 31, 54, 0.96) 56%, rgba(9, 18, 34, 0.99) 100%)",
     railBorderColor: "rgba(206, 198, 176, 0.30)",
@@ -120,7 +120,7 @@ export const TABLE_FELTS: readonly TableFeltTheme[] = [
     id: "smoked-walnut-slate",
     name: "Smoked Walnut & Slate",
     subtitle: "Espresso Lounge",
-    imageUrl: "/themes/felts/smoked-walnut-slate.jpg",
+    imageUrl: "/themes/felts/smoked-walnut-slate.webp",
     fallbackGradient:
       "radial-gradient(ellipse at 50% 42%, rgba(56, 48, 42, 0.92) 0%, rgba(34, 29, 25, 0.96) 56%, rgba(20, 17, 15, 0.99) 100%)",
     railBorderColor: "rgba(198, 148, 96, 0.32)",
@@ -135,7 +135,7 @@ export const CARD_BACKS: readonly CardBackTheme[] = [
     id: "talo-gold-filigree",
     name: "Talo Gold Filigree",
     subtitle: "Art Deco Charcoal",
-    imageUrl: "/themes/cards/backs/talo-gold-filigree.jpg",
+    imageUrl: "/themes/cards/backs/talo-gold-filigree.webp",
     fallbackGradient:
       "radial-gradient(circle at center, rgba(229, 184, 105, 0.22), rgba(20, 22, 28, 0.98))",
     borderAccent: "rgba(229, 184, 105, 0.50)"
@@ -144,7 +144,7 @@ export const CARD_BACKS: readonly CardBackTheme[] = [
     id: "royal-crimson-crest",
     name: "Royal Crimson Crest",
     subtitle: "Burgundy Heraldic",
-    imageUrl: "/themes/cards/backs/royal-crimson-crest.jpg",
+    imageUrl: "/themes/cards/backs/royal-crimson-crest.webp",
     fallbackGradient:
       "radial-gradient(circle at center, rgba(232, 201, 142, 0.22), rgba(59, 15, 26, 0.98))",
     borderAccent: "rgba(232, 201, 142, 0.48)"
@@ -153,7 +153,7 @@ export const CARD_BACKS: readonly CardBackTheme[] = [
     id: "celestial-midnight",
     name: "Celestial Midnight",
     subtitle: "Astral Indigo",
-    imageUrl: "/themes/cards/backs/celestial-midnight.jpg",
+    imageUrl: "/themes/cards/backs/celestial-midnight.webp",
     fallbackGradient:
       "radial-gradient(circle at center, rgba(212, 176, 104, 0.22), rgba(16, 23, 43, 0.98))",
     borderAccent: "rgba(212, 176, 104, 0.48)"
@@ -206,10 +206,10 @@ export const CARD_FACES: readonly CardFaceTheme[] = [
 export const ROYAL_GILDED_EMBLEMS: Readonly<
   Record<"J" | "Q" | "K" | "BJ" | "RJ", string>
 > = {
-  J: "/themes/cards/emblems/royal-jack.jpg",
-  Q: "/themes/cards/emblems/royal-queen.jpg",
-  K: "/themes/cards/emblems/royal-king.jpg",
-  BJ: "/themes/cards/emblems/joker-black.jpg",
+  J: "/themes/cards/emblems/royal-jack.webp",
+  Q: "/themes/cards/emblems/royal-queen.webp",
+  K: "/themes/cards/emblems/royal-king.webp",
+  BJ: "/themes/cards/emblems/joker-black.webp",
   RJ: "/themes/cards/emblems/joker-red.svg"
 };
 
@@ -239,8 +239,8 @@ export const CARD_COLOR_PALETTE: Readonly<
       "border-[#3B82F6] bg-[#3B82F6]/20 text-[#93C5FD] hover:bg-[#3B82F6]/35"
   },
   green: {
-    lightText: "text-[#059669]",
-    lightAccentBg: "bg-[#059669]/12",
+    lightText: "text-[#047857]",
+    lightAccentBg: "bg-[#047857]/12",
     darkText: "text-[#34D399]",
     darkAccentBg: "bg-[#34D399]/14",
     dotClass: "bg-[#059669]",

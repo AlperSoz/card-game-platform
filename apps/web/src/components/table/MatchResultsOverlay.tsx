@@ -1,7 +1,8 @@
 import type { MatchResult } from "@talo/engine";
 import { Play, RotateCcw, Sparkles, Trophy, Users } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect } from "react";
+import { useRef } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { getTeamMeta } from "../../lib/team-utils.js";
 import { formatChips } from "../casino/ChipBadge.js";
 
@@ -27,15 +28,8 @@ export function MatchResultsOverlay({
   const winningTeam = teamPlacements[0] ?? null;
   const isSolo = matchResult.placements.length === 1;
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onReturnToLobby();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onReturnToLobby]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, true, onReturnToLobby);
 
   return (
     <div
@@ -45,6 +39,7 @@ export function MatchResultsOverlay({
       }}
     >
       <motion.div
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.94, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] p-6 shadow-2xl sm:p-7"

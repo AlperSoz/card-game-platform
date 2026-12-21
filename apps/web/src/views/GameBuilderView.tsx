@@ -12,7 +12,7 @@ import {
   Play,
   Save
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BasicsTab } from "../components/studio/BasicsTab.js";
 import { DeckDesignerTab } from "../components/studio/DeckDesignerTab.js";
 import { HouseRulesDesignerTab } from "../components/studio/HouseRulesDesignerTab.js";
@@ -53,6 +53,7 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
   const storeSession = useAppStore((s) => s.builderSession);
   const presets = useAppStore((s) => s.presets);
   const storeCloseBuilder = useAppStore((s) => s.closeBuilder);
+  const setBuilderDirty = useAppStore((s) => s.setBuilderDirty);
   const storeSaveCustomPreset = useAppStore((s) => s.saveCustomPreset);
   const storeOpenHostModal = useAppStore((s) => s.openHostModalForPreset);
   const storePlaytestWithBots = useAppStore((s) => s.playtestPresetWithBots);
@@ -78,6 +79,30 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
   const [isPlaytesting, setIsPlaytesting] = useState(false);
   const [savedRecord, setSavedRecord] = useState<PresetRecord | null>(null);
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setBuilderDirty(isDirty);
+    return () => setBuilderDirty(false);
+  }, [isDirty, setBuilderDirty]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isDirty]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const existingIds = useMemo(() => {
     if (props.existingIdsOverride) return props.existingIdsOverride;
@@ -152,7 +177,13 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
         title: kind === "code" ? "Share code copied" : "Preset link copied",
         message: value
       });
-      window.setTimeout(() => setCopiedKind(null), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKind(null);
+      }, 2000);
     } catch {
       pushToast({
         tone: "info",
@@ -169,7 +200,19 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
         <div className="flex items-start gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              if (
+                isDirty &&
+                typeof window !== "undefined" &&
+                !window.confirm(
+                  "You have unsaved changes in Game Builder. Discard them?"
+                )
+              ) {
+                return;
+              }
+              setBuilderDirty(false);
+              onClose();
+            }}
             className="mt-0.5 inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/50 hover:text-[var(--text-primary)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -311,6 +354,31 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
         </div>
       )}
 
+      {/* Diagnostics Summary Card when valid & clicked */}
+      {showDiagnostics &&
+        diagnostics.errors.length === 0 &&
+        diagnostics.warnings.length === 0 && (
+          <div
+            aria-label="Validation diagnostics"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--status-success)]/45 bg-[var(--status-success)]/12 px-4 py-3 text-xs text-[var(--status-success)]"
+          >
+            <div className="inline-flex items-center gap-2 font-semibold">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>
+                All schema, house-rule, and playability checks passed ·{" "}
+                {diagnostics.totalCards} cards
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDiagnostics(false)}
+              className="text-xs opacity-80 hover:opacity-100"
+            >
+              Hide
+            </button>
+          </div>
+        )}
+
       {/* Diagnostics Drawer (expanded automatically on click or when errors exist if user opens) */}
       {(showDiagnostics || diagnostics.errors.length > 0) &&
         (diagnostics.errors.length > 0 || diagnostics.warnings.length > 0) && (
@@ -379,7 +447,7 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 active
                   ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
                   : "text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"

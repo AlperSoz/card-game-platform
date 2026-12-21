@@ -188,15 +188,18 @@ describe("Lobby lifecycle, invite codes, host controls & dynamic house rules", (
       }
     };
 
+    const host = await connectGuestClient(url, { displayName: "Host" }, sockets);
+    const guest = await connectGuestClient(url, { displayName: "Guest" }, sockets);
+
     const createPresetRes = await fetch(`${url}/api/presets`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${host.ready.session.token}`
+      },
       body: JSON.stringify({ definition: undersizedPreset })
     });
     expect(createPresetRes.status).toBe(201);
-
-    const host = await connectGuestClient(url, { displayName: "Host" }, sockets);
-    const guest = await connectGuestClient(url, { displayName: "Guest" }, sockets);
 
     const createRoom = await emitAck(host.socket, "lobby:create", {
       name: "Undersized Room",

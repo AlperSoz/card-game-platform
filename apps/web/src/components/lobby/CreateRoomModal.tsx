@@ -7,6 +7,7 @@ import {
   type RoomVisibility,
   type TurnTimerSeconds
 } from "@talo/protocol";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
 
 interface CreateRoomModalProps {
@@ -38,6 +39,7 @@ export function CreateRoomModal({
   const maxBots = Math.max(0, (selectedPreset?.maxPlayers ?? 6) - 1);
   const wasOpenRef = useRef(false);
   const hasEditedTimerRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
@@ -62,16 +64,7 @@ export function CreateRoomModal({
     setTurnTimerSeconds(visibility === "public" && botCount === 0 ? 30 : 0);
   }, [visibility, botCount]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  useFocusTrap(dialogRef, isOpen, onClose);
 
   useEffect(() => {
     setBotCount((prev) => Math.min(prev, maxBots));
@@ -115,6 +108,7 @@ export function CreateRoomModal({
       }}
     >
       <motion.div
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
@@ -302,7 +296,13 @@ export function CreateRoomModal({
                     Turn Timer
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">
-                    Auto-acts if a seated player goes AFK
+                    {!hasEditedTimerRef.current
+                      ? visibility === "public" && botCount === 0
+                        ? "Auto-set to 30s for public human tables"
+                        : botCount > 0
+                          ? "Auto-set to Off when bots are added"
+                          : "Auto-set to Off for private tables"
+                      : "Auto-acts if a seated player goes AFK"}
                   </span>
                 </div>
               </div>

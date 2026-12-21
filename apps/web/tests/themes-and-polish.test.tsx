@@ -175,13 +175,13 @@ describe("Phase 7 Themes & Table Polish", () => {
     });
     expect(
       document.documentElement.style.getPropertyValue("--felt-image")
-    ).toContain("/themes/felts/midnight-sapphire.jpg");
+    ).toContain("/themes/felts/midnight-sapphire.webp");
 
     useAppStore.getState().resetThemeToDefault();
     expect(useAppStore.getState().theme).toEqual(DEFAULT_THEME_PREFERENCES);
     expect(
       document.documentElement.style.getPropertyValue("--felt-image")
-    ).toContain("/themes/felts/obsidian-gold.jpg");
+    ).toContain("/themes/felts/obsidian-gold.webp");
   });
 
   it("renders PlayingCard across all 4 face styles including Royal Gilded emblems, Noir Slate Color Rush, and Tournament 4-Color", () => {
@@ -192,7 +192,7 @@ describe("Phase 7 Themes & Table Polish", () => {
       container.querySelector('[data-card-face="classic-ivory"]')
     ).toBeInTheDocument();
 
-    // Royal Gilded court emblem (.jpg) and Red Joker emblem (.svg)
+    // Royal Gilded court emblem (.webp) and Red Joker emblem (.svg)
     rerender(
       <div>
         <PlayingCard card={KING_SPADES} cardFaceIdOverride="royal-gilded" />

@@ -547,7 +547,7 @@ describe("Phase 12 — Admin governance, account hygiene, persistent secret & te
         roundFinishedOrder: [],
         previousRoundFinishedOrder: [],
         pendingExchanges: [],
-        rngState: 1
+        rngState: "0".repeat(64)
       };
       const intent = chooseBotIntent(syntheticState, host.playerId, {
         difficulty: "standard"

@@ -68,6 +68,22 @@ export function calculateSidePots(
     }
   }
 
+  // Fold any dead-money-only slices (zero eligible contenders) into the highest
+  // slice that has eligible contenders so chips can never vanish from the table.
+  let deadMoneyCarry = 0;
+  const resolved: PotSlice[] = [];
+  for (const slice of merged) {
+    if (slice.eligiblePlayerIds.length === 0) {
+      deadMoneyCarry += slice.amount;
+    } else {
+      resolved.push(slice);
+    }
+  }
+  if (deadMoneyCarry > 0 && resolved.length > 0) {
+    resolved[resolved.length - 1]!.amount += deadMoneyCarry;
+    return resolved;
+  }
+
   return merged;
 }
 

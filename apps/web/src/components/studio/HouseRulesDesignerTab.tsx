@@ -7,7 +7,7 @@ import {
   type HouseRulePatch,
   type HouseRuleValue
 } from "@talo/engine";
-import { AlertCircle, CheckCircle2, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import {
   createDefaultHouseRule,
@@ -48,6 +48,27 @@ export function HouseRulesDesignerTab({
   if (ruleKeysRef.current.length > draft.houseRules.length) {
     ruleKeysRef.current = ruleKeysRef.current.slice(0, draft.houseRules.length);
   }
+
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() =>
+    ruleKeysRef.current[0] ? new Set([ruleKeysRef.current[0]]) : new Set()
+  );
+
+  const toggleRuleExpanded = (key: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const expandAll = () => {
+    setExpandedKeys(new Set(ruleKeysRef.current));
+  };
+
+  const collapseAll = () => {
+    setExpandedKeys(new Set());
+  };
 
   const uniqueCardTags = useMemo(() => {
     const tags = new Set<string>();
@@ -97,6 +118,14 @@ export function HouseRulesDesignerTab({
   const addRule = () => {
     const existingIds = new Set(draft.houseRules.map((r) => r.id));
     const created = createDefaultHouseRule(existingIds, draft.playRules.mode);
+    keyCounterRef.current += 1;
+    const newKey = `hr-slot-${keyCounterRef.current}`;
+    ruleKeysRef.current.push(newKey);
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      next.add(newKey);
+      return next;
+    });
     onChange((prev) => ({
       ...prev,
       houseRules: [...prev.houseRules, created]
@@ -116,7 +145,15 @@ export function HouseRulesDesignerTab({
   };
 
   const removeRule = (index: number) => {
+    const removedKey = ruleKeysRef.current[index];
     ruleKeysRef.current.splice(index, 1);
+    if (removedKey) {
+      setExpandedKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(removedKey);
+        return next;
+      });
+    }
     onChange((prev) => ({
       ...prev,
       houseRules: prev.houseRules.filter((_, idx) => idx !== index)
@@ -195,7 +232,7 @@ export function HouseRulesDesignerTab({
     <div className="grid gap-5 lg:grid-cols-12">
       {/* Rule Definitions Editor */}
       <div className="space-y-4 lg:col-span-7">
-        <div className="flex items-center justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div>
             <h2 className="font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
               Lobby House Rules Designer
@@ -204,14 +241,34 @@ export function HouseRulesDesignerTab({
               Build dynamic toggles, selectors, or steppers that patch the game definition per room.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={addRule}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add House Rule</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {draft.houseRules.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={expandAll}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  Expand All
+                </button>
+                <button
+                  type="button"
+                  onClick={collapseAll}
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  Collapse All
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={addRule}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add House Rule</span>
+            </button>
+          </div>
         </div>
 
         {draft.houseRules.length === 0 ? (
@@ -219,30 +276,56 @@ export function HouseRulesDesignerTab({
             No house rules yet. Click <strong>Add House Rule</strong> to expose lobby options to room hosts.
           </div>
         ) : (
-          <div className="space-y-4">
-            {draft.houseRules.map((rule, ruleIdx) => (
+          <div className="space-y-3">
+            {draft.houseRules.map((rule, ruleIdx) => {
+              const slotKey = ruleKeysRef.current[ruleIdx] ?? `hr-${ruleIdx}`;
+              const isExpanded = expandedKeys.has(slotKey);
+              return (
               <section
-                key={ruleKeysRef.current[ruleIdx] ?? `hr-${ruleIdx}`}
-                className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+                key={slotKey}
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-5"
               >
-                <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
-                  <div>
-                    <span className="font-mono text-xs font-bold text-[var(--accent-primary)]">
-                      {rule.id}
-                    </span>
-                    <h3 className="font-['Space_Grotesk'] text-base font-bold text-[var(--text-primary)]">
-                      {rule.label}
-                    </h3>
-                  </div>
+                <div className={`flex items-center justify-between gap-3 ${isExpanded ? "border-b border-[var(--border-subtle)] pb-3" : ""}`}>
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleRuleExpanded(slotKey)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="truncate font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)] sm:text-base">
+                          {rule.label}
+                        </h3>
+                        <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          {rule.controlType}
+                        </span>
+                        <span className="rounded-full border border-[var(--accent-primary)]/30 bg-[var(--accent-primary)]/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--accent-primary)]">
+                          {rule.patches.length} patch{rule.patches.length === 1 ? "" : "es"}
+                        </span>
+                      </div>
+                      <span className="block truncate font-mono text-[11px] text-[var(--text-muted)]">
+                        {rule.id}
+                      </span>
+                    </div>
+                  </button>
                   <button
                     type="button"
                     onClick={() => removeRule(ruleIdx)}
-                    className="rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--status-danger)]/15 hover:text-[var(--status-danger)]"
+                    className="shrink-0 rounded-lg p-1.5 text-[var(--text-muted)] hover:bg-[var(--status-danger)]/15 hover:text-[var(--status-danger)]"
                     aria-label={`Delete house rule ${rule.label}`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
+
+                {isExpanded && (
+                <div className="mt-4 space-y-4">
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
@@ -786,8 +869,11 @@ export function HouseRulesDesignerTab({
                     </div>
                   ))}
                 </div>
+                </div>
+                )}
               </section>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

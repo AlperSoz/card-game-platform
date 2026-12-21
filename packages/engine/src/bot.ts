@@ -287,20 +287,52 @@ function generateClimbCandidates(
     const maxLen = Math.min(seq.length, hand.length);
 
     if (enabledKinds.has("straight")) {
-      const pickBestForRank = (rank: string): CardInstance | undefined => {
-        const group = byRank.get(rank);
-        if (!group || group.length === 0) return undefined;
-        if (requiredTemplateId) {
-          const req = group.find((c) => c.templateId === requiredTemplateId);
-          if (req) return req;
+      const buildStraightWindows = (
+        len: number,
+        start: number,
+        preferUnsuited: boolean
+      ): CardInstance[] | null => {
+        const windowCards: CardInstance[] = [];
+        const usedRanks = new Set<string>();
+        const suitCounts = new Map<string, number>();
+
+        for (let offset = 0; offset < len; offset++) {
+          const rank = seq[start + offset]!;
+          if (usedRanks.has(rank)) return null;
+          const group = byRank.get(rank);
+          if (!group || group.length === 0) return null;
+
+          let chosen: CardInstance | undefined;
+          if (requiredTemplateId) {
+            chosen = group.find((c) => c.templateId === requiredTemplateId);
+          }
+          if (!chosen && preferUnsuited && group.length > 1) {
+            // Pick a suit less represented in this window so we also generate unsuited straights
+            chosen = [...group].sort(
+              (a, b) =>
+                (suitCounts.get(a.suit ?? "") ?? 0) -
+                (suitCounts.get(b.suit ?? "") ?? 0)
+            )[0];
+          }
+          if (!chosen) chosen = group[0]!;
+
+          usedRanks.add(rank);
+          if (chosen.suit) {
+            suitCounts.set(chosen.suit, (suitCounts.get(chosen.suit) ?? 0) + 1);
+          }
+          windowCards.push(chosen);
         }
-        return group[0];
+        return windowCards;
       };
 
+      const straightRule = playRules.combos.find((r) => r.kind === "straight");
+      const mustMatchLen = straightRule?.mustMatchLength ?? true;
       const candidateLengths: number[] = [];
       if (
         activeTrickCombo &&
-        activeTrickCombo.kind === "straight" &&
+        (activeTrickCombo.kind === "straight" ||
+          activeTrickCombo.kind === "straight_flush") &&
+        mustMatchLen &&
         activeTrickCombo.length >= minStraightLen &&
         activeTrickCombo.length <= maxLen
       ) {
@@ -313,26 +345,10 @@ function generateClimbCandidates(
 
       for (const len of candidateLengths) {
         for (let start = 0; start <= seq.length - len; start++) {
-          const windowCards: CardInstance[] = [];
-          const usedRanks = new Set<string>();
-          let complete = true;
-          for (let offset = 0; offset < len; offset++) {
-            const rank = seq[start + offset]!;
-            if (usedRanks.has(rank)) {
-              complete = false;
-              break;
-            }
-            const card = pickBestForRank(rank);
-            if (!card) {
-              complete = false;
-              break;
-            }
-            usedRanks.add(rank);
-            windowCards.push(card);
-          }
-          if (complete) {
-            pushCandidate(windowCards);
-          }
+          const standardWin = buildStraightWindows(len, start, false);
+          if (standardWin) pushCandidate(standardWin);
+          const unsuitedWin = buildStraightWindows(len, start, true);
+          if (unsuitedWin) pushCandidate(unsuitedWin);
         }
       }
     }
@@ -435,11 +451,12 @@ function chooseClimbComboIntent(
   const currentCombo = state.activeTrick.combo;
   const minOpponentHand = getMinOpponentHandCount(state, botPlayerId);
 
-  // Teammate-aware standard AI: avoid overtaking or bombing partner's winning trick unless going out now
+  // Teammate-aware standard AI: avoid overtaking partner unless an opponent is dangerously low
   if (
     difficulty === "standard" &&
     currentCombo !== null &&
     canPass &&
+    minOpponentHand > 2 &&
     isTeammate(state, botPlayerId, state.activeTrick.lastPlayedBy)
   ) {
     return passIntent;
@@ -472,12 +489,28 @@ function chooseClimbComboIntent(
       (p) => (p.combo?.overrideTier ?? 0) === currentCombo.overrideTier
     );
     if (sameTier.length > 0) {
+      const rankCounts = new Map<string, number>();
+      for (const card of hand) {
+        rankCounts.set(card.rank, (rankCounts.get(card.rank) ?? 0) + 1);
+      }
+      const breakPenalty = (play: CandidatePlay): number => {
+        if (difficulty !== "standard") return 0;
+        if (play.combo?.kind !== "single") return 0;
+        const count = rankCounts.get(play.cards[0]!.rank) ?? 1;
+        if (count >= 4) return 20;
+        if (count === 3) return 8;
+        if (count === 2) return 4;
+        return 0;
+      };
       const sorted = [...sameTier].sort((a, b) => {
         const comboA = a.combo!;
         const comboB = b.combo!;
         if (comboA.length !== comboB.length) {
           return comboA.length - comboB.length;
         }
+        const scoreA = comboA.compareValue + breakPenalty(a);
+        const scoreB = comboB.compareValue + breakPenalty(b);
+        if (scoreA !== scoreB) return scoreA - scoreB;
         return comboA.compareValue - comboB.compareValue;
       });
       return sorted[0]!.intent;
@@ -541,7 +574,27 @@ function chooseMatchTopIntent(
     }
     for (const group of byRank.values()) {
       if (group.length >= 2) {
-        candidates.push(group);
+        const topCard =
+          state.playPile.length > 0
+            ? state.playPile[state.playPile.length - 1]!
+            : null;
+        const effectiveSuit = state.activeSuit ?? topCard?.suit ?? null;
+        const effectiveColor = state.activeColor ?? topCard?.color ?? null;
+        const isDirectLead = (c: CardInstance): boolean => {
+          if (!topCard) return true;
+          if (c.effects.some((e) => e.type === "wild")) return true;
+          return playRules.matchBy.some((m) =>
+            m === "suit"
+              ? effectiveSuit !== null && c.suit === effectiveSuit
+              : m === "color"
+                ? effectiveColor !== null && c.color === effectiveColor
+                : c.rank === topCard.rank
+          );
+        };
+        const ordered = [...group].sort(
+          (a, b) => Number(isDirectLead(b)) - Number(isDirectLead(a))
+        );
+        candidates.push(ordered);
       }
     }
   }
@@ -652,6 +705,7 @@ function chooseBlackjackBotIntent(
   if (!seat || seat.isEliminated) return null;
 
   if (state.phase === "betting") {
+    if (seat.currentBet > 0) return null;
     const maxBet = Math.min(rules.maxBet, seat.chips);
     if (maxBet < rules.minBet) return null;
     const multiplier =
@@ -666,11 +720,13 @@ function chooseBlackjackBotIntent(
       playerId: botPlayerId,
       amount: desired
     };
-    return validateIntent(state, intent).valid ? intent : {
+    if (validateIntent(state, intent).valid) return intent;
+    const fallback: PlayerIntent = {
       type: "place_bet",
       playerId: botPlayerId,
       amount: rules.minBet
     };
+    return validateIntent(state, fallback).valid ? fallback : null;
   }
 
   const activePlayer = state.players[state.currentTurnIndex];
@@ -749,9 +805,29 @@ function estimatePokerStrength(
   const all = [...holeCards, ...communityCards];
   if (all.length >= 5) {
     const ev = evaluateBestPokerHand(all);
-    // Normalize category 0..9 + top tiebreaker to 0..1
     const topRank = ev.tiebreakers[0] ?? 2;
-    return Math.min(1, ev.category / 7.5 + (topRank - 2) / 100);
+    const rankBonus = (topRank - 2) / 12; // 0..1
+    // Calibrated so One Pair (0.40-0.58) reliably calls standard bets,
+    // Two Pair (0.65-0.74) bets/calls, Trips (0.76-0.83) value-bets/raises,
+    // and Straights+ (0.85-1.0) play strongly.
+    switch (ev.category) {
+      case 0:
+        return 0.14 + rankBonus * 0.14;
+      case 1:
+        return 0.4 + rankBonus * 0.18;
+      case 2:
+        return 0.65 + rankBonus * 0.09;
+      case 3:
+        return 0.76 + rankBonus * 0.07;
+      case 4:
+        return 0.85 + rankBonus * 0.05;
+      case 5:
+        return 0.9 + rankBonus * 0.04;
+      case 6:
+        return 0.95 + rankBonus * 0.02;
+      default:
+        return Math.min(1, 0.98 + ev.category * 0.002);
+    }
   }
 
   // Pre-flop heuristic
@@ -811,19 +887,30 @@ function choosePokerBotIntent(
 
   if (difficulty === "standard") {
     if (toCall === 0) {
-      if (strength >= 0.72) {
-        const size = Math.min(
-          maxTotalBet,
-          Math.max(rules.bigBlind, Math.round(poker.potTotal * 0.65))
-        );
-        const bet = tryPoker("bet", size);
-        if (bet) return bet;
+      if (strength >= 0.70) {
+        if (poker.currentBetToMatch > 0) {
+          if (maxTotalBet >= minRaiseTarget) {
+            const target = Math.min(
+              maxTotalBet,
+              Math.max(minRaiseTarget, poker.currentBetToMatch + rules.bigBlind * 2)
+            );
+            const raise = tryPoker("raise", target);
+            if (raise) return raise;
+          }
+        } else {
+          const size = Math.min(
+            maxTotalBet,
+            Math.max(rules.bigBlind, Math.round(poker.potTotal * 0.65))
+          );
+          const bet = tryPoker("bet", size);
+          if (bet) return bet;
+        }
       }
       return tryPoker("check");
     }
 
     // Facing a bet/raise
-    if (strength >= 0.8 && maxTotalBet >= minRaiseTarget) {
+    if (strength >= 0.78 && maxTotalBet >= minRaiseTarget) {
       const target = Math.min(
         maxTotalBet,
         Math.max(minRaiseTarget, poker.currentBetToMatch + rules.bigBlind * 2)
@@ -832,7 +919,7 @@ function choosePokerBotIntent(
       if (raise) return raise;
     }
 
-    const callThreshold = Math.max(0.26, potOdds + 0.08);
+    const callThreshold = Math.max(0.28, potOdds + 0.06);
     if (strength >= callThreshold || toCall <= rules.bigBlind) {
       return tryPoker("call") ?? tryPoker("all_in");
     }
@@ -842,9 +929,16 @@ function choosePokerBotIntent(
 
   // Casual policy: looser, calls more often
   if (toCall === 0) {
-    if (strength >= 0.82) {
-      const bet = tryPoker("bet", Math.min(maxTotalBet, rules.bigBlind));
-      if (bet) return bet;
+    if (strength >= 0.80) {
+      if (poker.currentBetToMatch > 0) {
+        if (maxTotalBet >= minRaiseTarget) {
+          const raise = tryPoker("raise", Math.min(maxTotalBet, minRaiseTarget));
+          if (raise) return raise;
+        }
+      } else {
+        const bet = tryPoker("bet", Math.min(maxTotalBet, rules.bigBlind));
+        if (bet) return bet;
+      }
     }
     return tryPoker("check");
   }

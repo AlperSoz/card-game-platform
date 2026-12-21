@@ -272,7 +272,8 @@ export function playSoundEffect(cue: SoundCue, prefs: SoundPreferences): void {
 export function deriveSoundCuesFromEvents(
   events: readonly EngineEvent[],
   viewerPlayerId: string,
-  didBecomeViewerTurn: boolean
+  didBecomeViewerTurn: boolean,
+  options?: { viewerSettlementNetDelta?: number | undefined }
 ): SoundCue[] {
   let primary: SoundCue | null = null;
   let winTriggered = false;
@@ -330,10 +331,20 @@ export function deriveSoundCuesFromEvents(
         }
         break;
       case "hand_settled":
-        if (/bust|lost|no win/i.test(event.headline)) {
-          setPriority("loss_fold", true);
-        } else {
-          setPriority("win", true);
+        if (options?.viewerSettlementNetDelta !== undefined) {
+          if (options.viewerSettlementNetDelta > 0) {
+            setPriority("win", true);
+          } else if (options.viewerSettlementNetDelta < 0) {
+            setPriority("loss_fold", true);
+          } else {
+            setPriority("chip");
+          }
+        } else if (viewerPlayerId) {
+          if (/bust|lost|no win/i.test(event.headline)) {
+            setPriority("loss_fold", true);
+          } else {
+            setPriority("win", true);
+          }
         }
         break;
       case "player_finished_round":
@@ -358,13 +369,15 @@ export function playEventsAudio(
   events: readonly EngineEvent[],
   viewerPlayerId: string,
   didBecomeViewerTurn: boolean,
-  prefs: SoundPreferences
+  prefs: SoundPreferences,
+  options?: { viewerSettlementNetDelta?: number | undefined }
 ): void {
   if (prefs.muted || prefs.volume <= 0) return;
   const cues = deriveSoundCuesFromEvents(
     events,
     viewerPlayerId,
-    didBecomeViewerTurn
+    didBecomeViewerTurn,
+    options
   );
   cues.forEach((cue, idx) => {
     if (idx === 0) {

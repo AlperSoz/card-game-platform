@@ -33,7 +33,7 @@ export type AckResult<T = void> =
 
 export const SessionIdentifyPayloadSchema = z
   .object({
-    token: z.string().min(1).optional(),
+    token: z.string().min(1).max(2048).optional(),
     displayName: DisplayNameSchema.optional()
   })
   .refine(
@@ -277,6 +277,11 @@ export interface MatchAfkAutoActionEvent {
   actionSummary: string;
 }
 
+export interface ServerRestartingEvent {
+  message: string;
+  reconnectAfterMs: number;
+}
+
 export interface ClientToServerEvents {
   "session:identify": (
     payload: SessionIdentifyPayload,
@@ -385,5 +390,6 @@ export interface ServerToClientEvents {
   "match:aborted": (payload: MatchAbortedEvent) => void;
   "match:turn_timer": (payload: MatchTurnTimerEvent) => void;
   "match:afk_auto_action": (payload: MatchAfkAutoActionEvent) => void;
+  "server:restarting": (payload: ServerRestartingEvent) => void;
   "error:protocol": (payload: ProtocolError) => void;
 }

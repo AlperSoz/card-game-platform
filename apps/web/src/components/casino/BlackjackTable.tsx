@@ -116,9 +116,17 @@ export function BlackjackTable({
   const prevPhaseRef = useRef<string>(state.phase);
   const prevBetRef = useRef<number>(viewerSeat?.currentBet ?? 0);
 
+  const isCoarsePointer = useMemo(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return window.matchMedia("(pointer: coarse)").matches;
+  }, []);
+
   const enqueueFlight = useCallback((flight: ChipFlightItem, ttlMs = 950) => {
     setChipFlights((prev) => [...prev.slice(-6), flight]);
     const t = window.setTimeout(() => {
+      flightTimersRef.current = flightTimersRef.current.filter((id) => id !== t);
       setChipFlights((prev) => prev.filter((f) => f.id !== flight.id));
     }, ttlMs);
     flightTimersRef.current.push(t);
@@ -215,19 +223,18 @@ export function BlackjackTable({
     [otherPlayers.length]
   );
 
-  if (!casino || !bj) return null;
-
   const bjRules =
     definition?.playRules.mode === "blackjack_table"
       ? definition.playRules
       : null;
 
   const isViewerTurn =
+    Boolean(casino && bj) &&
     state.phase === "playing" &&
     state.currentTurnPlayerId === state.viewerPlayerId;
 
-  const viewerHands = bj.seatHands[state.viewerPlayerId] ?? [];
-  const activeHandIdx = bj.activeHandIndexByPlayer[state.viewerPlayerId] ?? 0;
+  const viewerHands = bj?.seatHands[state.viewerPlayerId] ?? [];
+  const activeHandIdx = bj?.activeHandIndexByPlayer[state.viewerPlayerId] ?? 0;
   const activeHand = viewerHands[activeHandIdx];
 
   const canDouble =
@@ -261,24 +268,11 @@ export function BlackjackTable({
     return pts(c0.rank) === pts(c1.rank);
   })();
 
-  const dealerValueText = bj.dealerHoleCardHidden
-    ? bj.dealerVisibleCards.length > 0
-      ? `${bj.dealerVisibleValue.total} + ?`
-      : "—"
-    : formatBjValue(bj.dealerVisibleValue);
-
   const waitingForOthersNextHand =
     state.phase === "hand_settlement" &&
     (viewerSeat?.hasConfirmedNextHand ?? false);
 
   const isBetValid = betAmount >= minBet && betAmount <= maxBetAllowed;
-  const betHelperText =
-    betAmount < minBet
-      ? `Minimum bet is ${formatChips(minBet)} chips`
-      : betAmount > maxBetAllowed
-        ? `Maximum bet is ${formatChips(maxBetAllowed)} chips`
-        : null;
-
   const handleDealHand = () => {
     if (isSubmitting || !isBetValid) return;
     setLastPlacedBet(betAmount);
@@ -286,33 +280,8 @@ export function BlackjackTable({
     void onSubmitIntent({ type: "place_bet", amount: betAmount });
   };
 
-  const handleAddChip = (val: number) => {
-    if (betAmount + val > maxBetAllowed) return;
-    playSoundEffect("chip", sound);
-    syncBetAmount(betAmount + val);
-  };
-
-  const handleBetCircleDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragOverBetCircle(false);
-    if (
-      state.phase !== "betting" ||
-      viewerSeat?.isEliminated ||
-      (viewerSeat && viewerSeat.currentBet > 0)
-    ) {
-      return;
-    }
-    const rawVal = e.dataTransfer.getData("text/plain");
-    const parsed = Number.parseInt(rawVal, 10);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      const next = Math.min(maxBetAllowed, betAmount + parsed);
-      playSoundEffect("chip", sound);
-      syncBetAmount(next);
-    }
-  };
-
   useTableShortcuts({
-    disabled: !shortcutsEnabled || isSubmitting || isSpectator,
+    disabled: !casino || !bj || !shortcutsEnabled || isSubmitting || isSpectator,
     onConfirm: () => {
       if (
         state.phase === "betting" &&
@@ -354,6 +323,46 @@ export function BlackjackTable({
     }
   });
 
+  if (!casino || !bj) return null;
+
+  const dealerValueText = bj.dealerHoleCardHidden
+    ? bj.dealerVisibleCards.length > 0
+      ? `${bj.dealerVisibleValue.total} + ?`
+      : "—"
+    : formatBjValue(bj.dealerVisibleValue);
+
+  const betHelperText =
+    betAmount < minBet
+      ? `Minimum bet is ${formatChips(minBet)} chips`
+      : betAmount > maxBetAllowed
+        ? `Maximum bet is ${formatChips(maxBetAllowed)} chips`
+        : null;
+
+  const handleAddChip = (val: number) => {
+    if (betAmount + val > maxBetAllowed) return;
+    playSoundEffect("chip", sound);
+    syncBetAmount(betAmount + val);
+  };
+
+  const handleBetCircleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOverBetCircle(false);
+    if (
+      state.phase !== "betting" ||
+      viewerSeat?.isEliminated ||
+      (viewerSeat && viewerSeat.currentBet > 0)
+    ) {
+      return;
+    }
+    const rawVal = e.dataTransfer.getData("text/plain");
+    const parsed = Number.parseInt(rawVal, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      const next = Math.min(maxBetAllowed, betAmount + parsed);
+      playSoundEffect("chip", sound);
+      syncBetAmount(next);
+    }
+  };
+
   const renderTablemateCard = (player: (typeof otherPlayers)[number]) => {
     const seat = casino.seats.find((s) => s.playerId === player.playerId);
     const hands = bj.seatHands[player.playerId] ?? [];
@@ -367,15 +376,15 @@ export function BlackjackTable({
     return (
       <div
         key={player.playerId}
-        className={`relative flex min-w-[152px] max-w-[192px] flex-col items-center gap-1 rounded-2xl border px-2.5 py-1.5 transition ${
+        className={`relative flex min-w-[172px] max-w-[216px] flex-col items-center gap-1 rounded-2xl border px-3 py-1.5 transition ${
           isTurn
             ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]/95 shadow-[0_0_20px_rgba(229,184,105,0.22)]"
             : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/88"
         }`}
       >
         <SeatReactionBubble reaction={activeReactions[player.playerId]} />
-        <div className="flex w-full items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex w-full flex-col gap-1">
+          <div className="flex w-full items-center gap-1.5">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] font-bold text-[var(--text-primary)]">
               {getDisplayInitials(player.displayName)}
             </span>
@@ -383,13 +392,15 @@ export function BlackjackTable({
               {player.displayName}
             </span>
             {lobbyPlayer?.isBot && (
-              <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1 py-0.5 text-[9px] font-bold uppercase text-[var(--accent-primary)]">
+              <span className="ml-auto inline-flex shrink-0 items-center whitespace-nowrap rounded border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1 py-0.5 text-[9px] font-bold uppercase text-[var(--accent-primary)]">
                 <Bot className="mr-0.5 h-2.5 w-2.5" />
                 Bot
               </span>
             )}
           </div>
-          <ChipBadge amount={seat?.chips ?? 0} size="sm" tone="muted" />
+          <div className="flex w-full items-center justify-between">
+            <ChipBadge amount={seat?.chips ?? 0} size="sm" tone="muted" />
+          </div>
         </div>
 
         {hands.length > 0 ? (
@@ -461,9 +472,9 @@ export function BlackjackTable({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-2 py-0.5">
-      {/* Mobile / Narrow tablemates row */}
+      {/* Mobile / Tablet tablemates row (< lg avoids cramped 768px side overlaps) */}
       {otherPlayers.length > 0 && (
-        <div className="flex flex-wrap items-center justify-center gap-2 md:hidden">
+        <div className="flex flex-wrap items-center justify-center gap-2 lg:hidden">
           {otherPlayers.map((p) => renderTablemateCard(p))}
         </div>
       )}
@@ -471,7 +482,7 @@ export function BlackjackTable({
       {/* Main Blackjack Oval Felt with Perimeter Tablemates */}
       <div
         className={`relative mx-auto flex w-full max-w-6xl flex-1 items-center justify-center ${
-          otherPlayers.length > 0 ? "md:px-40 lg:px-48" : ""
+          otherPlayers.length > 0 ? "lg:px-52" : ""
         }`}
       >
         {otherPlayers.map((player, idx) => {
@@ -482,7 +493,7 @@ export function BlackjackTable({
               key={player.playerId}
               data-seat-slot={coord.slot}
               style={getSeatAnchorStyle(coord)}
-              className="absolute z-20 hidden md:block"
+              className="absolute z-20 hidden lg:block"
             >
               {renderTablemateCard(player)}
             </div>
@@ -589,8 +600,8 @@ export function BlackjackTable({
                 {displayedCircleBet > 0 ? (
                   <ChipStack amount={displayedCircleBet} size="sm" />
                 ) : (
-                  <span className="px-2 text-center text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]/80">
-                    Drop Chips
+                  <span className="px-2 text-center text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]/85">
+                    {isCoarsePointer ? "Tap Chips" : "Drop Chips"}
                   </span>
                 )}
               </div>
@@ -667,7 +678,9 @@ export function BlackjackTable({
                   {viewerSeat?.isEliminated
                     ? "Not enough chips remaining for the minimum bet."
                     : state.phase === "betting"
-                      ? "Click or drag chips into the betting circle to deal."
+                      ? isCoarsePointer
+                        ? "Tap chips below to build your bet and deal."
+                        : "Click or drag chips into the betting circle to deal."
                       : "Waiting for next hand…"}
                 </div>
               )}
@@ -743,7 +756,7 @@ export function BlackjackTable({
                       <ChipButton
                         key={val}
                         value={val}
-                        draggable
+                        draggable={!isCoarsePointer}
                         disabled={betAmount + val > maxBetAllowed}
                         onClick={() => handleAddChip(val)}
                       />

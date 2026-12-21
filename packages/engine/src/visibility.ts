@@ -199,7 +199,11 @@ export function filterStateForPlayer(
     currentTurnPlayerId: currentTurnPlayer,
     direction: state.direction,
     drawPileCount: state.drawPile.length,
-    playPile: state.playPile.map((c) => ({ ...c })),
+    playPile: state.definition.zones.playPile.trackHistory
+      ? state.playPile.map((c) => ({ ...c }))
+      : state.playPile.length > 0
+        ? [{ ...state.playPile[state.playPile.length - 1]! }]
+        : [],
     topPlayCard,
     discardPileCount: state.discardPile.length,
     activeTrick: {

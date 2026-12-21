@@ -1,5 +1,7 @@
+import { MotionConfig } from "motion/react";
 import { lazy, Suspense, useEffect } from "react";
 import { ConnectionBanner } from "./components/layout/ConnectionBanner.js";
+import { ErrorBoundary } from "./components/layout/ErrorBoundary.js";
 import { ToastStack } from "./components/layout/ToastStack.js";
 import { TopBar } from "./components/layout/TopBar.js";
 import { CreateRoomModal } from "./components/lobby/CreateRoomModal.js";
@@ -99,13 +101,20 @@ export function App() {
 
   useEffect(() => {
     applyFeltCssVariables(theme.feltId);
-    preloadThemeAssets(theme);
-  }, [theme]);
+  }, [theme.feltId]);
 
   const inMatchView = matchState !== null || postMatchResult !== null;
 
+  useEffect(() => {
+    if (inMatchView || previewPreset) {
+      preloadThemeAssets(theme);
+    }
+  }, [inMatchView, previewPreset, theme]);
+
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <MotionConfig reducedMotion="user">
+      <ErrorBoundary>
+        <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <TopBar />
       <ConnectionBanner />
       <ToastStack />
@@ -186,6 +195,8 @@ export function App() {
         pending={pendingJoinApproval}
         onCancel={() => void cancelPendingJoinRequest()}
       />
-    </div>
+        </div>
+      </ErrorBoundary>
+    </MotionConfig>
   );
 }

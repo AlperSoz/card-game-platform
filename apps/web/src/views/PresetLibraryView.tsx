@@ -16,7 +16,7 @@ import {
   Trash2,
   Users
 } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { buildPresetShareUrl } from "../lib/storage.js";
 import { useAppStore } from "../store/useAppStore.js";
 
@@ -94,6 +94,15 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!props.presetsOverride) {
@@ -151,7 +160,13 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
         title: kind === "code" ? "Share code copied" : "Share link copied",
         message: text
       });
-      window.setTimeout(() => setCopiedId(null), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedId(null);
+      }, 2000);
     } catch {
       pushToast({
         tone: "info",

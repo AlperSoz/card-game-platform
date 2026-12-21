@@ -14,6 +14,13 @@ import { BRAND } from "../../config/brand.js";
 import { useAppStore } from "../../store/useAppStore.js";
 import { SoundControl } from "./SoundControl.js";
 
+const NAV_ITEMS = [
+  { id: "lobbies" as const, label: "Lobbies", title: "Lobbies", Icon: LayoutGrid },
+  { id: "casino" as const, label: "Casino", title: "Casino Floor", Icon: Coins },
+  { id: "studio" as const, label: "Studio", title: "Game Studio", Icon: Sparkles },
+  { id: "history" as const, label: "History", title: "Match History", Icon: History }
+];
+
 export function TopBar() {
   const session = useAppStore((s) => s.session);
   const profile = useAppStore((s) => s.profile);
@@ -65,14 +72,14 @@ export function TopBar() {
   const StatusIcon = statusMeta.icon;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/90 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-5 lg:px-6">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <div className="flex shrink-0 items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] font-['Space_Grotesk'] text-sm font-bold text-[var(--accent-primary)] shadow-sm">
               {BRAND.monogram}
             </div>
-            <div className="hidden items-baseline gap-2.5 md:flex">
+            <div className="flex items-baseline gap-2.5">
               <span className="font-['Space_Grotesk'] text-base font-bold tracking-tight text-[var(--text-primary)]">
                 {BRAND.name}
               </span>
@@ -85,74 +92,39 @@ export function TopBar() {
           {showMainNav && (
             <nav
               aria-label="Primary navigation"
-              className="inline-flex min-w-0 items-center gap-0.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 sm:gap-1 sm:p-1"
+              className="hidden min-w-0 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 md:inline-flex"
             >
-              <button
-                type="button"
-                onClick={() => setActiveMainView("lobbies")}
-                aria-label="Lobbies"
-                title="Lobbies"
-                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition md:gap-1.5 md:px-2.5 md:text-xs ${
-                  activeMainView === "lobbies"
-                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Lobbies</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveMainView("casino")}
-                aria-label="Casino"
-                title="Casino"
-                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition md:gap-1.5 md:px-2.5 md:text-xs ${
-                  activeMainView === "casino"
-                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Coins className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Casino</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveMainView("studio")}
-                aria-label="Studio"
-                title="Game Studio"
-                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition md:gap-1.5 md:px-2.5 md:text-xs ${
-                  activeMainView === "studio"
-                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Studio</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveMainView("history")}
-                aria-label="History"
-                title="Match History"
-                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold transition md:gap-1.5 md:px-2.5 md:text-xs ${
-                  activeMainView === "history"
-                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
-                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <History className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">History</span>
-              </button>
+              {NAV_ITEMS.map(({ id, label, title, Icon }) => {
+                const isActive = activeMainView === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setActiveMainView(id)}
+                    aria-label={label}
+                    aria-current={isActive ? "page" : undefined}
+                    title={title}
+                    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      isActive
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
             </nav>
           )}
         </div>
 
-        <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2">
           <SoundControl />
           <button
             type="button"
             onClick={openThemeDrawer}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] xl:px-2.5"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] xl:px-2.5"
             title="Table Appearance"
             aria-label="Table Appearance"
           >
@@ -164,7 +136,7 @@ export function TopBar() {
             <button
               type="button"
               onClick={openAdminDrawer}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 p-1.5 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 xl:px-2.5"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 xl:px-2.5"
               title="Admin Console"
               aria-label="Admin Console"
             >
@@ -177,11 +149,12 @@ export function TopBar() {
             <button
               type="button"
               onClick={() => openAuthModal("upgrade")}
-              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 lg:inline-flex"
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-2 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 sm:gap-1.5 sm:px-2.5"
               title="Upgrade guest session to save progress"
+              aria-label="Save Progress"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span className="lg:inline xl:hidden">Save</span>
+              <span className="hidden sm:inline xl:hidden">Save</span>
               <span className="hidden xl:inline">Save Progress</span>
             </button>
           )}
@@ -196,7 +169,7 @@ export function TopBar() {
                   : "Open profile & unlock progress"
               }
               aria-label="Open Profile"
-              className="flex min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-xs transition hover:border-[var(--accent-primary)]/50 sm:gap-2 sm:px-2.5"
+              className="flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs transition hover:border-[var(--accent-primary)]/50 sm:gap-2 sm:px-2.5"
             >
               <span
                 className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dotClass}`}
@@ -225,7 +198,7 @@ export function TopBar() {
             <button
               type="button"
               onClick={signOut}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1.5 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)] xl:px-2.5"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/40 hover:text-[var(--text-primary)] xl:px-2.5"
               title={isRegistered ? "Sign out" : "Switch guest name"}
               aria-label={isRegistered ? "Sign Out" : "Switch Name"}
             >
@@ -237,6 +210,34 @@ export function TopBar() {
           )}
         </div>
       </div>
+
+      {/* Dedicated mobile nav row (< md) for generous labeled touch targets with zero crowding */}
+      {showMainNav && (
+        <nav
+          aria-label="Mobile navigation"
+          className="grid grid-cols-4 gap-1 border-t border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 px-2 py-1.5 md:hidden"
+        >
+          {NAV_ITEMS.map(({ id, label, Icon }) => {
+            const isActive = activeMainView === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveMainView(id)}
+                aria-current={isActive ? "page" : undefined}
+                className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg px-1.5 text-[11px] font-semibold transition ${
+                  isActive
+                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                    : "text-[var(--text-muted)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </header>
   );
 }

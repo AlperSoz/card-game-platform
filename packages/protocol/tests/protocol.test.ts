@@ -6,6 +6,8 @@ import {
   AdminUpdateUserRoleRequestSchema,
   BotDifficultySchema,
   ChangePasswordRequestSchema,
+  ResetPasswordRequestSchema,
+  RotateRecoveryCodeResponseSchema,
   ChatChannelSchema,
   ChatMessageSchema,
   ClientGameIntentSchema,
@@ -563,5 +565,41 @@ describe("@talo/protocol schemas", () => {
       disconnectedAt: null
     });
     expect(lobbyPlayer.teamId).toBeNull();
+  });
+
+  it("validates Phase 13 recovery code schemas and input upper bounds", () => {
+    expect(
+      ResetPasswordRequestSchema.safeParse({
+        username: "alper",
+        recoveryCode: "TALO-ABCD-EFGH-2345",
+        newPassword: "newstrongpassword"
+      }).success
+    ).toBe(true);
+    expect(
+      ResetPasswordRequestSchema.safeParse({
+        username: "alper",
+        recoveryCode: "short",
+        newPassword: "newstrongpassword"
+      }).success
+    ).toBe(false);
+    expect(
+      RotateRecoveryCodeResponseSchema.parse({
+        recoveryCode: "TALO-ABCD-EFGH-2345"
+      }).recoveryCode
+    ).toBe("TALO-ABCD-EFGH-2345");
+    expect(
+      ClientGameIntentSchema.safeParse({
+        type: "play_cards",
+        cardIds: Array.from({ length: 31 }, (_, i) => `c${i}`)
+      }).success
+    ).toBe(false);
+    expect(
+      ProfileCosmeticsSchema.safeParse({
+        feltId: "obsidian-gold",
+        cardBackId: "talo-gold-filigree",
+        cardFaceId: "classic-ivory",
+        avatarBadge: "x".repeat(40)
+      }).success
+    ).toBe(false);
   });
 });

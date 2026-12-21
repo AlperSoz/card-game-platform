@@ -76,6 +76,7 @@ export function PlayerHand({
   const dragLastSpanKeyRef = useRef<string>("");
   const dragCurrentSetRef = useRef<Set<string> | null>(null);
   const suppressNextClickRef = useRef<boolean>(false);
+  const suppressTimerRef = useRef<number | null>(null);
 
   const applySelectionTarget = useCallback(
     (nextIds: string[]) => {
@@ -186,7 +187,11 @@ export function PlayerHand({
       const wasActive = dragActiveRef.current;
       if (wasActive) {
         suppressNextClickRef.current = true;
-        window.setTimeout(() => {
+        if (suppressTimerRef.current !== null) {
+          window.clearTimeout(suppressTimerRef.current);
+        }
+        suppressTimerRef.current = window.setTimeout(() => {
+          suppressTimerRef.current = null;
           suppressNextClickRef.current = false;
         }, 0);
       }
@@ -201,6 +206,10 @@ export function PlayerHand({
     window.addEventListener("pointerup", handlePointerEnd);
     window.addEventListener("pointercancel", handlePointerEnd);
     return () => {
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+        suppressTimerRef.current = null;
+      }
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerEnd);
       window.removeEventListener("pointercancel", handlePointerEnd);
@@ -272,6 +281,7 @@ export function PlayerHand({
         >
           <button
             type="button"
+            aria-pressed={sortMode === "rank_asc"}
             onClick={() => onChangeSortMode("rank_asc")}
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               sortMode === "rank_asc"
@@ -284,6 +294,7 @@ export function PlayerHand({
           </button>
           <button
             type="button"
+            aria-pressed={sortMode === "rank_desc"}
             onClick={() => onChangeSortMode("rank_desc")}
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               sortMode === "rank_desc"
@@ -296,6 +307,7 @@ export function PlayerHand({
           </button>
           <button
             type="button"
+            aria-pressed={sortMode === "suit"}
             onClick={() => onChangeSortMode("suit")}
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
               sortMode === "suit"
@@ -445,6 +457,7 @@ export function PlayerHand({
                   layout
                   className="shrink-0"
                   onPointerDown={(e) => {
+                    if (e.pointerType && e.pointerType !== "mouse") return;
                     if (e.button !== undefined && e.button !== 0) return;
                     dragPendingRef.current = {
                       mode: selected ? "deselect" : "select",
@@ -457,6 +470,15 @@ export function PlayerHand({
                     dragActiveRef.current = false;
                     dragLastSpanKeyRef.current = "";
                     dragCurrentSetRef.current = new Set(selectedCardIds);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                    const delta = e.key === "ArrowRight" ? 1 : -1;
+                    const nextIdx = idx + delta;
+                    if (nextIdx < 0 || nextIdx >= count) return;
+                    e.preventDefault();
+                    const btn = cardWrapperRefs.current[nextIdx]?.querySelector("button");
+                    btn?.focus();
                   }}
                   onPointerOver={(e) => {
                     // Fallback strictly gated on threshold already crossed and zero-rect environments (jsdom)

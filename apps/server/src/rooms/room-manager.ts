@@ -150,6 +150,9 @@ export interface RoomManagerOptions {
   botTurnDelayMs?: number | undefined;
   turnTimerScaleMs?: number | undefined;
   pokerAutoNextHandMs?: number | undefined;
+  allowClientSeed?: boolean | undefined;
+  maxRooms?: number | undefined;
+  maxSpectatorsPerRoom?: number | undefined;
   onMatchResultSaved?: ((result: MatchResult) => void) | undefined;
   callbacks?: RoomManagerCallbacks;
 }
@@ -247,6 +250,9 @@ export class RoomManager {
   private readonly botTurnDelayMs: number;
   private readonly turnTimerScaleMs: number;
   private readonly pokerAutoNextHandMs: number;
+  private readonly allowClientSeed: boolean;
+  private readonly maxRooms: number;
+  private readonly maxSpectatorsPerRoom: number;
   private callbacks: RoomManagerCallbacks;
 
   constructor(
@@ -257,7 +263,54 @@ export class RoomManager {
     this.botTurnDelayMs = options.botTurnDelayMs ?? 650;
     this.turnTimerScaleMs = options.turnTimerScaleMs ?? 1000;
     this.pokerAutoNextHandMs = options.pokerAutoNextHandMs ?? 3200;
+    this.allowClientSeed = options.allowClientSeed ?? false;
+    this.maxRooms = options.maxRooms ?? 500;
+    this.maxSpectatorsPerRoom = options.maxSpectatorsPerRoom ?? 30;
     this.callbacks = options.callbacks ?? {};
+  }
+
+  getActiveHumanPlayerCount(): number {
+    let count = 0;
+    for (const room of this.rooms.values()) {
+      for (const p of room.players) {
+        if (!p.isBot && p.isConnected) count += 1;
+      }
+      for (const s of room.spectators) {
+        if (s.isConnected) count += 1;
+      }
+    }
+    return count;
+  }
+
+  isActiveSocketForPlayer(playerId: string, socketId: string): boolean {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) return true;
+    const player = room.players.find((p) => p.playerId === playerId);
+    if (player) {
+      return player.socketId === socketId;
+    }
+    const spec = room.spectators.find((s) => s.playerId === playerId);
+    if (spec) {
+      return spec.socketId === socketId;
+    }
+    return true;
+  }
+
+  getRoomSnapshotForViewer(
+    roomId: string,
+    viewerPlayerId: string
+  ): RoomSnapshot | null {
+    const room = this.rooms.get(roomId);
+    return room ? this.toRoomSnapshot(room, viewerPlayerId) : null;
+  }
+
+  getSocketIdForPlayer(playerId: string): string | null {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) return null;
+    const player = room.players.find((p) => p.playerId === playerId);
+    if (player) return player.socketId;
+    const spec = room.spectators.find((s) => s.playerId === playerId);
+    return spec?.socketId ?? null;
   }
 
   setCallbacks(callbacks: RoomManagerCallbacks): void {
@@ -338,6 +391,13 @@ export class RoomManager {
       return err(
         "ALREADY_IN_ROOM",
         "Leave your current room before creating a new one"
+      );
+    }
+
+    if (this.rooms.size >= this.maxRooms) {
+      return err(
+        "SERVER_AT_CAPACITY",
+        "The server has reached its maximum number of active rooms. Please try again shortly."
       );
     }
 
@@ -475,11 +535,20 @@ export class RoomManager {
       (p) => p.playerId === player.playerId
     );
     if (existingPlayer) {
+      const previousSocketId = existingPlayer.socketId;
       this.clearPlayerTimer(existingPlayer);
       existingPlayer.socketId = socketId;
       existingPlayer.isConnected = true;
       existingPlayer.disconnectedAt = null;
       existingPlayer.displayName = player.displayName;
+      if (previousSocketId && previousSocketId !== socketId) {
+        this.callbacks.onPlayerKicked?.(
+          room.roomId,
+          player.playerId,
+          previousSocketId,
+          "Session resumed in another tab"
+        );
+      }
       const snapshot = this.toRoomSnapshot(room);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, player.playerId)
@@ -497,10 +566,19 @@ export class RoomManager {
       (s) => s.playerId === player.playerId
     );
     if (existingSpectator) {
+      const previousSocketId = existingSpectator.socketId;
       this.clearSpectatorTimer(existingSpectator);
       existingSpectator.socketId = socketId;
       existingSpectator.isConnected = true;
       existingSpectator.displayName = player.displayName;
+      if (previousSocketId && previousSocketId !== socketId) {
+        this.callbacks.onPlayerKicked?.(
+          room.roomId,
+          player.playerId,
+          previousSocketId,
+          "Session resumed in another tab"
+        );
+      }
       const snapshot = this.toRoomSnapshot(room);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, player.playerId)
@@ -512,6 +590,17 @@ export class RoomManager {
         matchState,
         chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
       };
+    }
+
+    // Require valid inviteCode when joining a private room as a new member
+    if (room.visibility === "private") {
+      const providedCode = input.inviteCode?.trim().toUpperCase();
+      if (!providedCode || providedCode !== room.inviteCode) {
+        return err(
+          "INVITE_CODE_REQUIRED",
+          "A valid invite code is required to join this private room"
+        );
+      }
     }
 
     if (room.bannedPlayerIds.has(player.playerId)) {
@@ -554,6 +643,12 @@ export class RoomManager {
     }
 
     if (input.asSpectator === true || room.status === "in_match") {
+      if (room.spectators.length >= this.maxSpectatorsPerRoom) {
+        return err(
+          "SPECTATOR_LIMIT_REACHED",
+          "This table has reached its maximum number of spectators"
+        );
+      }
       const spectator: InternalSpectator = {
         playerId: player.playerId,
         displayName: player.displayName,
@@ -1185,11 +1280,34 @@ export class RoomManager {
     if (room.hostPlayerId !== hostId) {
       return err("HOST_ONLY", "Only the room host can kick players");
     }
-    if (room.status !== "lobby") {
-      return err("MATCH_IN_PROGRESS", "Cannot kick players mid-match");
-    }
     if (hostId === targetPlayerId) {
       return err("CANNOT_KICK_SELF", "Host cannot kick themselves");
+    }
+
+    // Allow host to remove abusive spectators even mid-match
+    const targetSpectator = room.spectators.find(
+      (s) => s.playerId === targetPlayerId
+    );
+    if (targetSpectator) {
+      const targetSocketId = targetSpectator.socketId;
+      room.kickedPlayerIds.add(targetPlayerId);
+      this.removeSpectatorFromRoom(room, targetPlayerId);
+      const snapshot = this.toRoomSnapshot(room);
+      this.callbacks.onPlayerKicked?.(
+        room.roomId,
+        targetPlayerId,
+        targetSocketId,
+        "Removed by room host"
+      );
+      this.callbacks.onRoomUpdated?.(snapshot);
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
+      return { ok: true, room: snapshot };
+    }
+
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot kick seated players mid-match");
     }
 
     const target = room.players.find((p) => p.playerId === targetPlayerId);
@@ -1475,12 +1593,15 @@ export class RoomManager {
     const matchId = `match_${randomUUID()}`;
     let created: ReturnType<typeof createMatch>;
     try {
-      created = createMatch(appliedResult.definition, matchPlayerInputs, {
+      const createOpts: Parameters<typeof createMatch>[2] = {
         matchId,
-        seed: seed ?? randomUUID(),
         houseRulesApplied: appliedResult.applied,
         ...(teamAssignments ? { teamAssignments } : {})
-      });
+      };
+      if (this.allowClientSeed && seed !== undefined) {
+        createOpts.seed = seed;
+      }
+      created = createMatch(appliedResult.definition, matchPlayerInputs, createOpts);
     } catch (error) {
       return err(
         "MATCH_START_FAILED",
@@ -1523,12 +1644,24 @@ export class RoomManager {
     if (room.status !== "lobby") {
       return err("MATCH_IN_PROGRESS", "A match is already active in this room");
     }
+    const prevReady = new Map<string, boolean>();
     for (const p of room.players) {
+      prevReady.set(p.playerId, p.isReady);
       if (p.isConnected) {
         p.isReady = true;
       }
     }
-    return this.startMatch(hostId);
+    const result = this.startMatch(hostId);
+    if (!result.ok) {
+      for (const p of room.players) {
+        const old = prevReady.get(p.playerId);
+        if (old !== undefined) {
+          p.isReady = old;
+        }
+      }
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    }
+    return result;
   }
 
   submitIntent(
@@ -1641,7 +1774,8 @@ export class RoomManager {
     this.scheduleNextBotAction(room);
     const keepSameActor =
       applied.state.phase === "betting" ||
-      applied.state.phase === "hand_settlement";
+      applied.state.phase === "hand_settlement" ||
+      applied.state.phase === "card_exchange";
     this.scheduleHumanTurnTimer(room, keepSameActor);
     return { ok: true, events: applied.events };
   }
@@ -1721,6 +1855,7 @@ export class RoomManager {
 
     const player = room.players.find((p) => p.playerId === playerId);
     if (player) {
+      const previousSocketId = player.socketId;
       this.clearPlayerTimer(player);
       const wasDisconnected = !player.isConnected;
       player.socketId = newSocketId;
@@ -1728,6 +1863,14 @@ export class RoomManager {
       player.disconnectedAt = null;
       if (displayName) {
         player.displayName = displayName;
+      }
+      if (previousSocketId && previousSocketId !== newSocketId) {
+        this.callbacks.onPlayerKicked?.(
+          room.roomId,
+          playerId,
+          previousSocketId,
+          "Session resumed in another tab"
+        );
       }
 
       const snapshot = this.toRoomSnapshot(room);
@@ -1750,11 +1893,20 @@ export class RoomManager {
 
     const spectator = room.spectators.find((s) => s.playerId === playerId);
     if (spectator) {
+      const previousSocketId = spectator.socketId;
       this.clearSpectatorTimer(spectator);
       spectator.socketId = newSocketId;
       spectator.isConnected = true;
       if (displayName) {
         spectator.displayName = displayName;
+      }
+      if (previousSocketId && previousSocketId !== newSocketId) {
+        this.callbacks.onPlayerKicked?.(
+          room.roomId,
+          playerId,
+          previousSocketId,
+          "Session resumed in another tab"
+        );
       }
       const snapshot = this.toRoomSnapshot(room);
       const matchState = room.matchState
@@ -1857,17 +2009,27 @@ export class RoomManager {
       .filter((s) => !s.isEliminated && !s.hasConfirmedNextHand)
       .map((s) => s.playerId);
 
+    // Advance all unconfirmed seats cleanly and emit only the final transition
+    let lastState = room.matchState;
+    const accumulatedEvents: EngineEvent[] = [];
     for (const playerId of unconfirmedIds) {
-      if (
-        room.status !== "in_match" ||
-        room.activeMatchId !== expectedMatchId ||
-        !room.matchState ||
-        room.matchState.phase !== "hand_settlement" ||
-        room.matchState.roundNumber !== expectedRoundNumber
-      ) {
-        break;
-      }
-      this.applyMatchIntent(room, { type: "next_hand", playerId });
+      const applied = applyIntent(lastState, { type: "next_hand", playerId });
+      if (!applied.ok) break;
+      lastState = applied.state;
+      accumulatedEvents.push(...applied.events);
+    }
+
+    if (lastState !== room.matchState) {
+      room.matchState = lastState;
+      const perPlayerStates = this.buildPerPlayerViews(room, lastState);
+      this.callbacks.onMatchStateUpdated?.(
+        room.roomId,
+        expectedMatchId,
+        perPlayerStates,
+        accumulatedEvents
+      );
+      this.scheduleNextBotAction(room);
+      this.scheduleHumanTurnTimer(room, false);
     }
   }
 
@@ -2101,6 +2263,52 @@ export class RoomManager {
     const actor = room.players.find((p) => p.playerId === playerId);
     if (!actor || actor.isBot) return;
 
+    // For simultaneous phases (betting / hand_settlement), auto-act all pending humans
+    // on the same shared deadline instead of stacking sequential N * duration waits.
+    if (
+      room.matchState.phase === "betting" ||
+      room.matchState.phase === "hand_settlement"
+    ) {
+      const seats = room.matchState.casino?.seats ?? [];
+      const pendingHumans = seats
+        .filter((s) => {
+          if (s.isEliminated) return false;
+          const isPending =
+            room.matchState!.phase === "betting"
+              ? s.currentBet === 0
+              : !s.hasConfirmedNextHand;
+          if (!isPending) return false;
+          const internal = room.players.find((p) => p.playerId === s.playerId);
+          return Boolean(internal && !internal.isBot);
+        })
+        .map((s) => s.playerId);
+
+      for (const pendingId of pendingHumans) {
+        if (
+          room.status !== "in_match" ||
+          room.activeMatchId !== expectedMatchId ||
+          !room.matchState
+        ) {
+          return;
+        }
+        const pendingActor = room.players.find((p) => p.playerId === pendingId);
+        if (!pendingActor) continue;
+        const fb = this.chooseAfkFallbackIntent(room.matchState, pendingId);
+        if (!fb) continue;
+        const res = this.applyMatchIntent(room, fb.intent);
+        if (res.ok) {
+          this.callbacks.onAfkAutoAction?.(
+            room.roomId,
+            expectedMatchId,
+            pendingId,
+            pendingActor.displayName,
+            fb.summary
+          );
+        }
+      }
+      return;
+    }
+
     const fallback = this.chooseAfkFallbackIntent(room.matchState, playerId);
     if (!fallback) {
       this.callbacks.onTurnTimerUpdated?.(room.roomId, expectedMatchId, null);
@@ -2272,6 +2480,9 @@ export class RoomManager {
     spec.disconnectTimer = null;
     this.removeSpectatorFromRoom(room, playerId);
     this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    if (room.visibility === "public") {
+      this.callbacks.onPublicLobbiesChanged?.();
+    }
   }
 
   private onGraceExpired(roomId: string, playerId: string): void {
@@ -2309,6 +2520,9 @@ export class RoomManager {
 
       if (room.players.some((p) => !p.isBot)) {
         this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+        if (room.visibility === "public") {
+          this.callbacks.onPublicLobbiesChanged?.();
+        }
       } else {
         this.deleteRoom(room);
       }
@@ -2321,6 +2535,9 @@ export class RoomManager {
     } else {
       this.reindexLobbySeats(room);
       this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
     }
   }
 
@@ -2530,7 +2747,12 @@ export class RoomManager {
     return [...playerViews, ...spectatorViews];
   }
 
-  private toRoomSnapshot(room: InternalRoom): RoomSnapshot {
+  private toRoomSnapshot(
+    room: InternalRoom,
+    viewerPlayerId?: string
+  ): RoomSnapshot {
+    const isHostViewer =
+      viewerPlayerId === undefined || viewerPlayerId === room.hostPlayerId;
     const players: LobbyPlayer[] = room.players.map((p) => ({
       playerId: p.playerId,
       displayName: p.displayName,
@@ -2551,18 +2773,21 @@ export class RoomManager {
       joinedAt: s.joinedAt
     }));
 
-    const pendingJoinRequests: PendingJoinRequest[] = Array.from(
-      room.pendingJoinRequests.values()
-    ).map((req) => ({
-      playerId: req.playerId,
-      displayName: req.displayName,
-      requestedAt: req.requestedAt,
-      asSpectator: req.asSpectator
-    }));
+    const pendingJoinRequests: PendingJoinRequest[] = isHostViewer
+      ? Array.from(room.pendingJoinRequests.values()).map((req) => ({
+          playerId: req.playerId,
+          displayName: req.displayName,
+          requestedAt: req.requestedAt,
+          asSpectator: req.asSpectator
+        }))
+      : [];
+
+    const exposedInviteCode =
+      room.visibility === "private" && !isHostViewer ? "" : room.inviteCode;
 
     return {
       roomId: room.roomId,
-      inviteCode: room.inviteCode,
+      inviteCode: exposedInviteCode,
       name: room.name,
       visibility: room.visibility,
       status: room.status,

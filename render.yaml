@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: talo
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: SERVE_STATIC_WEB
+        value: "true"
+      - key: TRUST_PROXY
+        value: "true"
+      # Render Free uses an ephemeral filesystem: Litestream automatically backs up
+      # and restores /tmp/talo.sqlite using Cloudflare R2 when configured below.
+      - key: TALO_DB_PATH
+        value: /tmp/talo.sqlite
+      - key: TALO_TOKEN_SECRET
+        generateValue: true
+      - key: ENABLE_RATE_LIMIT
+        value: "true"
+      - key: ALLOW_CLIENT_SEED
+        value: "false"
+      - key: LOG_LEVEL
+        value: info
+      - key: BOT_TURN_DELAY_MS
+        value: "650"
+      - key: TURN_TIMER_SCALE_MS
+        value: "1000"
+      - key: POKER_AUTO_NEXT_HAND_MS
+        value: "3200"
+      # Optional: comma-separated registered usernames promoted to admin
+      - key: TALO_ADMIN_USERNAMES
+        sync: false
+      # Cloudflare R2 + Litestream persistent SQLite backup (free tier)
+      - key: LITESTREAM_BUCKET
+        sync: false
+      - key: LITESTREAM_ENDPOINT
+        sync: false
+      - key: LITESTREAM_ACCESS_KEY_ID
+        sync: false
+      - key: LITESTREAM_SECRET_ACCESS_KEY
+        sync: false

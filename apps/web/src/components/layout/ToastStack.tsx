@@ -77,7 +77,7 @@ function ToastCard({
       onFocusCapture={() => setPaused(true)}
       onBlurCapture={() => setPaused(false)}
       className={`pointer-events-auto flex items-start gap-3 rounded-xl border ${style.border} bg-[var(--bg-surface)]/95 p-3.5 shadow-2xl backdrop-blur-md`}
-      role="status"
+      role={toast.tone === "error" ? "alert" : "status"}
     >
       <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${style.iconClass}`} />
       <div className="min-w-0 flex-1">

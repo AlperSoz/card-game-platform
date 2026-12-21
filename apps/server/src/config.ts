@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_STATIC_WEB_DIR = path.resolve(CURRENT_DIR, "../../web/dist");
 
 export interface ServerConfig {
+  nodeEnv: string;
   host: string;
   port: number;
   dbPath: string;
@@ -13,12 +19,35 @@ export interface ServerConfig {
   turnTimerScaleMs: number;
   pokerAutoNextHandMs: number;
   corsOrigin: boolean | string | string[];
+  trustProxy: boolean;
+  serveStaticWeb: boolean;
+  staticWebDir: string;
+  allowClientSeed: boolean;
+  enableRateLimit: boolean;
+  maxRooms: number;
+  maxSpectatorsPerRoom: number;
+  logLevel: string;
 }
 
 function parseIntegerEnv(value: string | undefined, fallback: number): number {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function parseBooleanEnv(
+  value: string | undefined,
+  fallback: boolean
+): boolean {
+  if (value === undefined || value.trim() === "") return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "true" || normalized === "1" || normalized === "yes") {
+    return true;
+  }
+  if (normalized === "false" || normalized === "0" || normalized === "no") {
+    return false;
+  }
+  return fallback;
 }
 
 function parseAdminUsernames(value: string | undefined): string[] {
@@ -38,6 +67,8 @@ function parseAdminUsernames(value: string | undefined): string[] {
 export function resolveServerConfig(
   overrides: Partial<ServerConfig> = {}
 ): ServerConfig {
+  const nodeEnv = overrides.nodeEnv ?? process.env.NODE_ENV ?? "development";
+  const isProduction = nodeEnv === "production";
   const envSecret = process.env.TALO_TOKEN_SECRET?.trim();
   const hasExplicitTokenSecret =
     overrides.hasExplicitTokenSecret ??
@@ -45,15 +76,33 @@ export function resolveServerConfig(
       Boolean(envSecret && envSecret.length > 0));
   const corsRaw = process.env.CORS_ORIGIN?.trim();
 
-  let corsOrigin: boolean | string | string[] = true;
+  const serveStaticWeb =
+    overrides.serveStaticWeb ??
+    parseBooleanEnv(process.env.SERVE_STATIC_WEB, false);
+
+  let corsOrigin: boolean | string | string[] = isProduction ? false : true;
   if (corsRaw && corsRaw !== "*") {
     corsOrigin = corsRaw.includes(",")
       ? corsRaw.split(",").map((s) => s.trim())
       : corsRaw;
+  } else if (corsRaw === "*" && !isProduction) {
+    corsOrigin = true;
+  }
+
+  if (
+    overrides.corsOrigin === undefined &&
+    isProduction &&
+    !serveStaticWeb &&
+    (!corsRaw || corsRaw === "*")
+  ) {
+    throw new Error(
+      "Production deployment requires an explicit CORS_ORIGIN (or SERVE_STATIC_WEB=true for same-origin serving)."
+    );
   }
 
   return {
-    host: overrides.host ?? process.env.HOST ?? "127.0.0.1",
+    nodeEnv,
+    host: overrides.host ?? process.env.HOST ?? (isProduction ? "0.0.0.0" : "127.0.0.1"),
     port: overrides.port ?? parseIntegerEnv(process.env.PORT, 3001),
     dbPath: overrides.dbPath ?? process.env.TALO_DB_PATH ?? "./talo.sqlite",
     tokenSecret:
@@ -80,6 +129,28 @@ export function resolveServerConfig(
     pokerAutoNextHandMs:
       overrides.pokerAutoNextHandMs ??
       parseIntegerEnv(process.env.POKER_AUTO_NEXT_HAND_MS, 3200),
-    corsOrigin: overrides.corsOrigin ?? corsOrigin
+    corsOrigin: overrides.corsOrigin ?? corsOrigin,
+    trustProxy:
+      overrides.trustProxy ??
+      parseBooleanEnv(process.env.TRUST_PROXY, isProduction),
+    serveStaticWeb,
+    staticWebDir:
+      overrides.staticWebDir ??
+      process.env.STATIC_WEB_DIR?.trim() ??
+      DEFAULT_STATIC_WEB_DIR,
+    allowClientSeed:
+      overrides.allowClientSeed ??
+      parseBooleanEnv(process.env.ALLOW_CLIENT_SEED, false),
+    enableRateLimit:
+      overrides.enableRateLimit ??
+      parseBooleanEnv(process.env.ENABLE_RATE_LIMIT, nodeEnv !== "test"),
+    maxRooms: overrides.maxRooms ?? parseIntegerEnv(process.env.MAX_ROOMS, 500),
+    maxSpectatorsPerRoom:
+      overrides.maxSpectatorsPerRoom ??
+      parseIntegerEnv(process.env.MAX_SPECTATORS_PER_ROOM, 30),
+    logLevel:
+      overrides.logLevel ??
+      process.env.LOG_LEVEL ??
+      (nodeEnv === "test" ? "silent" : "info")
   };
 }

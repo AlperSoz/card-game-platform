@@ -1,9 +1,5 @@
 import { randomInt } from "node:crypto";
-import {
-  BUILTIN_PRESETS,
-  GameDefinitionSchema,
-  type GameDefinition
-} from "@talo/engine";
+import { BUILTIN_PRESETS, type GameDefinition } from "@talo/engine";
 import type { PresetRecord, PresetSummary } from "@talo/protocol";
 import type {
   PresetAuthorInfo,
@@ -101,10 +97,9 @@ export class PresetService {
   }
 
   createCustomPreset(
-    rawDefinition: GameDefinition,
+    definition: GameDefinition,
     author?: PresetAuthorInfo
   ): PresetRecord {
-    const definition = GameDefinitionSchema.parse(rawDefinition);
     const id = definition.meta.id;
 
     if (BUILTIN_PRESETS[id]) {
@@ -139,7 +134,7 @@ export class PresetService {
 
   updateCustomPreset(
     id: string,
-    rawDefinition: GameDefinition,
+    definition: GameDefinition,
     requesterPlayerId?: string | null,
     isAdmin = false
   ): PresetRecord | null {
@@ -151,7 +146,6 @@ export class PresetService {
       );
     }
 
-    const definition = GameDefinitionSchema.parse(rawDefinition);
     if (definition.meta.id !== id) {
       throw new PresetServiceError(
         "PRESET_ID_MISMATCH",
@@ -167,12 +161,14 @@ export class PresetService {
 
     if (
       !isAdmin &&
-      existing.authorPlayerId !== null &&
-      existing.authorPlayerId !== requesterPlayerId
+      (existing.authorPlayerId === null ||
+        existing.authorPlayerId !== requesterPlayerId)
     ) {
       throw new PresetServiceError(
         "NOT_PRESET_OWNER",
-        "Only the creator of this custom preset can edit it",
+        existing.authorPlayerId === null
+          ? "Only an administrator can modify unowned presets"
+          : "Only the creator of this custom preset can edit it",
         403
       );
     }
@@ -200,12 +196,14 @@ export class PresetService {
 
     if (
       !isAdmin &&
-      existing.authorPlayerId !== null &&
-      existing.authorPlayerId !== requesterPlayerId
+      (existing.authorPlayerId === null ||
+        existing.authorPlayerId !== requesterPlayerId)
     ) {
       throw new PresetServiceError(
         "NOT_PRESET_OWNER",
-        "Only the creator of this custom preset can delete it",
+        existing.authorPlayerId === null
+          ? "Only an administrator can delete unowned presets"
+          : "Only the creator of this custom preset can delete it",
         403
       );
     }

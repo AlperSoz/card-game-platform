@@ -4,6 +4,7 @@ import {
   validateBlackjackIntent
 } from "./blackjack-engine.js";
 import { canBeatCombo, evaluateCombo } from "./combos.js";
+import { buildDeckInstances } from "./deck.js";
 import {
   cardHasEffect,
   extractEffects,
@@ -15,7 +16,7 @@ import {
   createPokerMatchState,
   validatePokerIntent
 } from "./poker-engine.js";
-import { nextRandom, normalizeSeed, shuffleCards } from "./rng.js";
+import { nextRandom, normalizeSeed, shuffleCards, type RngState } from "./rng.js";
 import {
   GameDefinitionSchema,
   type CardTemplate,
@@ -122,28 +123,6 @@ function createEmptyTrick(): ActiveTrick {
   };
 }
 
-function buildDeckInstances(definition: GameDefinition): CardInstance[] {
-  const deck: CardInstance[] = [];
-  for (let d = 1; d <= definition.deck.decksCount; d++) {
-    for (const template of definition.deck.cards) {
-      for (let copy = 1; copy <= template.count; copy++) {
-        deck.push({
-          instanceId: `${template.id}#${d}-${copy}`,
-          templateId: template.id,
-          name: template.name,
-          rank: template.rank,
-          rankValue: template.rankValue,
-          suit: template.suit,
-          color: template.color,
-          effects: template.effects.map((e) => ({ ...e })),
-          tags: [...template.tags]
-        });
-      }
-    }
-  }
-  return deck;
-}
-
 function findNextPlayerIndex(
   players: readonly PlayerState[],
   fromIndex: number,
@@ -173,26 +152,37 @@ function findNextPlayerIndex(
 
 function findCardHolderIndex(
   players: readonly PlayerState[],
-  cardTemplateId: string
-): number | null {
+  cardTemplateId: string,
+  rngState?: RngState
+): { index: number | null; rngState?: RngState } {
+  const holders: number[] = [];
   for (let i = 0; i < players.length; i++) {
     if (players[i]!.hand.some((card) => card.templateId === cardTemplateId)) {
-      return i;
+      holders.push(i);
     }
   }
-  return null;
+  if (holders.length === 0) return { index: null };
+  if (holders.length === 1 || rngState === undefined) {
+    return { index: holders[0]! };
+  }
+  const step = nextRandom(rngState);
+  return {
+    index: holders[Math.floor(step.value * holders.length)]!,
+    rngState: step.nextState
+  };
 }
 
 function dealRound(
   definition: GameDefinition,
   players: PlayerState[],
-  rngState: number
+  rngState: RngState,
+  roundNumber = 1
 ): {
   drawPile: CardInstance[];
   playPile: CardInstance[];
   activeSuit: string | null;
   activeColor: string | null;
-  rngState: number;
+  rngState: RngState;
 } {
   const rawDeck = buildDeckInstances(definition);
   const shuffled = shuffleCards(rawDeck, rngState);
@@ -207,8 +197,9 @@ function dealRound(
 
   let drawPile: CardInstance[] = [];
   if (definition.deal.mode === "deal_all_evenly") {
+    const startOffset = players.length > 0 ? (roundNumber - 1) % players.length : 0;
     for (let i = 0; i < deck.length; i++) {
-      const seat = i % players.length;
+      const seat = (startOffset + i) % players.length;
       players[seat]!.hand.push(deck[i]!);
     }
   } else {
@@ -260,13 +251,13 @@ function determineLeaderIndex(
   players: readonly PlayerState[],
   roundNumber: number,
   previousRoundFinishedOrder: readonly string[],
-  rngState: number
-): { leaderIndex: number; rngState: number } {
+  rngState: RngState
+): { leaderIndex: number; rngState: RngState } {
   if (roundNumber === 1) {
     const rule = definition.turnOrder.firstRoundLeader;
     if (rule.mode === "card_holder") {
-      const holder = findCardHolderIndex(players, rule.cardTemplateId);
-      return { leaderIndex: holder ?? 0, rngState };
+      const holder = findCardHolderIndex(players, rule.cardTemplateId, rngState);
+      return { leaderIndex: holder.index ?? 0, rngState: holder.rngState ?? rngState };
     }
     if (rule.mode === "random") {
       const step = nextRandom(rngState);
@@ -294,10 +285,11 @@ function determineLeaderIndex(
       if (definition.turnOrder.firstRoundLeader.mode === "card_holder") {
         const holder = findCardHolderIndex(
           players,
-          definition.turnOrder.firstRoundLeader.cardTemplateId
+          definition.turnOrder.firstRoundLeader.cardTemplateId,
+          rngState
         );
-        if (holder !== null) {
-          return { leaderIndex: holder, rngState };
+        if (holder.index !== null) {
+          return { leaderIndex: holder.index, rngState: holder.rngState ?? rngState };
         }
       }
       return { leaderIndex: 0, rngState };
@@ -433,7 +425,7 @@ function buildPendingExchanges(
 
 export interface CreateMatchOptions {
   matchId: string;
-  seed: number | string;
+  seed?: number | string | undefined;
   startedAt?: string;
   houseRulesApplied?: Record<string, HouseRuleValue>;
   teamAssignments?: Record<string, string> | undefined;
@@ -583,7 +575,7 @@ export function createMatch(
   }));
 
   const initialRng = normalizeSeed(options.seed);
-  const dealt = dealRound(definition, players, initialRng);
+  const dealt = dealRound(definition, players, initialRng, 1);
   const leader = determineLeaderIndex(
     definition,
     players,
@@ -883,14 +875,27 @@ export function validateIntent(
 
     // playRules.mode === "match_top"
     if (state.pendingDrawPenalty > 0) {
+      const topCardForPenalty =
+        state.playPile.length > 0
+          ? state.playPile[state.playPile.length - 1]!
+          : null;
+      const topPenaltyCount =
+        topCardForPenalty?.effects
+          .filter((e) => e.type === "force_draw" && e.stackable)
+          .reduce((max, e) => (e.type === "force_draw" ? Math.max(max, e.count) : max), 0) ?? 0;
       const allStackableDraw = cards.every((card) =>
-        card.effects.some((e) => e.type === "force_draw" && e.stackable)
+        card.effects.some(
+          (e) => e.type === "force_draw" && e.stackable && e.count >= topPenaltyCount
+        )
       );
       if (!allStackableDraw) {
         return {
           valid: false,
           code: "MUST_DRAW_PENALTY",
-          message: `Must draw ${state.pendingDrawPenalty} penalty card(s) or play a stackable draw card`
+          message:
+            topPenaltyCount > 0
+              ? `Must draw ${state.pendingDrawPenalty} penalty card(s) or play a stackable +${topPenaltyCount} or higher card`
+              : `Must draw ${state.pendingDrawPenalty} penalty card(s) or play a stackable draw card`
         };
       }
     }
@@ -958,6 +963,50 @@ export function validateIntent(
         : needsWildDeclaration
           ? playRules.mustDeclareOnWild
           : null;
+
+    if (intent.declaredColor !== undefined) {
+      if (declareTarget !== "color") {
+        return {
+          valid: false,
+          code: "UNEXPECTED_COLOR_DECLARATION",
+          message: "Color can only be declared on wild or color-choice cards"
+        };
+      }
+      const allowedColors = new Set(
+        state.definition.deck.cards
+          .map((c) => c.color)
+          .filter((c): c is string => typeof c === "string" && c.length > 0)
+      );
+      if (allowedColors.size > 0 && !allowedColors.has(intent.declaredColor)) {
+        return {
+          valid: false,
+          code: "INVALID_DECLARED_COLOR",
+          message: `'${intent.declaredColor}' is not a valid color in this deck`
+        };
+      }
+    }
+
+    if (intent.declaredSuit !== undefined) {
+      if (declareTarget !== "suit") {
+        return {
+          valid: false,
+          code: "UNEXPECTED_SUIT_DECLARATION",
+          message: "Suit can only be declared on wild or suit-choice cards"
+        };
+      }
+      const allowedSuits = new Set(
+        state.definition.deck.cards
+          .map((c) => c.suit)
+          .filter((s): s is string => typeof s === "string" && s.length > 0)
+      );
+      if (allowedSuits.size > 0 && !allowedSuits.has(intent.declaredSuit)) {
+        return {
+          valid: false,
+          code: "INVALID_DECLARED_SUIT",
+          message: `'${intent.declaredSuit}' is not a valid suit in this deck`
+        };
+      }
+    }
 
     if (declareTarget === "color" && !intent.declaredColor) {
       return {
@@ -1174,6 +1223,21 @@ function finalizeRoundAndAdvance(
         if (b.roundPoints !== a.roundPoints) return b.roundPoints - a.roundPoints;
       }
       if (a.swept !== b.swept) return a.swept ? -1 : 1;
+
+      const bestIndividual = (playerIds: readonly string[]): number => {
+        let best = totalPlayers + 1;
+        for (const id of playerIds) {
+          const member = state.players.find((p) => p.playerId === id);
+          if (member?.finishedPlacement !== null && member?.finishedPlacement !== undefined) {
+            if (member.finishedPlacement < best) best = member.finishedPlacement;
+          }
+        }
+        return best;
+      };
+      const aBest = bestIndividual(a.team.playerIds);
+      const bBest = bestIndividual(b.team.playerIds);
+      if (aBest !== bBest) return aBest - bBest;
+
       return a.team.teamId.localeCompare(b.team.teamId);
     });
 
@@ -1205,7 +1269,7 @@ function finalizeRoundAndAdvance(
   state.pendingDrawPenalty = 0;
   state.hasDrawnThisTurn = false;
 
-  const dealt = dealRound(def, state.players, state.rngState);
+  const dealt = dealRound(def, state.players, state.rngState, state.roundNumber);
   state.drawPile = dealt.drawPile;
   state.playPile = dealt.playPile;
   state.activeSuit = dealt.activeSuit;
@@ -1262,6 +1326,8 @@ function movePileToDiscard(state: MatchState): void {
     }
     state.playPile = [];
   }
+  state.activeSuit = null;
+  state.activeColor = null;
   state.activeTrick = createEmptyTrick();
   for (const player of state.players) {
     player.hasPassed = false;
@@ -1409,6 +1475,9 @@ export function applyIntent(
 
     next.playPile.push(...playedCards);
     next.hasDrawnThisTurn = false;
+    if (playRules.mode === "match_top") {
+      next.activeTrick.passedPlayerIds = [];
+    }
 
     const lastPlayedCard = playedCards[playedCards.length - 1]!;
     next.activeSuit = intent.declaredSuit ?? lastPlayedCard.suit;
@@ -1495,8 +1564,9 @@ export function applyIntent(
         (p) => p.finishedPlacement === null
       );
 
+      const isTeamMatch = hasActiveTeams(next);
       const oneTeamCompletelyOut =
-        hasActiveTeams(next) &&
+        isTeamMatch &&
         next.definition.teamRules.roundEndCondition ===
           "all_members_of_one_team_out" &&
         next.teams!.some((team) =>
@@ -1506,10 +1576,13 @@ export function applyIntent(
           })
         );
 
-      const roundShouldEnd =
-        next.definition.roundRules.endCondition === "single_winner" ||
-        oneTeamCompletelyOut ||
-        remainingActive.length <= 1;
+      const roundShouldEnd = isTeamMatch
+        ? next.definition.teamRules.roundEndCondition ===
+          "all_members_of_one_team_out"
+          ? oneTeamCompletelyOut || remainingActive.length <= 1
+          : remainingActive.length <= 1
+        : next.definition.roundRules.endCondition === "single_winner" ||
+          remainingActive.length <= 1;
 
       if (roundShouldEnd) {
         const result = finalizeRoundAndAdvance(next, events, nowIso);
@@ -1665,6 +1738,28 @@ export function applyIntent(
 
     // match_top pass after draw
     next.hasDrawnThisTurn = false;
+    if (!next.activeTrick.passedPlayerIds.includes(currentPlayer.playerId)) {
+      next.activeTrick.passedPlayerIds.push(currentPlayer.playerId);
+    }
+    const drawExhausted =
+      next.drawPile.length === 0 &&
+      (!next.definition.zones.drawPile.reshuffleDiscardWhenEmpty ||
+        (next.discardPile.length === 0 && next.playPile.length <= 1));
+    if (drawExhausted) {
+      const activePlayers = next.players.filter((p) => p.finishedPlacement === null);
+      const everyonePassed = activePlayers.every((p) =>
+        next.activeTrick.passedPlayerIds.includes(p.playerId)
+      );
+      if (everyonePassed) {
+        const result = finalizeRoundAndAdvance(next, events, nowIso);
+        if (result.finished) {
+          const matchResult = buildMatchResult(next);
+          events.push({ type: "match_ended", matchResult });
+          return { ok: true, state: next, events, matchResult };
+        }
+        return { ok: true, state: next, events };
+      }
+    }
     next.currentTurnIndex = findNextPlayerIndex(
       next.players,
       currentIndex,

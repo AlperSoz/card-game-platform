@@ -21,11 +21,12 @@ import {
   X
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo } from "react";
+import { useMemo, useRef } from "react";
 import {
   formatActivityLogEntry,
   type ActivityLogTone
 } from "../../lib/hand-utils.js";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { RoomChatPanel } from "../social/RoomChatPanel.js";
 
 export type TableInfoTab = "chat" | "log" | "rules" | "shortcuts";
@@ -112,14 +113,8 @@ export function TableInfoDrawer({
   viewerPlayerId = state.viewerPlayerId,
   onSendChat
 }: TableInfoDrawerProps) {
-  useEffect(() => {
-    if (!activeTab) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTab, onClose]);
+  const drawerRef = useRef<HTMLElement>(null);
+  useFocusTrap(drawerRef, activeTab !== null, onClose);
 
   const mode =
     state.casino?.mode ?? definition?.playRules.mode ?? "climb_combo";
@@ -158,6 +153,7 @@ export function TableInfoDrawer({
           />
 
           <motion.aside
+            ref={drawerRef}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}

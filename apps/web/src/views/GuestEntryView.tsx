@@ -16,11 +16,13 @@ export function GuestEntryView() {
   const enterAsGuest = useAppStore((s) => s.enterAsGuest);
   const loginAccount = useAppStore((s) => s.loginAccount);
   const registerAccount = useAppStore((s) => s.registerAccount);
+  const resetPassword = useAppStore((s) => s.resetPassword);
 
-  const [tab, setTab] = useState<EntryTab>("guest");
+  const [tab, setTab] = useState<EntryTab | "reset">("guest");
   const [displayName, setDisplayName] = useState(rememberedDisplayName);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -32,6 +34,14 @@ export function GuestEntryView() {
       await loginAccount({ username, password });
       return;
     }
+    if (tab === "reset") {
+      await resetPassword({
+        username,
+        recoveryCode,
+        newPassword: password
+      });
+      return;
+    }
     await registerAccount({
       username,
       password,
@@ -41,7 +51,7 @@ export function GuestEntryView() {
   };
 
   return (
-    <div className="relative flex min-h-[calc(100vh-3.5rem)] items-center justify-center overflow-hidden px-4 py-12">
+    <div className="relative flex min-h-[calc(100dvh-3.5rem)] items-center justify-center overflow-hidden px-4 py-6">
       <div
         className="pointer-events-none absolute inset-0 opacity-60"
         style={{
@@ -93,6 +103,9 @@ export function GuestEntryView() {
           <p className="mt-1.5 text-sm text-[var(--text-muted)]">
             Play instantly as a guest, or sign in to save your stats, presets, and salon themes.
           </p>
+          <p className="mt-2 text-[11px] font-medium text-[var(--accent-primary)]/90">
+            Murlan · 2v2 Teams · Color Rush · Blackjack · Texas Hold&apos;em · Custom Games
+          </p>
         </div>
 
         {/* Mode Tabs */}
@@ -103,19 +116,20 @@ export function GuestEntryView() {
         >
           {(
             [
-              { id: "guest", label: "Play as Guest", icon: User },
-              { id: "login", label: "Sign In", icon: ShieldCheck },
-              { id: "register", label: "Create Account", icon: Sparkles }
+              { id: "guest", label: "Play as Guest", shortLabel: "Guest", icon: User },
+              { id: "login", label: "Sign In", shortLabel: "Sign In", icon: ShieldCheck },
+              { id: "register", label: "Create Account", shortLabel: "Sign Up", icon: Sparkles }
             ] as const
           ).map((item) => {
             const Icon = item.icon;
-            const active = tab === item.id;
+            const active = tab === item.id || (tab === "reset" && item.id === "login");
             return (
               <button
                 key={item.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-label={item.label}
                 onClick={() => {
                   setTab(item.id);
                   if (authError) clearAuthError();
@@ -127,7 +141,8 @@ export function GuestEntryView() {
                 }`}
               >
                 <Icon className="hidden h-3 w-3 shrink-0 sm:block" />
-                <span className="truncate">{item.label}</span>
+                <span className="sm:hidden">{item.shortLabel}</span>
+                <span className="hidden sm:inline">{item.label}</span>
               </button>
             );
           })}
@@ -197,7 +212,7 @@ export function GuestEntryView() {
             </div>
           )}
 
-          {tab !== "login" && (
+          {tab !== "login" && tab !== "reset" && (
             <div>
               <label
                 htmlFor="guest-display-name"
@@ -222,14 +237,52 @@ export function GuestEntryView() {
             </div>
           )}
 
-          {tab !== "guest" && (
+          {tab === "reset" && (
             <div>
               <label
-                htmlFor="entry-password"
+                htmlFor="entry-recovery-code"
                 className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
               >
-                Password
+                Recovery Code
               </label>
+              <input
+                id="entry-recovery-code"
+                type="text"
+                required
+                value={recoveryCode}
+                onChange={(e) => {
+                  setRecoveryCode(e.target.value.toUpperCase());
+                  if (authError) clearAuthError();
+                }}
+                placeholder="TALO-XXXX-XXXX-XXXX"
+                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 font-mono text-sm uppercase tracking-wider text-[var(--text-primary)] placeholder:font-sans placeholder:tracking-normal placeholder:text-[var(--text-muted)]/60 focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]/20"
+              />
+            </div>
+          )}
+
+          {tab !== "guest" && (
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label
+                  htmlFor="entry-password"
+                  className="block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]"
+                >
+                  {tab === "reset" ? "New Password" : "Password"}
+                </label>
+                {tab === "login" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("reset");
+                      setPassword("");
+                      if (authError) clearAuthError();
+                    }}
+                    className="text-[11px] font-semibold text-[var(--accent-primary)] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <input
                 id="entry-password"
                 type="password"
@@ -271,6 +324,10 @@ export function GuestEntryView() {
               (tab === "guest" && displayName.trim().length === 0) ||
               (tab === "login" &&
                 (username.trim().length === 0 || password.length === 0)) ||
+              (tab === "reset" &&
+                (username.trim().length === 0 ||
+                  recoveryCode.trim().length < 8 ||
+                  password.length < 8)) ||
               (tab === "register" &&
                 (username.trim().length < 3 ||
                   password.length < 8 ||
@@ -285,10 +342,25 @@ export function GuestEntryView() {
                   ? "Enter Table"
                   : tab === "login"
                     ? "Sign In"
-                    : "Create Account"}
+                    : tab === "reset"
+                      ? "Reset Password & Sign In"
+                      : "Create Account"}
             </span>
             <ArrowRight className="h-4 w-4" />
           </button>
+
+          {tab === "reset" && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab("login");
+                if (authError) clearAuthError();
+              }}
+              className="w-full text-center text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              Back to Sign In
+            </button>
+          )}
         </form>
 
         <p className="mt-5 text-center text-[11px] text-[var(--text-muted)]">

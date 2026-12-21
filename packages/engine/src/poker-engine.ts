@@ -1,3 +1,4 @@
+import { buildDeckInstances } from "./deck.js";
 import { buildMatchResult } from "./match-result.js";
 import { evaluateBestPokerHand } from "./poker-evaluator.js";
 import { normalizeSeed, shuffleCards } from "./rng.js";
@@ -21,28 +22,6 @@ import type {
   PokerHandEvaluation,
   RevealedPokerHand
 } from "./types.js";
-
-function buildDeck(definition: GameDefinition): CardInstance[] {
-  const deck: CardInstance[] = [];
-  for (let d = 1; d <= definition.deck.decksCount; d++) {
-    for (const template of definition.deck.cards) {
-      for (let copy = 1; copy <= template.count; copy++) {
-        deck.push({
-          instanceId: `${template.id}#${d}-${copy}`,
-          templateId: template.id,
-          name: template.name,
-          rank: template.rank,
-          rankValue: template.rankValue,
-          suit: template.suit,
-          color: template.color,
-          effects: template.effects.map((e) => ({ ...e })),
-          tags: [...template.tags]
-        });
-      }
-    }
-  }
-  return deck;
-}
 
 function getRules(state: MatchState): BettingShowdownPlayRules {
   if (state.definition.playRules.mode !== "betting_showdown") {
@@ -315,7 +294,7 @@ function startPokerHand(
   const casino = state.casino!;
   const poker = casino.poker!;
 
-  const shuffled = shuffleCards(buildDeck(state.definition), state.rngState);
+  const shuffled = shuffleCards(buildDeckInstances(state.definition), state.rngState);
   state.drawPile = shuffled.items;
   state.rngState = shuffled.nextState;
 
@@ -392,21 +371,37 @@ function startPokerHand(
   poker.smallBlindPlayerId = sbPlayer.playerId;
   poker.bigBlindPlayerId = bbPlayer.playerId;
 
+  // Collect optional antes from every active seat before posting blinds
+  if (rules.ante > 0) {
+    for (const idx of activeIndices) {
+      const player = state.players[idx]!;
+      const seat = getSeat(state, player.playerId);
+      const antePaid = Math.min(seat.chips, rules.ante);
+      if (antePaid > 0) {
+        seat.chips -= antePaid;
+        seat.totalHandContribution += antePaid;
+        if (seat.chips === 0 && !poker.allInPlayerIds.includes(player.playerId)) {
+          poker.allInPlayerIds.push(player.playerId);
+        }
+      }
+    }
+  }
+
   const postedSb = Math.min(sbSeat.chips, rules.smallBlind);
   sbSeat.chips -= postedSb;
   sbSeat.currentBet = postedSb;
-  sbSeat.totalHandContribution = postedSb;
+  sbSeat.totalHandContribution += postedSb;
   sbSeat.lastAction = `SB ${postedSb}`;
-  if (sbSeat.chips === 0) {
+  if (sbSeat.chips === 0 && !poker.allInPlayerIds.includes(sbPlayer.playerId)) {
     poker.allInPlayerIds.push(sbPlayer.playerId);
   }
 
   const postedBb = Math.min(bbSeat.chips, rules.bigBlind);
   bbSeat.chips -= postedBb;
   bbSeat.currentBet = postedBb;
-  bbSeat.totalHandContribution = postedBb;
+  bbSeat.totalHandContribution += postedBb;
   bbSeat.lastAction = `BB ${postedBb}`;
-  if (bbSeat.chips === 0) {
+  if (bbSeat.chips === 0 && !poker.allInPlayerIds.includes(bbPlayer.playerId)) {
     poker.allInPlayerIds.push(bbPlayer.playerId);
   }
 
@@ -424,7 +419,8 @@ function startPokerHand(
     }
   }
 
-  poker.currentBetToMatch = Math.max(postedSb, postedBb);
+  // Keep full bigBlind as the bet to match even when BB is short all-in
+  poker.currentBetToMatch = Math.max(rules.bigBlind, postedSb, postedBb);
   poker.lastFullBetToMatch = poker.currentBetToMatch;
   poker.minRaiseDelta = rules.bigBlind;
   refreshPots(state);
@@ -479,7 +475,7 @@ export function createPokerMatchState(
   playersInput: readonly PlayerInput[],
   options: {
     matchId: string;
-    seed: number | string;
+    seed?: number | string | undefined;
     startedAt?: string;
     houseRulesApplied?: Record<string, HouseRuleValue>;
   }
@@ -579,7 +575,11 @@ export function createPokerMatchState(
     }
   ];
 
-  startPokerHand(state, events, state.startedAt, { rotateDealer: false });
+  const started = startPokerHand(state, events, state.startedAt, { rotateDealer: false });
+  if (started.finished) {
+    const matchResult = buildMatchResult(state);
+    events.push({ type: "match_ended", matchResult });
+  }
   return { state, events };
 }
 
@@ -663,7 +663,10 @@ export function validatePokerIntent(
 
   const toCall = Math.max(0, poker.currentBetToMatch - seat.currentBet);
   const maxTotalBet = seat.currentBet + seat.chips;
+  // Checking with no bet active (lastFullBetToMatch === 0) does NOT lock out raising
+  // when facing a subsequent short all-in bet.
   const alreadyActedOnFullBet =
+    poker.lastFullBetToMatch > 0 &&
     poker.actedPlayerIdsThisStreet.includes(intent.playerId) &&
     poker.currentBetToMatch > poker.lastFullBetToMatch;
   const minRaiseTarget =
@@ -671,6 +674,13 @@ export function validatePokerIntent(
 
   switch (intent.action) {
     case "fold":
+      if (toCall === 0) {
+        return {
+          valid: false,
+          code: "CANNOT_FOLD_FREE",
+          message: "Cannot fold when there is nothing to call — check instead"
+        };
+      }
       return { valid: true };
     case "check":
       if (toCall > 0) {
@@ -879,16 +889,16 @@ export function applyPokerIntent(
     }
 
     if (targetBet > oldBetToMatch) {
-      const raiseDelta = targetBet - oldBetToMatch;
+      const cumulativeDelta = targetBet - poker.lastFullBetToMatch;
       poker.currentBetToMatch = targetBet;
-      const isFullRaise = raiseDelta >= requiredMinRaise;
+      const isFullRaise = cumulativeDelta >= requiredMinRaise;
       if (isFullRaise) {
-        poker.minRaiseDelta = raiseDelta;
+        poker.minRaiseDelta = cumulativeDelta;
         poker.lastFullBetToMatch = targetBet;
         poker.lastAggressorPlayerId = pkIntent.playerId;
         poker.actedPlayerIdsThisStreet = [pkIntent.playerId];
       } else {
-        // Short all-in: does NOT reopen raising for players who already acted
+        // Short all-in: does NOT reopen raising for players who already faced a full bet
         if (!poker.actedPlayerIdsThisStreet.includes(pkIntent.playerId)) {
           poker.actedPlayerIdsThisStreet.push(pkIntent.playerId);
         }

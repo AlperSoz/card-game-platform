@@ -3,15 +3,13 @@ import {
   DoorOpen,
   Eye,
   MessageSquare,
-  Palette,
   RotateCcw,
   RotateCw,
   ScrollText,
   X
 } from "lucide-react";
 import { motion } from "motion/react";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { SoundControl } from "../components/layout/SoundControl.js";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { PendingJoinRequestsBanner } from "../components/lobby/PendingJoinRequestsBanner.js";
 import {
   getQuickReactionLabel,
@@ -26,6 +24,7 @@ import { OpponentSeat } from "../components/table/OpponentSeat.js";
 import { PlayerHand } from "../components/table/PlayerHand.js";
 import type { TableInfoTab } from "../components/table/TableInfoDrawer.js";
 import { WildPickerModal } from "../components/table/WildPickerModal.js";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { useTableShortcuts } from "../hooks/useTableShortcuts.js";
 import {
   formatActivityLogEntry,
@@ -103,7 +102,6 @@ export function MatchTableView() {
     (s) => s.leaveRoomAndReturnToBuilder
   );
   const respondJoinRequest = useAppStore((s) => s.respondJoinRequest);
-  const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
   const toggleSoundMuted = useAppStore((s) => s.toggleSoundMuted);
   const setChatOpen = useAppStore((s) => s.setChatOpen);
   const sendChatMessage = useAppStore((s) => s.sendChatMessage);
@@ -114,6 +112,7 @@ export function MatchTableView() {
   >(null);
   const [tableInfoTab, setTableInfoTab] = useState<TableInfoTab | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
+  const leaveDialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setChatOpen(tableInfoTab === "chat");
@@ -178,16 +177,7 @@ export function MatchTableView() {
     return counts;
   }, [displayState, wildPickerTarget, selectedCardIds]);
 
-  useEffect(() => {
-    if (!showLeaveConfirm) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setShowLeaveConfirm(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [showLeaveConfirm]);
+  useFocusTrap(leaveDialogRef, showLeaveConfirm, () => setShowLeaveConfirm(false));
 
   const isCasinoMode = Boolean(displayState?.casino);
   const isSpectator = Boolean(
@@ -309,6 +299,11 @@ export function MatchTableView() {
         : undefined
   });
 
+  const seatPositions = useMemo(
+    () => getOpponentSeatPositions(opponents.length),
+    [opponents.length]
+  );
+
   if (!displayState) return null;
 
   const canReturnToBuilder =
@@ -378,12 +373,11 @@ export function MatchTableView() {
     displayState.players.find(
       (p) => p.playerId === displayState.viewerPlayerId
     )?.teamId ?? null;
-  const seatPositions = useMemo(
-    () => getOpponentSeatPositions(opponents.length),
-    [opponents.length]
-  );
   const hasTopPerimeterSeat = seatPositions.some(
-    (p) => p.slot === "top-center"
+    (p) =>
+      p.slot === "top-center" ||
+      p.slot === "upper-left" ||
+      p.slot === "upper-right"
   );
   const hasSidePerimeterSeat = seatPositions.some(
     (p) => p.slot !== "top-center"
@@ -468,7 +462,6 @@ export function MatchTableView() {
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <QuickReactionsBar compact onSend={sendReaction} />
-          <SoundControl compact />
 
           <button
             type="button"
@@ -518,18 +511,9 @@ export function MatchTableView() {
 
           <button
             type="button"
-            onClick={openThemeDrawer}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
-            aria-label="Table Appearance"
-          >
-            <Palette className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-            <span className="hidden sm:inline">Theme</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleLeaveClick}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--status-danger)]/50 hover:text-[var(--status-danger)] sm:px-2.5"
+            aria-label="Leave match"
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--status-danger)]/50 hover:text-[#FCA5A5]"
           >
             <DoorOpen className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Leave</span>
@@ -605,8 +589,8 @@ export function MatchTableView() {
         <>
           {/* Classic Oval Felt Arena + Perimeter Seating */}
           <div className="mx-auto my-3 flex w-full max-w-6xl flex-1 flex-col justify-center">
-            {/* Mobile / Narrow viewport compact opponent row */}
-            <div className="mb-3 flex flex-wrap items-center justify-center gap-2.5 md:hidden">
+            {/* Mobile / Tablet compact opponent row (< lg avoids cramped 768px side overlaps) */}
+            <div className="mb-2 flex flex-wrap items-center justify-center gap-2 lg:hidden">
               {opponents.map((opp) => {
                 const lobbyPlayer = room?.players.find(
                   (p) => p.playerId === opp.playerId
@@ -626,13 +610,13 @@ export function MatchTableView() {
               })}
             </div>
 
-            {/* Desktop / Tablet Perimeter Oval Stage */}
+            {/* Desktop Perimeter Oval Stage (lg+) */}
             <div
               className={`relative mx-auto flex w-full max-w-6xl items-center justify-center ${
-                hasTopPerimeterSeat ? "md:pt-18" : "md:pt-6"
+                hasTopPerimeterSeat ? "lg:pt-18" : "lg:pt-6"
               } ${
-                hasSidePerimeterSeat ? "md:px-40 lg:px-48" : "md:px-8"
-              } md:pb-8`}
+                hasSidePerimeterSeat ? "lg:px-48" : "lg:px-8"
+              } lg:pb-8`}
             >
               {opponents.map((opp, idx) => {
                 const lobbyPlayer = room?.players.find(
@@ -645,7 +629,7 @@ export function MatchTableView() {
                     key={opp.playerId}
                     data-seat-slot={coord.slot}
                     style={getSeatAnchorStyle(coord)}
-                    className="absolute z-20 hidden md:block"
+                    className="absolute z-20 hidden lg:block"
                   >
                     <OpponentSeat
                       player={opp}
@@ -793,6 +777,7 @@ export function MatchTableView() {
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+            ref={leaveDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="leave-match-title"

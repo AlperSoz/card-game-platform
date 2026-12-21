@@ -41,19 +41,50 @@ function validateOverrideValue(
   }
 }
 
+const FORBIDDEN_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+const ALLOWED_ROOT_SEGMENTS = new Set([
+  "meta",
+  "deck",
+  "zones",
+  "deal",
+  "turnOrder",
+  "playRules",
+  "roundRules",
+  "teamRules"
+]);
+
 function setByDotPath(
   target: Record<string, unknown>,
   dotPath: string,
   value: unknown
 ): void {
   const segments = dotPath.split(".");
-  if (segments.length === 0) {
-    throw new Error(`Invalid empty patch path`);
+  if (segments.length === 0 || segments.some((s) => s.length === 0)) {
+    throw new Error(`Invalid empty patch path '${dotPath}'`);
+  }
+
+  for (const segment of segments) {
+    if (FORBIDDEN_PATH_SEGMENTS.has(segment)) {
+      throw new Error(
+        `House rule patch path '${dotPath}' contains forbidden segment '${segment}'`
+      );
+    }
+  }
+
+  if (!ALLOWED_ROOT_SEGMENTS.has(segments[0]!)) {
+    throw new Error(
+      `House rule patch path '${dotPath}' root '${segments[0]!}' is not allowed`
+    );
   }
 
   let cursor: Record<string, unknown> = target;
   for (let i = 0; i < segments.length - 1; i++) {
     const key = segments[i]!;
+    if (!Object.hasOwn(cursor, key)) {
+      throw new Error(
+        `House rule patch path '${dotPath}' cannot traverse missing key '${key}'`
+      );
+    }
     const next = cursor[key];
     if (typeof next !== "object" || next === null || Array.isArray(next)) {
       throw new Error(
@@ -64,6 +95,11 @@ function setByDotPath(
   }
 
   const finalKey = segments[segments.length - 1]!;
+  if (FORBIDDEN_PATH_SEGMENTS.has(finalKey)) {
+    throw new Error(
+      `House rule patch path '${dotPath}' contains forbidden segment '${finalKey}'`
+    );
+  }
   cursor[finalKey] = value;
 }
 

@@ -129,6 +129,94 @@ export function ZonesAndTurnTab({ draft, onChange }: ZonesAndTurnTabProps) {
               className="h-4 w-4 accent-[var(--accent-primary)]"
             />
           </label>
+
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+            <div>
+              <span className="font-semibold text-[var(--text-primary)]">
+                Enable Dealer Hand
+              </span>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Used by house-banked Blackjack tables
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={draft.zones.dealerHand?.enabled ?? false}
+              onChange={(e) =>
+                onChange((prev) => ({
+                  ...prev,
+                  zones: {
+                    ...prev.zones,
+                    dealerHand: { enabled: e.target.checked }
+                  }
+                }))
+              }
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
+
+          <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+            <label className="flex items-center justify-between gap-3">
+              <div>
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Enable Community Board
+                </span>
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Shared face-up cards for Poker Showdown streets
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.zones.communityBoard?.enabled ?? false}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    zones: {
+                      ...prev.zones,
+                      communityBoard: {
+                        enabled: e.target.checked,
+                        maxCards: e.target.checked
+                          ? Math.max(1, prev.zones.communityBoard?.maxCards || 5)
+                          : 0
+                      }
+                    }
+                  }))
+                }
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+            {draft.zones.communityBoard?.enabled && (
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)]/70 pt-2">
+                <label
+                  htmlFor="builder-community-max"
+                  className="text-[11px] text-[var(--text-muted)]"
+                >
+                  Max Community Cards
+                </label>
+                <input
+                  id="builder-community-max"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={draft.zones.communityBoard.maxCards}
+                  onChange={(e) => {
+                    const val = Math.min(
+                      10,
+                      Math.max(1, Math.trunc(Number(e.target.value)) || 5)
+                    );
+                    onChange((prev) => ({
+                      ...prev,
+                      zones: {
+                        ...prev.zones,
+                        communityBoard: { enabled: true, maxCards: val }
+                      }
+                    }));
+                  }}
+                  className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-xs text-[var(--text-primary)]"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Deal Mode */}
@@ -428,6 +516,7 @@ export function ZonesAndTurnTab({ draft, onChange }: ZonesAndTurnTabProps) {
                     | "previous_winner"
                     | "card_holder"
                     | "seat_zero"
+                    | "rotate_button"
                 }
               }))
             }
@@ -437,6 +526,7 @@ export function ZonesAndTurnTab({ draft, onChange }: ZonesAndTurnTabProps) {
             <option value="previous_winner">Previous Round Winner</option>
             <option value="card_holder">Specific Card Holder</option>
             <option value="seat_zero">Seat 1 (Host)</option>
+            <option value="rotate_button">Rotate Dealer Button</option>
           </select>
         </div>
       </section>

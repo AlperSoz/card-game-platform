@@ -315,10 +315,12 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
 
     // Spectator joining also gets tagged isSpectator: true on chat messages
     const spec = await connectGuestClient(url, { displayName: "SpecChat" }, sockets);
-    await emitAck(spec.socket, "lobby:join", {
+    const specJoin = await emitAck(spec.socket, "lobby:join", {
       roomId: created.room.roomId,
+      inviteCode: created.room.inviteCode,
       asSpectator: true
     });
+    expect(specJoin.ok).toBe(true);
     const specMsgEvent = waitForEvent(host.socket, "room:chat_message");
     const specMsgAck = await emitAck(spec.socket, "room:chat_send", {
       text: "Hello from the gallery!"

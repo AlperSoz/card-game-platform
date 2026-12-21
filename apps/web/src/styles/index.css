@@ -11,15 +11,15 @@
   --card-face: #FAF8F4;
   --suit-crimson: #D64550;
   --suit-ink: #1B1E26;
-  --suit-diamond-4c: #2563EB;
-  --suit-club-4c: #059669;
+  --suit-diamond-4c: #1D4ED8;
+  --suit-club-4c: #047857;
   --text-primary: #F4F5F7;
-  --text-muted: #9BA1AE;
+  --text-muted: #A3AAB8;
   --status-success: #34D399;
-  --status-danger: #EF4444;
+  --status-danger: #F87171;
 
   /* Table felt theme variables (updated dynamically by applyFeltCssVariables) */
-  --felt-image: url("/themes/felts/obsidian-gold.jpg");
+  --felt-image: url("/themes/felts/obsidian-gold.webp");
   --felt-fallback: radial-gradient(ellipse at 50% 42%, rgba(229, 184, 105, 0.09) 0%, rgba(32, 35, 44, 0.94) 48%, rgba(18, 20, 26, 0.98) 100%);
   --felt-rail-border: rgba(229, 184, 105, 0.28);
   --felt-rail-glow: rgba(229, 184, 105, 0.10);
@@ -149,4 +149,15 @@ body,
 
 ::-webkit-scrollbar-thumb:hover {
   background: #3b4050;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -2,7 +2,7 @@ import type { CardInstance } from "@talo/engine";
 import type { CosmeticCatalogItem } from "@talo/protocol";
 import { Check, Lock, Palette, RotateCcw, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import {
   CARD_BACKS,
   CARD_FACES,
@@ -10,6 +10,7 @@ import {
   TABLE_FELTS,
   type TableFeltTheme
 } from "../../config/themes.js";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
@@ -117,16 +118,8 @@ export function ThemePickerDrawer() {
     cosmeticCatalog.map((item) => [item.id, item])
   );
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        closeThemeDrawer();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, closeThemeDrawer]);
+  const drawerRef = useRef<HTMLElement>(null);
+  useFocusTrap(drawerRef, isOpen, closeThemeDrawer);
 
   const isDefault =
     theme.feltId === DEFAULT_THEME_PREFERENCES.feltId &&
@@ -153,6 +146,7 @@ export function ThemePickerDrawer() {
           />
 
           <motion.aside
+            ref={drawerRef}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -210,16 +204,16 @@ export function ThemePickerDrawer() {
             </div>
 
             {/* Scrollable Options */}
-            <div className="flex-1 space-y-6 overflow-y-auto px-5 py-4">
+            <div className="flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-5 py-4">
               {/* Table Felt */}
-              <section aria-labelledby="theme-section-felt">
+              <section aria-labelledby="theme-section-felt" className="min-w-0">
                 <h3
                   id="theme-section-felt"
                   className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]"
                 >
                   Table Felt
                 </h3>
-                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                <div className="mt-2.5 grid min-w-0 grid-cols-2 gap-2.5">
                   {TABLE_FELTS.map((felt) => {
                     const active = theme.feltId === felt.id;
                     const catalogItem = catalogById.get(felt.id);
@@ -232,7 +226,7 @@ export function ThemePickerDrawer() {
                         onClick={() => setTableFelt(felt.id)}
                         aria-pressed={active}
                         data-locked={locked ? "true" : "false"}
-                        className={`group relative flex flex-col gap-2 rounded-xl border p-2 text-left transition ${
+                        className={`group relative flex min-w-0 flex-col gap-2 rounded-xl border p-2 text-left transition ${
                           active
                             ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/10 ring-1 ring-[var(--accent-primary)]/40"
                             : locked

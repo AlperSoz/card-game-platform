@@ -83,8 +83,12 @@ function matchComboRule(
         rule.kind === "pair" ? 2 : rule.kind === "triple" ? 3 : 4;
       if (len !== expectedLen) return null;
       const first = cards[0]!;
-      for (let i = 1; i < len; i++) {
-        if (cards[i]!.rank !== first.rank) {
+      for (let i = 0; i < len; i++) {
+        const card = cards[i]!;
+        if (card.tags.includes("joker")) {
+          return null;
+        }
+        if (i > 0 && card.rank !== first.rank) {
           return null;
         }
       }
@@ -178,7 +182,21 @@ export function canBeatCombo(
     return false;
   }
   if (candidate.kind !== current.kind) {
-    return false;
+    const bothStraightsAtSameTier =
+      (candidate.kind === "straight" || candidate.kind === "straight_flush") &&
+      (current.kind === "straight" || current.kind === "straight_flush");
+    if (!bothStraightsAtSameTier) {
+      return false;
+    }
+    const straightRule = playRules.combos.find(
+      (item) =>
+        item.kind === "straight" && item.overrideTier === current.overrideTier
+    );
+    const mustMatchLen = straightRule?.mustMatchLength ?? true;
+    if (mustMatchLen && candidate.length !== current.length) {
+      return false;
+    }
+    return candidate.compareValue > current.compareValue;
   }
 
   const rule = playRules.combos.find((item) => item.id === candidate.ruleId);

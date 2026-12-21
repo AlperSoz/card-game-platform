@@ -1,7 +1,8 @@
 import { X } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect } from "react";
+import { useRef } from "react";
 import { CARD_COLOR_PALETTE } from "../../config/themes.js";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { formatSuitSymbol } from "../../lib/hand-utils.js";
 
 interface WildPickerModalProps {
@@ -21,16 +22,8 @@ export function WildPickerModal({
   onSelect,
   onCancel
 }: WildPickerModalProps) {
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onCancel]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, isOpen && Boolean(target), onCancel);
 
   if (!isOpen || !target) return null;
 
@@ -42,6 +35,7 @@ export function WildPickerModal({
       }}
     >
       <motion.div
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
         className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl"

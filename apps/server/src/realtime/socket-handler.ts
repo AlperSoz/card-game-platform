@@ -118,7 +118,21 @@ export function registerSocketHandlers(
       io.emit("lobbies:changed");
     },
     onRoomUpdated(room) {
-      io.to(roomChannel(room.roomId)).emit("lobby:state", { room });
+      const channelSockets = io.sockets.adapter.rooms.get(roomChannel(room.roomId));
+      if (!channelSockets) return;
+      for (const sockId of channelSockets) {
+        const sock = io.sockets.sockets.get(sockId);
+        if (!sock) continue;
+        const isHost = sock.data.session?.playerId === room.hostPlayerId;
+        const safeRoom = isHost
+          ? room
+          : {
+              ...room,
+              pendingJoinRequests: [],
+              inviteCode: room.visibility === "private" ? "" : room.inviteCode
+            };
+        sock.emit("lobby:state", { room: safeRoom });
+      }
     },
     onPlayerKicked(roomId, _targetPlayerId, targetSocketId, reason) {
       if (targetSocketId) {
@@ -275,6 +289,36 @@ export function registerSocketHandlers(
     }
   });
 
+  const isTokenValidInStorage = (
+    payload: ReturnType<typeof verifySessionToken>
+  ): boolean => {
+    if (!payload) return false;
+    if (!storage) return true;
+    const dbUser = storage.getUserById(payload.playerId);
+    if (!dbUser) {
+      // Allow freshly signed guest tokens only if they haven't been deleted;
+      // registered tokens MUST exist in SQLite and match tokenVersion.
+      return (payload.accountKind ?? "guest") === "guest";
+    }
+    return (payload.tokenVersion ?? 1) === dbUser.tokenVersion;
+  };
+
+  const requireActiveSocketSession = (
+    socket: TaloSocket,
+    ack?: ((res: { ok: false; error: ProtocolError }) => void) | undefined
+  ): GuestSession | null => {
+    const session = requireSession(socket, ack);
+    if (!session) return null;
+    if (!roomManager.isActiveSocketForPlayer(session.playerId, socket.id)) {
+      respondError(socket, ack, {
+        code: "SESSION_SUPERSEDED",
+        message: "This session is active in another tab or window"
+      });
+      return null;
+    }
+    return session;
+  };
+
   io.use((socket, next) => {
     const parsedAuth = SocketAuthHandshakeSchema.safeParse(
       socket.handshake.auth ?? {}
@@ -287,7 +331,7 @@ export function registerSocketHandlers(
     const { token, displayName } = parsedAuth.data;
     if (token !== undefined) {
       const payload = verifySessionToken(token, config.tokenSecret);
-      if (!payload) {
+      if (!payload || !isTokenValidInStorage(payload)) {
         next(new Error("INVALID_TOKEN"));
         return;
       }
@@ -315,6 +359,16 @@ export function registerSocketHandlers(
     socket: TaloSocket,
     session: GuestSession
   ): SessionReadyEvent => {
+    // Cleanly detach any prior session/room binding on the same socket.
+    const previousSession = socket.data.session;
+    if (previousSession && previousSession.playerId !== session.playerId) {
+      const priorRoomId = roomManager.getRoomIdForPlayer(previousSession.playerId);
+      if (priorRoomId) {
+        void socket.leave(roomChannel(priorRoomId));
+      }
+      roomManager.handleSocketDisconnect(previousSession.playerId, socket.id);
+    }
+
     socket.data.session = session;
     const restored = roomManager.handleReconnect(
       session.playerId,
@@ -359,7 +413,16 @@ export function registerSocketHandlers(
   };
 
   io.on("connection", (socket) => {
+    // Disconnect idle unauthenticated sockets after 15 seconds.
+    const authIdleTimer = setTimeout(() => {
+      if (!socket.data.session) {
+        socket.disconnect(true);
+      }
+    }, 15_000);
+    authIdleTimer.unref?.();
+
     if (socket.data.session) {
+      clearTimeout(authIdleTimer);
       bindSessionAndSync(socket, socket.data.session);
     }
 
@@ -373,10 +436,10 @@ export function registerSocketHandlers(
       let session: GuestSession;
       if (payload.token !== undefined) {
         const verified = verifySessionToken(payload.token, config.tokenSecret);
-        if (!verified) {
+        if (!verified || !isTokenValidInStorage(verified)) {
           respondError(socket, ack, {
             code: "INVALID_TOKEN",
-            message: "Reconnect token is invalid or tampered"
+            message: "Reconnect token is invalid, expired, or revoked"
           });
           return;
         }
@@ -396,6 +459,7 @@ export function registerSocketHandlers(
         });
       }
 
+      clearTimeout(authIdleTimer);
       const readyPayload = bindSessionAndSync(socket, session);
       if (typeof ack === "function") {
         ack({ ok: true, ...readyPayload });
@@ -538,7 +602,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:leave", (ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const res = roomManager.leaveRoom(session.playerId);
@@ -717,7 +781,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:kick", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ targetPlayerId: string }>(
@@ -787,7 +851,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:start_match", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ seed?: string | number | undefined }>(
@@ -891,7 +955,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("match:intent", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{
@@ -937,6 +1001,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("disconnect", () => {
+      clearTimeout(authIdleTimer);
       const session = socket.data.session;
       if (session) {
         roomManager.handleSocketDisconnect(session.playerId, socket.id);

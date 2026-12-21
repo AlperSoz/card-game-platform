@@ -109,6 +109,7 @@ export function PokerTable({
   const enqueueFlight = useCallback((flight: ChipFlightItem, ttlMs = 950) => {
     setChipFlights((prev) => [...prev.slice(-8), flight]);
     const t = window.setTimeout(() => {
+      flightTimersRef.current = flightTimersRef.current.filter((id) => id !== t);
       setChipFlights((prev) => prev.filter((f) => f.id !== flight.id));
     }, ttlMs);
     flightTimersRef.current.push(t);
@@ -316,31 +317,24 @@ export function PokerTable({
     return evaluateBestPokerHand(all);
   }, [state.viewerHand, poker, shownCommunityCards]);
 
-  if (!casino || !poker) return null;
-
   const isViewerTurn =
+    Boolean(casino && poker) &&
     state.phase === "playing" &&
     state.currentTurnPlayerId === state.viewerPlayerId;
 
-  const foldedSet = new Set(poker.foldedPlayerIds);
-  const allInSet = new Set(poker.allInPlayerIds);
-  const dealerPlayerId =
-    state.players[poker.dealerButtonIndex]?.playerId ?? null;
-
-  const alreadyActedOnFullBet =
-    poker.actedPlayerIdsThisStreet.includes(state.viewerPlayerId) &&
-    poker.currentBetToMatch > poker.lastFullBetToMatch;
+  const alreadyActedOnFullBet = poker
+    ? poker.actedPlayerIdsThisStreet.includes(state.viewerPlayerId) &&
+      poker.currentBetToMatch > poker.lastFullBetToMatch
+    : false;
 
   const canCheck = isViewerTurn && toCall === 0;
   const canCall = isViewerTurn && toCall > 0;
   const canRaiseOrBet =
+    Boolean(poker) &&
     isViewerTurn &&
     (viewerSeat?.chips ?? 0) > toCall &&
-    !(poker.currentBetToMatch > 0 && alreadyActedOnFullBet);
+    !(poker!.currentBetToMatch > 0 && alreadyActedOnFullBet);
 
-  const viewerSettlement = casino.settlement?.entries.find(
-    (e) => e.playerId === state.viewerPlayerId
-  );
   const waitingForNextHand =
     state.phase === "hand_settlement" &&
     (viewerSeat?.hasConfirmedNextHand ?? false);
@@ -354,6 +348,7 @@ export function PokerTable({
   };
 
   const handleBetOrRaise = () => {
+    if (!poker) return;
     if (betTarget >= maxTotalBet) {
       void onSubmitIntent({ type: "poker_action", action: "all_in" });
       return;
@@ -374,7 +369,7 @@ export function PokerTable({
   };
 
   useTableShortcuts({
-    disabled: !shortcutsEnabled || isSubmitting || isSpectator,
+    disabled: !casino || !poker || !shortcutsEnabled || isSubmitting || isSpectator,
     onConfirm: () => {
       if (
         state.phase === "hand_settlement" &&
@@ -386,7 +381,7 @@ export function PokerTable({
     },
     onKey: (lower) => {
       if (!isViewerTurn) return false;
-      if (lower === "f") {
+      if (lower === "f" && toCall > 0) {
         void onSubmitIntent({ type: "poker_action", action: "fold" });
         return true;
       }
@@ -412,8 +407,22 @@ export function PokerTable({
     }
   });
 
+  if (!casino || !poker) return null;
+
+  const foldedSet = new Set(poker.foldedPlayerIds);
+  const allInSet = new Set(poker.allInPlayerIds);
+  const dealerPlayerId =
+    state.players[poker.dealerButtonIndex]?.playerId ?? null;
+
+  const viewerSettlement = casino.settlement?.entries.find(
+    (e) => e.playerId === state.viewerPlayerId
+  );
+
   const hasTopPerimeterSeat = seatPositions.some(
-    (p) => p.slot === "top-center"
+    (p) =>
+      p.slot === "top-center" ||
+      p.slot === "upper-left" ||
+      p.slot === "upper-right"
   );
   const hasSidePerimeterSeat = seatPositions.some(
     (p) => p.slot !== "top-center"
@@ -583,18 +592,18 @@ export function PokerTable({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-between gap-3 py-1">
-      {/* Mobile / Narrow compact opponents row */}
-      <div className="flex flex-wrap items-center justify-center gap-2.5 md:hidden">
+      {/* Mobile / Tablet compact opponents row (< lg avoids 768px overlaps) */}
+      <div className="flex flex-wrap items-center justify-center gap-2 lg:hidden">
         {opponents.map((player) => renderOpponentCard(player))}
       </div>
 
-      {/* Desktop / Tablet Perimeter Oval Stage */}
+      {/* Desktop Perimeter Oval Stage (lg+) */}
       <div
         className={`relative mx-auto flex w-full max-w-6xl flex-1 items-center justify-center ${
-          hasTopPerimeterSeat ? "md:pt-20" : "md:pt-6"
+          hasTopPerimeterSeat ? "lg:pt-28" : "lg:pt-6"
         } ${
-          hasSidePerimeterSeat ? "md:px-40 lg:px-48" : "md:px-8"
-        } md:pb-6`}
+          hasSidePerimeterSeat ? "lg:px-52" : "lg:px-8"
+        } lg:pb-6`}
       >
         {opponents.map((player, idx) => {
           const coord = seatPositions[idx];
@@ -604,7 +613,7 @@ export function PokerTable({
               key={player.playerId}
               data-seat-slot={coord.slot}
               style={getSeatAnchorStyle(coord)}
-              className="absolute z-20 hidden md:block"
+              className="absolute z-20 hidden lg:block"
             >
               {renderOpponentCard(player)}
             </div>
@@ -612,8 +621,10 @@ export function PokerTable({
         })}
 
         {/* Center Felt: Pot Stack, Side Pots, Community Cards & Runout / Showdown Banner */}
-        <div className="table-felt table-felt-rim relative mx-auto flex min-h-[220px] w-full max-w-4xl flex-col items-center justify-center gap-3.5 rounded-[44px] px-4 py-5 sm:min-h-[260px] sm:rounded-[108px]">
-          <AnimatedChipFlight flights={chipFlights} />
+        <div className="table-felt table-felt-rim relative mx-auto flex min-h-[210px] w-full max-w-4xl flex-col items-center justify-center gap-3 rounded-[36px] px-3 py-4 sm:min-h-[260px] sm:rounded-[108px] sm:px-5">
+          <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+            <AnimatedChipFlight flights={chipFlights} />
+          </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5">
             <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
@@ -658,15 +669,15 @@ export function PokerTable({
             )}
           </div>
 
-          {/* 5-Slot Community Board Rail */}
-          <div className="flex max-w-full items-center justify-center gap-1.5 overflow-x-auto px-2 sm:gap-2.5">
+          {/* 5-Slot Community Board Rail — fits 5 cards on 390px without clipping */}
+          <div className="grid w-full max-w-[330px] grid-cols-5 place-items-center gap-1 sm:flex sm:max-w-full sm:justify-center sm:gap-2.5">
             {Array.from({ length: 5 }).map((_, idx) => {
               const card = shownCommunityCards[idx];
               if (!card) {
                 return (
                   <div
                     key={`slot-${idx}`}
-                    className="h-20 w-14 shrink-0 rounded-lg border border-dashed border-[var(--accent-primary)]/25 bg-[var(--bg-canvas)]/30 sm:h-28 sm:w-20 sm:rounded-xl"
+                    className="h-20 w-14 rounded-lg border border-dashed border-[var(--accent-primary)]/25 bg-[var(--bg-canvas)]/30 sm:h-28 sm:w-20 sm:rounded-xl"
                     aria-hidden="true"
                   />
                 );

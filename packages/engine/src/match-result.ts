@@ -108,6 +108,19 @@ export function buildMatchResult(state: MatchState): MatchResult {
       const bLast = b.roundPlacements[b.roundPlacements.length - 1] ?? 999;
       if (aLast !== bLast) return aLast - bLast;
 
+      const bestIndividual = (playerIds: readonly string[]): number => {
+        let best = 999;
+        for (const id of playerIds) {
+          const p = state.players.find((pl) => pl.playerId === id);
+          const last = p?.roundPlacements[p.roundPlacements.length - 1];
+          if (last !== undefined && last < best) best = last;
+        }
+        return best;
+      };
+      const aBest = bestIndividual(a.playerIds);
+      const bBest = bestIndividual(b.playerIds);
+      if (aBest !== bBest) return aBest - bBest;
+
       return a.teamId.localeCompare(b.teamId);
     });
 

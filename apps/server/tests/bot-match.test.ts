@@ -154,7 +154,7 @@ describe("AI Bot seats, Socket.IO turn loop & room cleanup", () => {
         roundFinishedOrder: [],
         previousRoundFinishedOrder: [],
         pendingExchanges: [],
-        rngState: 1
+        rngState: "0".repeat(64)
       };
       const intent: PlayerIntent | null = chooseBotIntent(syntheticState, hostId);
       if (!intent) return;

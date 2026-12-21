@@ -24,11 +24,12 @@ export function TurnTimerBadge({
   useEffect(() => {
     if (!deadline) return;
     setNowMs(Date.now());
+    const intervalMs = variant === "bar" ? 200 : 1000;
     const id = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 100);
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [deadline]);
+  }, [deadline, variant]);
 
   if (!deadline) return null;
 

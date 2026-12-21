@@ -249,7 +249,7 @@ export interface MatchState {
   previousRoundFinishedOrder: string[];
   pendingExchanges: PendingExchange[];
   casino?: CasinoMatchState;
-  rngState: number;
+  rngState: string;
 }
 
 export type PlayerIntent =

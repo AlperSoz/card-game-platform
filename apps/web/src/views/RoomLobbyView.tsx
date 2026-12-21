@@ -18,7 +18,7 @@ import {
   UserX,
   WifiOff
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HouseRuleValue } from "@talo/engine";
 import { TURN_TIMER_OPTIONS, type BotDifficulty } from "@talo/protocol";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
@@ -53,11 +53,26 @@ export function RoomLobbyView() {
 
   const [copiedType, setCopiedType] = useState<"code" | "link" | null>(null);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("standard");
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setChatOpen(true);
     return () => setChatOpen(false);
   }, [setChatOpen]);
+
+  useEffect(() => {
+    if (room?.roomId) {
+      window.scrollTo({ top: 0 });
+    }
+  }, [room?.roomId]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (!room || !session) return null;
 
@@ -128,7 +143,13 @@ export function RoomLobbyView() {
             ? `Code ${room.inviteCode} copied to clipboard.`
             : "Shareable room link copied to clipboard."
       });
-      window.setTimeout(() => setCopiedType(null), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedType(null);
+      }, 2000);
     } catch {
       pushToast({
         tone: "info",

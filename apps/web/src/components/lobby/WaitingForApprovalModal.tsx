@@ -1,5 +1,7 @@
 import { Loader2, ShieldQuestion } from "lucide-react";
 import { motion } from "motion/react";
+import { useRef } from "react";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 
 interface WaitingForApprovalModalProps {
   pending: { roomId: string; roomName: string } | null;
@@ -10,11 +12,15 @@ export function WaitingForApprovalModal({
   pending,
   onCancel
 }: WaitingForApprovalModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, pending !== null, onCancel);
+
   if (!pending) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <motion.div
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         className="w-full max-w-md rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] p-6 text-center shadow-2xl"

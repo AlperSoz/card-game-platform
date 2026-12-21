@@ -16,10 +16,10 @@ export interface SeatCoordinate {
 
 const SLOT_COORDS: Record<SeatSlot, SeatCoordinate> = {
   "top-center": { slot: "top-center", xPct: 50, yPct: 0, align: "center" },
-  "upper-left": { slot: "upper-left", xPct: 16, yPct: 14, align: "left" },
-  "upper-right": { slot: "upper-right", xPct: 84, yPct: 14, align: "right" },
-  "mid-left": { slot: "mid-left", xPct: 0, yPct: 48, align: "left" },
-  "mid-right": { slot: "mid-right", xPct: 100, yPct: 48, align: "right" },
+  "upper-left": { slot: "upper-left", xPct: 12, yPct: 2, align: "left" },
+  "upper-right": { slot: "upper-right", xPct: 88, yPct: 2, align: "right" },
+  "mid-left": { slot: "mid-left", xPct: 0, yPct: 50, align: "left" },
+  "mid-right": { slot: "mid-right", xPct: 100, yPct: 50, align: "right" },
   "lower-left": { slot: "lower-left", xPct: 10, yPct: 80, align: "left" },
   "lower-right": { slot: "lower-right", xPct: 90, yPct: 80, align: "right" }
 };
@@ -143,10 +143,16 @@ export function getSeatAnchorStyle(coord: SeatCoordinate): {
   } else if (coord.slot === "mid-right") {
     tx = "-100%";
     ty = "-50%";
-  } else if (coord.slot === "upper-left" || coord.slot === "lower-left") {
+  } else if (coord.slot === "upper-left") {
+    tx = "-12%";
+    ty = "0%";
+  } else if (coord.slot === "upper-right") {
+    tx = "-88%";
+    ty = "0%";
+  } else if (coord.slot === "lower-left") {
     tx = "-12%";
     ty = "-50%";
-  } else if (coord.slot === "upper-right" || coord.slot === "lower-right") {
+  } else if (coord.slot === "lower-right") {
     tx = "-88%";
     ty = "-50%";
   }

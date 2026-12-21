@@ -11,9 +11,9 @@ interface CardBackProps {
 }
 
 const BACK_SIZE: Record<CardSize, string> = {
-  sm: "h-14 w-10 rounded-md",
-  md: "h-24 w-16 rounded-xl",
-  lg: "h-32 w-22 rounded-xl"
+  sm: "h-20 w-14 rounded-lg",
+  md: "h-28 w-20 rounded-xl",
+  lg: "h-34 w-24 rounded-xl sm:h-36 sm:w-25"
 };
 
 export function CardBack({

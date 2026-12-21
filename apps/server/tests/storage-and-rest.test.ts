@@ -77,23 +77,43 @@ describe("SQLite storage & REST endpoints", () => {
       expect.arrayContaining(["murlan", "color_rush"])
     );
 
+    const guestRes = await fetch(`${url}/api/sessions/guest`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "PresetAuthor" })
+    });
+    const guest = (await guestRes.json()) as { token: string };
+    const authHeaders = {
+      "content-type": "application/json",
+      authorization: `Bearer ${guest.token}`
+    };
+
+    // Unauthenticated mutations are rejected with 401
+    const unauthCreate = await fetch(`${url}/api/presets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ definition: cloneCustomPreset("anon_x", "Anon X") })
+    });
+    expect(unauthCreate.status).toBe(401);
+
     // Built-in presets cannot be modified or deleted
     const forbidUpdate = await fetch(`${url}/api/presets/murlan`, {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ definition: MURLAN_PRESET })
     });
     expect(forbidUpdate.status).toBe(403);
 
     const forbidDelete = await fetch(`${url}/api/presets/murlan`, {
-      method: "DELETE"
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.token}` }
     });
     expect(forbidDelete.status).toBe(403);
 
     // Invalid GameDefinition rejected
     const invalidCreate = await fetch(`${url}/api/presets`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ definition: { meta: { id: "broken" } } })
     });
     expect(invalidCreate.status).toBe(400);
@@ -102,7 +122,7 @@ describe("SQLite storage & REST endpoints", () => {
     const customDef = cloneCustomPreset("turbo_murlan", "Turbo Murlan");
     const createRes = await fetch(`${url}/api/presets`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ definition: customDef })
     });
     expect(createRes.status).toBe(201);
@@ -135,7 +155,7 @@ describe("SQLite storage & REST endpoints", () => {
     updatedDef.meta.version = "2.0.0";
     const updateRes = await fetch(`${url}/api/presets/turbo_murlan`, {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: authHeaders,
       body: JSON.stringify({ definition: updatedDef })
     });
     expect(updateRes.status).toBe(200);
@@ -147,7 +167,8 @@ describe("SQLite storage & REST endpoints", () => {
 
     // Delete custom preset
     const delRes = await fetch(`${url}/api/presets/turbo_murlan`, {
-      method: "DELETE"
+      method: "DELETE",
+      headers: { authorization: `Bearer ${guest.token}` }
     });
     expect(delRes.status).toBe(200);
 

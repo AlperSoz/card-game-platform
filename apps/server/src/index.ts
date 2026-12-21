@@ -11,10 +11,25 @@ async function main(): Promise<void> {
   const { url } = await server.listen();
   console.log(`[talo/server] listening at ${url}`);
 
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`[talo/server] received ${signal}, shutting down...`);
-    await server.close();
-    process.exit(0);
+    const forceTimer = setTimeout(() => {
+      console.error("[talo/server] forced shutdown after timeout");
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref?.();
+
+    try {
+      await server.close();
+      clearTimeout(forceTimer);
+      process.exit(0);
+    } catch (err) {
+      console.error("[talo/server] error during shutdown:", err);
+      process.exit(1);
+    }
   };
 
   process.on("SIGINT", () => {
@@ -22,6 +37,13 @@ async function main(): Promise<void> {
   });
   process.on("SIGTERM", () => {
     void shutdown("SIGTERM");
+  });
+  process.on("unhandledRejection", (reason) => {
+    console.error("[talo/server] unhandled rejection:", reason);
+  });
+  process.on("uncaughtException", (err) => {
+    console.error("[talo/server] uncaught exception:", err);
+    void shutdown("uncaughtException");
   });
 }
 

@@ -82,7 +82,8 @@ export type {
   VisibleExchangeView
 } from "./types.js";
 
-export { nextRandom, normalizeSeed, shuffleCards } from "./rng.js";
+export { createRandomSeedHex, nextRandom, normalizeSeed, shuffleCards, type RngState } from "./rng.js";
+export { buildDeckInstances, buildStandard52Deck } from "./deck.js";
 export { canBeatCombo, evaluateCombo } from "./combos.js";
 export {
   cardHasEffect,

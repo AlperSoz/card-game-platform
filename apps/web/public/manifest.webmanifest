@@ -1,0 +1,17 @@
+{
+  "name": "Talo — Card Game Platform",
+  "short_name": "Talo",
+  "description": "Play Murlan, Color Rush, Blackjack, Texas Hold'em, and custom card games online with friends or AI bots.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E0F12",
+  "theme_color": "#0E0F12",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

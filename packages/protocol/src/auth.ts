@@ -24,11 +24,14 @@ export type Username = z.infer<typeof UsernameSchema>;
 export const PasswordSchema = z.string().min(8).max(72);
 export type Password = z.infer<typeof PasswordSchema>;
 
+export const RecoveryCodeSchema = z.string().trim().min(8).max(64);
+export type RecoveryCode = z.infer<typeof RecoveryCodeSchema>;
+
 export const ProfileCosmeticsSchema = z.object({
-  feltId: z.string().min(1),
-  cardBackId: z.string().min(1),
-  cardFaceId: z.string().min(1),
-  avatarBadge: z.string().min(1).nullable().optional()
+  feltId: z.string().min(1).max(64),
+  cardBackId: z.string().min(1).max(64),
+  cardFaceId: z.string().min(1).max(64),
+  avatarBadge: z.string().min(1).max(32).nullable().optional()
 });
 export type ProfileCosmetics = z.infer<typeof ProfileCosmeticsSchema>;
 
@@ -104,7 +107,8 @@ export const AuthSessionProfileResponseSchema = z.object({
   session: GuestSessionSchema,
   profile: UserProfileSchema,
   catalog: CosmeticCatalogItemSchema.array().optional(),
-  newlyUnlocked: CosmeticCatalogItemSchema.array().default([])
+  newlyUnlocked: CosmeticCatalogItemSchema.array().default([]),
+  recoveryCode: z.string().min(1).optional()
 });
 export type AuthSessionProfileResponse = z.infer<
   typeof AuthSessionProfileResponseSchema
@@ -125,7 +129,7 @@ export const UpdateProfileResponseSchema = z.object({
 export type UpdateProfileResponse = z.infer<typeof UpdateProfileResponseSchema>;
 
 export const SocketAuthHandshakeSchema = z.object({
-  token: z.string().min(1).optional(),
+  token: z.string().min(1).max(2048).optional(),
   displayName: DisplayNameSchema.optional()
 });
 export type SocketAuthHandshake = z.infer<typeof SocketAuthHandshakeSchema>;
@@ -145,7 +149,10 @@ export const AdminUserSummarySchema = z.object({
 export type AdminUserSummary = z.infer<typeof AdminUserSummarySchema>;
 
 export const AdminListUsersResponseSchema = z.object({
-  users: AdminUserSummarySchema.array()
+  users: AdminUserSummarySchema.array(),
+  total: z.number().int().nonnegative().optional(),
+  limit: z.number().int().positive().optional(),
+  offset: z.number().int().nonnegative().optional()
 });
 export type AdminListUsersResponse = z.infer<
   typeof AdminListUsersResponseSchema
@@ -163,6 +170,20 @@ export const ChangePasswordRequestSchema = z.object({
   newPassword: PasswordSchema
 });
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
+
+export const ResetPasswordRequestSchema = z.object({
+  username: z.string().trim().min(1).max(32),
+  recoveryCode: RecoveryCodeSchema,
+  newPassword: PasswordSchema
+});
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
+
+export const RotateRecoveryCodeResponseSchema = z.object({
+  recoveryCode: z.string().min(1)
+});
+export type RotateRecoveryCodeResponse = z.infer<
+  typeof RotateRecoveryCodeResponseSchema
+>;
 
 export const DeleteMyAccountRequestSchema = z.object({
   password: z.string().max(72).optional()

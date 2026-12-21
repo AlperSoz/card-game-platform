@@ -118,12 +118,18 @@ describe("Casino Socket.IO integration (Blackjack & Texas Hold'em)", () => {
       return ev;
     });
 
+    const chooseSafeAction = (s: typeof started.state): "check" | "fold" => {
+      const mySeat = s.casino?.seats.find((x) => x.playerId === player.ready.session.playerId);
+      const toCall = Math.max(0, (s.casino?.poker?.currentBetToMatch ?? 0) - (mySeat?.currentBet ?? 0));
+      return toCall === 0 ? "check" : "fold";
+    };
+
     player.socket.on("match:state", (ev) => {
       if (done) return;
       const s = ev.state;
       if (s.phase === "playing" && s.currentTurnPlayerId === player.ready.session.playerId) {
         player.socket.emit("match:intent", {
-          intent: { type: "poker_action", action: "fold" }
+          intent: { type: "poker_action", action: chooseSafeAction(s) }
         });
       } else if (s.phase === "hand_settlement") {
         const seat = s.casino?.seats.find((x) => x.playerId === player.ready.session.playerId);
@@ -137,7 +143,7 @@ describe("Casino Socket.IO integration (Blackjack & Texas Hold'em)", () => {
 
     if (started.state.currentTurnPlayerId === player.ready.session.playerId) {
       player.socket.emit("match:intent", {
-        intent: { type: "poker_action", action: "fold" }
+        intent: { type: "poker_action", action: chooseSafeAction(started.state) }
       });
     }
 

@@ -80,6 +80,8 @@ export function ActionBar({
       <SeatReactionBubble reaction={viewerReaction} className="-top-4 left-4" />
       <div className="flex flex-wrap items-center gap-3">
         <span
+          role="status"
+          aria-live="polite"
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
             isViewerTurn
               ? "border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"

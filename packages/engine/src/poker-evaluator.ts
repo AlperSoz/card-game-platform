@@ -183,8 +183,8 @@ function evaluateFiveCards(cards: readonly CardInstance[]): PokerHandEvaluation 
   const g0 = groups[0]!;
   const g1 = groups[1];
 
-  // Four of a Kind
-  if (g0.count === 4) {
+  // Four of a Kind (handles 2-deck Five of a Kind cleanly too)
+  if (g0.count >= 4) {
     const kicker = g1?.rank ?? 0;
     return {
       category: 7,

@@ -26,15 +26,15 @@ export const CardEffectSchema = z.discriminatedUnion("type", [
 export type CardEffect = z.infer<typeof CardEffectSchema>;
 
 export const CardTemplateSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  rank: z.string().min(1),
-  rankValue: z.number().int(),
-  suit: z.string().min(1).nullable(),
-  color: z.string().min(1).nullable(),
-  count: z.number().int().min(1),
-  effects: CardEffectSchema.array().default([]),
-  tags: z.array(z.string().min(1)).default([])
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(80),
+  rank: z.string().min(1).max(16),
+  rankValue: z.number().int().min(-1000).max(1000),
+  suit: z.string().min(1).max(32).nullable(),
+  color: z.string().min(1).max(32).nullable(),
+  count: z.number().int().min(1).max(20),
+  effects: CardEffectSchema.array().max(10).default([]),
+  tags: z.array(z.string().min(1).max(32)).max(20).default([])
 });
 
 export type CardTemplate = z.infer<typeof CardTemplateSchema>;
@@ -276,7 +276,7 @@ export const HouseRuleDefinitionSchema = z.object({
   min: z.number().optional(),
   max: z.number().optional(),
   applyWhen: HouseRuleValueSchema.optional(),
-  patches: HouseRulePatchSchema.array()
+  patches: HouseRulePatchSchema.array().max(30)
 });
 
 export type HouseRuleDefinition = z.infer<typeof HouseRuleDefinitionSchema>;
@@ -284,17 +284,17 @@ export type HouseRuleDefinition = z.infer<typeof HouseRuleDefinitionSchema>;
 export const GameDefinitionSchema = z
   .object({
     meta: z.object({
-      id: z.string().min(1),
-      name: z.string().min(1),
-      description: z.string().min(1),
-      version: z.string().min(1),
+      id: z.string().min(1).max(64),
+      name: z.string().min(1).max(80),
+      description: z.string().min(1).max(500),
+      version: z.string().min(1).max(24),
       category: PresetCategorySchema.default("classic"),
-      minPlayers: z.number().int().min(1),
-      maxPlayers: z.number().int().min(1)
+      minPlayers: z.number().int().min(1).max(12),
+      maxPlayers: z.number().int().min(1).max(12)
     }),
     deck: z.object({
       decksCount: z.number().int().min(1).max(8),
-      cards: CardTemplateSchema.array().min(1)
+      cards: CardTemplateSchema.array().min(1).max(200)
     }),
     zones: z.object({
       drawPile: z.object({
@@ -337,7 +337,7 @@ export const GameDefinitionSchema = z
     }),
     playRules: PlayRulesSchema,
     roundRules: z.object({
-      totalRounds: z.number().int().min(1),
+      totalRounds: z.number().int().min(1).max(50),
       endCondition: z.enum([
         "until_one_remains",
         "single_winner",
@@ -345,7 +345,7 @@ export const GameDefinitionSchema = z
       ]),
       betweenRoundsExchange: z.object({
         enabled: z.boolean(),
-        tiers: ExchangeTierSchema.array()
+        tiers: ExchangeTierSchema.array().max(10)
       }),
       scoring: z.object({
         mode: z.enum([
@@ -356,7 +356,7 @@ export const GameDefinitionSchema = z
         ])
       })
     }),
-    houseRules: HouseRuleDefinitionSchema.array().default([]),
+    houseRules: HouseRuleDefinitionSchema.array().max(40).default([]),
     teamRules: TeamRulesSchema.default(DEFAULT_TEAM_RULES)
   })
   .superRefine((def, ctx) => {
@@ -440,6 +440,94 @@ export const GameDefinitionSchema = z
       }
       houseRuleIds.add(rule.id);
     });
+
+    const totalCardInstances =
+      def.deck.cards.reduce((sum, card) => sum + card.count, 0) *
+      def.deck.decksCount;
+    if (totalCardInstances > 500) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["deck", "cards"],
+        message: `Total expanded deck size (${totalCardInstances}) exceeds maximum of 500 cards`
+      });
+    }
+
+    if (
+      def.deal.mode === "deal_all_evenly" &&
+      totalCardInstances < def.meta.minPlayers
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["deck", "cards"],
+        message: `Deck has ${totalCardInstances} cards, which is fewer than minPlayers (${def.meta.minPlayers})`
+      });
+    }
+
+    if (def.playRules.mode === "match_top") {
+      if (!def.zones.drawPile.enabled) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["zones", "drawPile", "enabled"],
+          message: "match_top mode requires zones.drawPile.enabled to be true"
+        });
+      }
+      if (def.playRules.allowPlayDrawnCard && !def.playRules.passAfterDraw) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["playRules", "passAfterDraw"],
+          message:
+            "passAfterDraw must be true when allowPlayDrawnCard is enabled to avoid turn deadlocks"
+        });
+      }
+    }
+
+    if (def.playRules.mode === "climb_combo") {
+      if (!def.playRules.passing.clearTrickWhenAllOthersPass) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["playRules", "passing", "clearTrickWhenAllOthersPass"],
+          message:
+            "climb_combo mode requires clearTrickWhenAllOthersPass to be true"
+        });
+      }
+      const needsStraightRules = def.playRules.combos.every(
+        (c) => c.kind === "straight" || c.kind === "straight_flush"
+      );
+      if (needsStraightRules && !def.playRules.straightRules) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["playRules", "straightRules"],
+          message:
+            "straightRules is required when all combos are straight or straight_flush"
+        });
+      }
+    }
+
+    if (
+      def.playRules.mode === "blackjack_table" &&
+      def.playRules.startingChips < def.playRules.minBet
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["playRules", "startingChips"],
+        message: "playRules.startingChips must be >= playRules.minBet"
+      });
+    }
+
+    if (def.playRules.mode === "betting_showdown") {
+      const totalCommunity = def.playRules.streets.reduce(
+        (sum, s) => sum + s.dealCommunityCount,
+        0
+      );
+      if (def.playRules.holeCardsCount + totalCommunity < 5) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["playRules", "streets"],
+          message:
+            "betting_showdown requires holeCardsCount + total street community cards >= 5"
+        });
+      }
+    }
   });
 
 export type GameDefinition = z.infer<typeof GameDefinitionSchema>;

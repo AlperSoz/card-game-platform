@@ -16,12 +16,13 @@ import {
   X
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   cardTemplateToPreviewInstance,
   countTotalDeckCards
 } from "../../lib/builder-utils.js";
 import { buildPresetShareUrl } from "../../lib/storage.js";
+import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 
 interface PresetPreviewModalProps {
@@ -111,21 +112,22 @@ export function PresetPreviewModal({
 }: PresetPreviewModalProps) {
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setConfirmingDelete(false);
   }, [preset?.id]);
 
   useEffect(() => {
-    if (!preset) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [preset, onClose]);
+  }, []);
+
+  useFocusTrap(dialogRef, Boolean(preset), onClose);
 
   if (!preset) return null;
 
@@ -151,7 +153,13 @@ export function PresetPreviewModal({
         kind === "code" ? "Share code copied" : "Preset link copied",
         value
       );
-      window.setTimeout(() => setCopiedKind(null), 2000);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKind(null);
+      }, 2000);
     } catch {
       onNotifyCopy?.("Copy manually", value);
     }
@@ -165,6 +173,7 @@ export function PresetPreviewModal({
       }}
     >
       <motion.div
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl"

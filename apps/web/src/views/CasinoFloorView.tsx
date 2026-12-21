@@ -1,8 +1,6 @@
 import type { BotDifficulty, PresetSummary } from "@talo/protocol";
 import {
-  ArrowRight,
   Bot,
-  Clock,
   Coins,
   Eye,
   Minus,
@@ -14,6 +12,7 @@ import {
   Users
 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import { PublicLobbyCard } from "../components/lobby/PublicLobbyCard.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 interface CasinoTableCardProps {
@@ -303,116 +302,19 @@ export function CasinoFloorView() {
           </div>
         ) : (
           <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {casinoLobbies.map((lobby) => {
-              const isFull = lobby.playerCount >= lobby.maxPlayers;
-              const isLive = lobby.status === "in_match";
-              return (
-                <div
-                  key={lobby.roomId}
-                  className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 transition hover:border-[var(--accent-primary)]/40"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-primary)]">
-                          {lobby.presetName}
-                        </span>
-                        {isLive && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--status-success)]">
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
-                            Live
-                          </span>
-                        )}
-                        {lobby.turnTimerSeconds > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                            <Clock className="h-2.5 w-2.5 text-[var(--accent-primary)]" />
-                            {lobby.turnTimerSeconds}s
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                        <button
-                          type="button"
-                          onClick={() => toggleFavoritePreset(lobby.presetId)}
-                          aria-label={
-                            favoritePresetIds.includes(lobby.presetId)
-                              ? `Unfavorite ${lobby.presetName}`
-                              : `Favorite ${lobby.presetName}`
-                          }
-                          aria-pressed={favoritePresetIds.includes(
-                            lobby.presetId
-                          )}
-                          className={`rounded-md p-1 transition hover:bg-[var(--bg-elevated)] ${
-                            favoritePresetIds.includes(lobby.presetId)
-                              ? "text-[var(--accent-primary)]"
-                              : "text-[var(--text-muted)] hover:text-[var(--accent-primary)]"
-                          }`}
-                        >
-                          <Star
-                            className={`h-3.5 w-3.5 ${
-                              favoritePresetIds.includes(lobby.presetId)
-                                ? "fill-[var(--accent-primary)]"
-                                : ""
-                            }`}
-                          />
-                        </button>
-                        <span className="flex items-center gap-1">
-                          <Users className="h-3.5 w-3.5" />
-                          {lobby.playerCount}/{lobby.maxPlayers}
-                        </span>
-                        {(isLive || lobby.spectatorCount > 0) && (
-                          <span className="flex items-center gap-1">
-                            <Eye className="h-3.5 w-3.5" />
-                            {lobby.spectatorCount}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <h3 className="mt-3 truncate font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
-                      {lobby.name}
-                    </h3>
-                    <p className="mt-1 text-xs text-[var(--text-muted)]">
-                      Hosted by{" "}
-                      <span className="font-medium text-[var(--text-primary)]">
-                        {lobby.hostDisplayName}
-                      </span>
-                    </p>
-                  </div>
-                  {isLive ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void joinRoom({ roomId: lobby.roomId, asSpectator: true })
-                      }
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--status-success)]/45 bg-[var(--status-success)]/12 px-4 py-2 text-xs font-semibold text-[var(--status-success)] transition hover:bg-[var(--status-success)]/22"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>Watch</span>
-                    </button>
-                  ) : isFull ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void joinRoom({ roomId: lobby.roomId, asSpectator: true })
-                      }
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/50 hover:text-[var(--text-primary)]"
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>Full · Watch</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void joinRoom({ roomId: lobby.roomId })}
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)]"
-                    >
-                      <span>Join Seat</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {casinoLobbies.map((lobby) => (
+              <PublicLobbyCard
+                key={lobby.roomId}
+                lobby={lobby}
+                isFavorite={favoritePresetIds.includes(lobby.presetId)}
+                onToggleFavorite={toggleFavoritePreset}
+                onJoin={(roomId) => void joinRoom({ roomId })}
+                onWatch={(roomId) =>
+                  void joinRoom({ roomId, asSpectator: true })
+                }
+                compact
+              />
+            ))}
           </div>
         )}
       </section>

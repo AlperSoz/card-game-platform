@@ -10,10 +10,14 @@ import {
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 
+const DEFAULT_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
 const SessionTokenPayloadSchema = z.object({
   playerId: z.string().min(1),
   displayName: DisplayNameSchema,
   issuedAt: z.number().int().nonnegative(),
+  exp: z.number().int().nonnegative().optional(),
+  tokenVersion: z.number().int().positive().optional(),
   accountKind: AccountKindSchema.optional(),
   username: z.string().nullable().optional(),
   role: UserRoleSchema.optional()
@@ -70,7 +74,11 @@ export function verifySessionToken(
     const rawJson = Buffer.from(encoded, "base64url").toString("utf8");
     const parsed = JSON.parse(rawJson) as unknown;
     const result = SessionTokenPayloadSchema.safeParse(parsed);
-    return result.success ? result.data : null;
+    if (!result.success) return null;
+    if (result.data.exp !== undefined && Date.now() > result.data.exp) {
+      return null;
+    }
+    return result.data;
   } catch {
     return null;
   }
@@ -83,16 +91,22 @@ export function createSessionForUser(
     accountKind: AccountKind;
     username: string | null;
     role?: UserRole | undefined;
+    tokenVersion?: number | undefined;
+    ttlMs?: number | undefined;
   },
   secret: string
 ): GuestSession {
   const displayName = DisplayNameSchema.parse(input.displayName);
   const role: UserRole = input.role ?? "user";
+  const now = Date.now();
+  const ttl = input.ttlMs ?? DEFAULT_TOKEN_TTL_MS;
   const token = signSessionToken(
     {
       playerId: input.playerId,
       displayName,
-      issuedAt: Date.now(),
+      issuedAt: now,
+      exp: now + ttl,
+      tokenVersion: input.tokenVersion ?? 1,
       accountKind: input.accountKind,
       username: input.username,
       role

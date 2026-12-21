@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import compress from "@fastify/compress";
 import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
 import type { ClientToServerEvents, ServerToClientEvents } from "@talo/protocol";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Server as SocketIOServer, type DefaultEventsMap } from "socket.io";
@@ -60,6 +66,9 @@ export async function createServer(
     botTurnDelayMs: config.botTurnDelayMs,
     turnTimerScaleMs: config.turnTimerScaleMs,
     pokerAutoNextHandMs: config.pokerAutoNextHandMs,
+    allowClientSeed: config.allowClientSeed,
+    maxRooms: config.maxRooms,
+    maxSpectatorsPerRoom: config.maxSpectatorsPerRoom,
     onMatchResultSaved(result) {
       for (const placement of result.placements) {
         if (placement.playerId.startsWith("bot_")) continue;
@@ -71,21 +80,127 @@ export async function createServer(
   });
 
   const app = Fastify({
-    logger: false
+    logger:
+      config.logLevel === "silent"
+        ? false
+        : {
+            level: config.logLevel,
+            redact: ["req.headers.authorization", "req.headers.cookie"]
+          },
+    trustProxy: config.trustProxy,
+    bodyLimit: 262_144,
+    requestTimeout: 15_000
   });
 
-  await app.register(cors, {
-    origin: config.corsOrigin,
-    methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"]
+  app.setErrorHandler((error, request, reply) => {
+    const err = error as { statusCode?: number; code?: string; message?: string };
+    const statusCode =
+      typeof err.statusCode === "number" && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : 500;
+    if (statusCode >= 500) {
+      request.log.error({ err: error }, "Unhandled server error");
+      return reply.code(500).send({
+        code: "INTERNAL_ERROR",
+        message: "An unexpected server error occurred"
+      });
+    }
+    return reply.code(statusCode).send({
+      code: err.code ?? "REQUEST_ERROR",
+      message: err.message ?? "Request failed"
+    });
   });
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+        imgSrc: ["'self'", "data:", "blob:"],
+        connectSrc: ["'self'", "ws:", "wss:", "http:", "https:"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"]
+      }
+    },
+    crossOriginEmbedderPolicy: false
+  });
+
+  await app.register(compress, {
+    global: true
+  });
+
+  if (config.corsOrigin !== false) {
+    await app.register(cors, {
+      origin: config.corsOrigin,
+      methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"]
+    });
+  }
+
+  if (config.enableRateLimit) {
+    await app.register(rateLimit, {
+      global: true,
+      max: 180,
+      timeWindow: "1 minute"
+    });
+  }
+
+  let ioRef: TaloServerInstance["io"] | null = null;
+  const disconnectUserSockets = (playerId: string, reason: string) => {
+    if (!ioRef) return;
+    for (const sock of ioRef.sockets.sockets.values()) {
+      if (sock.data.session?.playerId === playerId) {
+        sock.emit("error:protocol", { code: "SESSION_REVOKED", message: reason });
+        sock.disconnect(true);
+      }
+    }
+  };
 
   registerHttpRoutes(app, {
     config,
     storage,
     presetService,
     cosmeticsService,
-    roomManager
+    roomManager,
+    onUserRevoked: disconnectUserSockets
   });
+
+  const staticRoot = path.resolve(config.staticWebDir);
+  if (config.serveStaticWeb && existsSync(path.join(staticRoot, "index.html"))) {
+    await app.register(fastifyStatic, {
+      root: staticRoot,
+      prefix: "/",
+      wildcard: false,
+      setHeaders(res, filePath) {
+        if (
+          filePath.includes(`${path.sep}assets${path.sep}`) ||
+          filePath.includes(`${path.sep}themes${path.sep}`)
+        ) {
+          res.header(
+            "Cache-Control",
+            "public, max-age=31536000, immutable"
+          );
+        }
+      }
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      const urlPath = request.url.split("?")[0] ?? "/";
+      if (
+        request.method === "GET" &&
+        !urlPath.startsWith("/api/") &&
+        !urlPath.startsWith("/socket.io") &&
+        urlPath !== "/health"
+      ) {
+        return reply.sendFile("index.html");
+      }
+      return reply.code(404).send({
+        code: "NOT_FOUND",
+        message: "Route not found"
+      });
+    });
+  }
 
   const io = new SocketIOServer<
     ClientToServerEvents,
@@ -93,10 +208,10 @@ export async function createServer(
     DefaultEventsMap,
     SocketData
   >(app.server, {
-    cors: {
-      origin: config.corsOrigin
-    }
+    ...(config.corsOrigin !== false ? { cors: { origin: config.corsOrigin } } : {}),
+    maxHttpBufferSize: 65_536
   });
+  ioRef = io;
 
   registerSocketHandlers(io, roomManager, config, storage);
 
@@ -126,6 +241,10 @@ export async function createServer(
       if (closed) return;
       closed = true;
       clearInterval(pruneTimer);
+      io.emit("server:restarting", {
+        message: "Server is restarting — reconnecting shortly...",
+        reconnectAfterMs: 3000
+      });
       roomManager.dispose();
       await io.close();
       await app.close();
