@@ -6,6 +6,7 @@ import {
   computePokerBuyInBounds,
   createMatch,
   filterStateForPlayer,
+  replaceSeatPlayerInMatch,
   validateIntent,
   type EngineEvent,
   type GameDefinition,
@@ -57,6 +58,7 @@ const REACTION_COOLDOWN_MS = 1_200;
 export interface AuthenticatedPlayer {
   playerId: string;
   displayName: string;
+  username?: string | null | undefined;
 }
 
 export interface PerPlayerViewEntry {
@@ -143,6 +145,25 @@ export interface RoomManagerCallbacks {
     recipientSocketIds?: string[]
   ) => void;
   onTableReaction?: (roomId: string, reaction: TableReaction) => void;
+  onSeatBotTakeover?: (
+    roomId: string,
+    matchId: string,
+    playerId: string,
+    displayName: string
+  ) => void;
+  onSeatReclaimed?: (
+    roomId: string,
+    matchId: string,
+    playerId: string,
+    displayName: string
+  ) => void;
+  onSeatSwapped?: (
+    roomId: string,
+    matchId: string,
+    replacedBotName: string,
+    newPlayerId: string,
+    newDisplayName: string
+  ) => void;
 }
 
 export interface RoomManagerOptions {
@@ -161,6 +182,7 @@ export interface RoomManagerOptions {
 interface InternalPlayer {
   playerId: string;
   displayName: string;
+  username: string | null;
   seatIndex: number;
   isHost: boolean;
   isReady: boolean;
@@ -169,6 +191,7 @@ interface InternalPlayer {
   socketId: string | null;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
   isBot: boolean;
+  isBotTakeover: boolean;
   botDifficulty: BotDifficulty | null;
   teamId: TeamId | null;
 }
@@ -176,15 +199,18 @@ interface InternalPlayer {
 interface InternalSpectator {
   playerId: string;
   displayName: string;
+  username: string | null;
   isConnected: boolean;
   socketId: string | null;
   joinedAt: string;
+  queuedForSeat: boolean;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface InternalPendingJoinRequest {
   playerId: string;
   displayName: string;
+  username: string | null;
   requestedAt: string;
   asSpectator: boolean;
   socketId: string | null;
@@ -195,6 +221,7 @@ interface InternalRoom {
   inviteCode: string;
   name: string;
   visibility: RoomVisibility;
+  requiresApproval: boolean;
   status: RoomStatus;
   hostPlayerId: string;
   presetId: string;
@@ -218,6 +245,8 @@ interface InternalRoom {
   activeMatchId: string | null;
   matchState: MatchState | null;
   lastMatchResult: MatchResult | null;
+  sessionWins: Map<string, number>;
+  rematchReadyPlayerIds: Set<string>;
   botTurnTimer: ReturnType<typeof setTimeout> | null;
   consecutiveBotActions: number;
   createdAt: string;
@@ -274,13 +303,39 @@ export class RoomManager {
     let count = 0;
     for (const room of this.rooms.values()) {
       for (const p of room.players) {
-        if (!p.isBot && p.isConnected) count += 1;
+        if (!p.isBot && !p.isBotTakeover && p.isConnected) count += 1;
       }
       for (const s of room.spectators) {
         if (s.isConnected) count += 1;
       }
     }
     return count;
+  }
+
+  getRoomInvitePayloadForPlayer(playerId: string): {
+    roomId: string;
+    roomName: string;
+    inviteCode: string;
+    presetName: string;
+    visibility: RoomVisibility;
+    fromDisplayName: string;
+    fromUsername: string | null;
+  } | null {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) return null;
+    const participant = this.findRoomParticipant(room, playerId);
+    if (!participant) return null;
+    const seated = room.players.find((p) => p.playerId === playerId);
+    const spec = room.spectators.find((s) => s.playerId === playerId);
+    return {
+      roomId: room.roomId,
+      roomName: room.name,
+      inviteCode: room.inviteCode,
+      presetName: room.effectiveDefinition.meta.name,
+      visibility: room.visibility,
+      fromDisplayName: participant.displayName,
+      fromUsername: seated?.username ?? spec?.username ?? null
+    };
   }
 
   isActiveSocketForPlayer(playerId: string, socketId: string): boolean {
@@ -333,7 +388,7 @@ export class RoomManager {
 
   getRoomSnapshotForPlayer(playerId: string): RoomSnapshot | null {
     const roomId = this.playerRoomIndex.get(playerId);
-    return roomId ? this.getRoomSnapshot(roomId) : null;
+    return roomId ? this.getRoomSnapshotForViewer(roomId, playerId) : null;
   }
 
   getPlayerViewState(playerId: string): PlayerViewState | null {
@@ -352,6 +407,8 @@ export class RoomManager {
         (room.status === "lobby" || room.status === "in_match")
       ) {
         const host = room.players.find((p) => p.playerId === room.hostPlayerId);
+        const botCount = room.players.filter((p) => p.isBot).length;
+        const summaryTags = buildLobbySummaryTags(room);
         lobbies.push({
           roomId: room.roomId,
           name: room.name,
@@ -361,6 +418,9 @@ export class RoomManager {
           visibility: room.visibility,
           status: room.status,
           playerCount: room.players.length,
+          botCount,
+          requiresApproval: room.requiresApproval,
+          summaryTags,
           spectatorCount: room.spectators.length,
           turnTimerSeconds: room.turnTimerSeconds,
           teamsEnabled: room.teamsEnabled,
@@ -369,7 +429,7 @@ export class RoomManager {
           hostPlayerId: room.hostPlayerId,
           hostDisplayName: host?.displayName ?? "Host",
           seatedPlayerIds: room.players
-            .filter((p) => !p.isBot)
+            .filter((p) => !p.isBot && !p.isBotTakeover)
             .map((p) => p.playerId),
           createdAt: room.createdAt
         });
@@ -421,6 +481,8 @@ export class RoomManager {
       name: string;
       presetId: string;
       visibility: RoomVisibility;
+      requiresApproval?: boolean | undefined;
+      teamsEnabled?: boolean | undefined;
       houseRuleOverrides?: Record<string, HouseRuleValue> | undefined;
       botCount?: number | undefined;
       botDifficulty?: BotDifficulty | undefined;
@@ -465,6 +527,7 @@ export class RoomManager {
     const hostPlayer: InternalPlayer = {
       playerId: player.playerId,
       displayName: player.displayName,
+      username: player.username ?? null,
       seatIndex: 0,
       isHost: true,
       isReady: false,
@@ -473,6 +536,7 @@ export class RoomManager {
       socketId,
       disconnectTimer: null,
       isBot: false,
+      isBotTakeover: false,
       botDifficulty: null,
       teamId: null
     };
@@ -487,18 +551,22 @@ export class RoomManager {
     const resolvedTurnTimer: TurnTimerSeconds =
       input.turnTimerSeconds ??
       (input.visibility === "public" && botsToSeat === 0 ? 30 : 0);
+    const teamsEnabled = Boolean(
+      input.teamsEnabled && appliedResult.definition.teamRules.supported
+    );
 
     const room: InternalRoom = {
       roomId,
       inviteCode,
       name: input.name,
       visibility: input.visibility,
+      requiresApproval: input.requiresApproval === true,
       status: "lobby",
       hostPlayerId: player.playerId,
       presetId: preset.id,
       baseDefinition: preset.definition,
       effectiveDefinition: appliedResult.definition,
-      teamsEnabled: false,
+      teamsEnabled,
       houseRuleOverrides: overrides,
       houseRulesApplied: appliedResult.applied,
       players: [hostPlayer],
@@ -516,6 +584,8 @@ export class RoomManager {
       activeMatchId: null,
       matchState: null,
       lastMatchResult: null,
+      sessionWins: new Map(),
+      rematchReadyPlayerIds: new Set(),
       botTurnTimer: null,
       consecutiveBotActions: 0,
       createdAt: new Date().toISOString()
@@ -524,14 +594,17 @@ export class RoomManager {
     for (let i = 0; i < botsToSeat; i++) {
       room.players.push(this.createBotPlayer(room, botDifficulty));
     }
+    if (teamsEnabled) {
+      this.autoBalanceRoomTeamsInternal(room);
+    }
     this.reindexLobbySeats(room);
 
     this.rooms.set(roomId, room);
     this.inviteIndex.set(inviteCode, roomId);
     this.playerRoomIndex.set(player.playerId, roomId);
 
-    const snapshot = this.toRoomSnapshot(room);
-    this.callbacks.onRoomUpdated?.(snapshot);
+    const snapshot = this.toRoomSnapshot(room, player.playerId);
+    this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
     if (room.visibility === "public") {
       this.callbacks.onPublicLobbiesChanged?.();
     }
@@ -576,11 +649,16 @@ export class RoomManager {
     );
     if (existingPlayer) {
       const previousSocketId = existingPlayer.socketId;
+      const wasBotTakeover = existingPlayer.isBotTakeover;
       this.clearPlayerTimer(existingPlayer);
       existingPlayer.socketId = socketId;
       existingPlayer.isConnected = true;
+      existingPlayer.isBotTakeover = false;
       existingPlayer.disconnectedAt = null;
       existingPlayer.displayName = player.displayName;
+      if (player.username !== undefined) {
+        existingPlayer.username = player.username ?? null;
+      }
       if (previousSocketId && previousSocketId !== socketId) {
         this.callbacks.onPlayerKicked?.(
           room.roomId,
@@ -589,14 +667,24 @@ export class RoomManager {
           "Session resumed in another tab"
         );
       }
-      const snapshot = this.toRoomSnapshot(room);
+      if (wasBotTakeover && room.status === "in_match" && room.activeMatchId) {
+        this.callbacks.onSeatReclaimed?.(
+          room.roomId,
+          room.activeMatchId,
+          player.playerId,
+          existingPlayer.displayName
+        );
+        this.scheduleNextBotAction(room);
+        this.scheduleHumanTurnTimer(room);
+      }
+      const viewerSnapshot = this.toRoomSnapshot(room, player.playerId);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, player.playerId)
         : null;
-      this.callbacks.onRoomUpdated?.(snapshot);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
       return {
         ok: true,
-        room: snapshot,
+        room: viewerSnapshot,
         matchState,
         chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
       };
@@ -611,6 +699,9 @@ export class RoomManager {
       existingSpectator.socketId = socketId;
       existingSpectator.isConnected = true;
       existingSpectator.displayName = player.displayName;
+      if (player.username !== undefined) {
+        existingSpectator.username = player.username ?? null;
+      }
       if (previousSocketId && previousSocketId !== socketId) {
         this.callbacks.onPlayerKicked?.(
           room.roomId,
@@ -619,14 +710,14 @@ export class RoomManager {
           "Session resumed in another tab"
         );
       }
-      const snapshot = this.toRoomSnapshot(room);
+      const viewerSnapshot = this.toRoomSnapshot(room, player.playerId);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, player.playerId)
         : null;
-      this.callbacks.onRoomUpdated?.(snapshot);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
       return {
         ok: true,
-        room: snapshot,
+        room: viewerSnapshot,
         matchState,
         chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
       };
@@ -650,13 +741,20 @@ export class RoomManager {
       );
     }
 
-    if (room.kickedPlayerIds.has(player.playerId)) {
+    const needsHostApproval =
+      room.kickedPlayerIds.has(player.playerId) ||
+      (room.requiresApproval &&
+        input.asSpectator !== true &&
+        player.playerId !== room.hostPlayerId);
+
+    if (needsHostApproval) {
       const requestedAt = new Date().toISOString();
       const pending: InternalPendingJoinRequest = {
         playerId: player.playerId,
         displayName: player.displayName,
+        username: player.username ?? null,
         requestedAt,
-        asSpectator: input.asSpectator === true || room.status === "in_match",
+        asSpectator: input.asSpectator === true,
         socketId
       };
       room.pendingJoinRequests.set(player.playerId, pending);
@@ -692,25 +790,27 @@ export class RoomManager {
       const spectator: InternalSpectator = {
         playerId: player.playerId,
         displayName: player.displayName,
+        username: player.username ?? null,
         isConnected: true,
         socketId,
         joinedAt: new Date().toISOString(),
+        queuedForSeat: false,
         disconnectTimer: null
       };
       room.spectators.push(spectator);
       this.playerRoomIndex.set(player.playerId, room.roomId);
 
-      const snapshot = this.toRoomSnapshot(room);
+      const viewerSnapshot = this.toRoomSnapshot(room, player.playerId);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, player.playerId)
         : null;
-      this.callbacks.onRoomUpdated?.(snapshot);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
       if (room.visibility === "public") {
         this.callbacks.onPublicLobbiesChanged?.();
       }
       return {
         ok: true,
-        room: snapshot,
+        room: viewerSnapshot,
         matchState,
         chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
       };
@@ -723,6 +823,7 @@ export class RoomManager {
     const newPlayer: InternalPlayer = {
       playerId: player.playerId,
       displayName: player.displayName,
+      username: player.username ?? null,
       seatIndex: room.players.length,
       isHost: false,
       isReady: false,
@@ -731,6 +832,7 @@ export class RoomManager {
       socketId,
       disconnectTimer: null,
       isBot: false,
+      isBotTakeover: false,
       botDifficulty: null,
       teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
     };
@@ -738,14 +840,14 @@ export class RoomManager {
     room.players.push(newPlayer);
     this.playerRoomIndex.set(player.playerId, room.roomId);
 
-    const snapshot = this.toRoomSnapshot(room);
-    this.callbacks.onRoomUpdated?.(snapshot);
+    const viewerSnapshot = this.toRoomSnapshot(room, player.playerId);
+    this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
     if (room.visibility === "public") {
       this.callbacks.onPublicLobbiesChanged?.();
     }
     return {
       ok: true,
-      room: snapshot,
+      room: viewerSnapshot,
       matchState: null,
       chatMessages: this.filterChatMessagesForPlayer(room, player.playerId)
     };
@@ -782,6 +884,7 @@ export class RoomManager {
     room.players.push({
       playerId: spec.playerId,
       displayName: spec.displayName,
+      username: spec.username,
       seatIndex: room.players.length,
       isHost: false,
       isReady: false,
@@ -790,17 +893,18 @@ export class RoomManager {
       socketId: spec.socketId,
       disconnectTimer: null,
       isBot: false,
+      isBotTakeover: false,
       botDifficulty: null,
       teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
     });
     this.reindexLobbySeats(room);
 
-    const snapshot = this.toRoomSnapshot(room);
-    this.callbacks.onRoomUpdated?.(snapshot);
+    const viewerSnapshot = this.toRoomSnapshot(room, playerId);
+    this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
     if (room.visibility === "public") {
       this.callbacks.onPublicLobbiesChanged?.();
     }
-    return { ok: true, room: snapshot };
+    return { ok: true, room: viewerSnapshot };
   }
 
   setTurnTimer(
@@ -1054,6 +1158,48 @@ export class RoomManager {
 
     if (room.status === "in_match" && room.activeMatchId) {
       const leavingPlayer = room.players.find((p) => p.playerId === playerId);
+      const otherActiveHumans = room.players.filter(
+        (p) =>
+          p.playerId !== playerId &&
+          !p.isBot &&
+          !p.isBotTakeover
+      );
+
+      if (leavingPlayer && otherActiveHumans.length > 0) {
+        this.clearPlayerTimer(leavingPlayer);
+        leavingPlayer.isBotTakeover = true;
+        leavingPlayer.isConnected = false;
+        leavingPlayer.socketId = null;
+        leavingPlayer.disconnectedAt = new Date().toISOString();
+        leavingPlayer.botDifficulty = "standard";
+        // Explicit leave releases playerRoomIndex so the user can join other rooms immediately;
+        // bot finishes their seat and gets cleaned up on match end.
+        this.playerRoomIndex.delete(playerId);
+
+        if (room.hostPlayerId === playerId) {
+          const nextHost =
+            otherActiveHumans.find((p) => p.isConnected) ?? otherActiveHumans[0]!;
+          for (const p of room.players) {
+            p.isHost = p.playerId === nextHost.playerId;
+          }
+          room.hostPlayerId = nextHost.playerId;
+        }
+
+        this.callbacks.onSeatBotTakeover?.(
+          room.roomId,
+          room.activeMatchId,
+          playerId,
+          leavingPlayer.displayName
+        );
+        this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+        if (room.visibility === "public") {
+          this.callbacks.onPublicLobbiesChanged?.();
+        }
+        this.scheduleNextBotAction(room);
+        this.scheduleHumanTurnTimer(room);
+        return { ok: true, leftRoomId: roomId };
+      }
+
       const matchId = room.activeMatchId;
       const recipients = [
         ...room.players
@@ -1077,7 +1223,7 @@ export class RoomManager {
         );
       }
 
-      if (room.players.some((p) => !p.isBot)) {
+      if (room.players.some((p) => !p.isBot && !p.isBotTakeover)) {
         this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
         if (room.visibility === "public") {
           this.callbacks.onPublicLobbiesChanged?.();
@@ -1432,6 +1578,12 @@ export class RoomManager {
       room.status === "in_match" ||
       room.players.length >= room.effectiveDefinition.meta.maxPlayers;
 
+    const shouldQueueForBotSeat =
+      joinAsSpectator &&
+      !pending.asSpectator &&
+      room.status === "in_match" &&
+      room.players.some((p) => p.isBot);
+
     if (
       !room.players.some((p) => p.playerId === targetPlayerId) &&
       !room.spectators.some((s) => s.playerId === targetPlayerId)
@@ -1440,15 +1592,18 @@ export class RoomManager {
         room.spectators.push({
           playerId: pending.playerId,
           displayName: pending.displayName,
+          username: pending.username,
           isConnected: pending.socketId !== null,
           socketId: pending.socketId,
           joinedAt: new Date().toISOString(),
+          queuedForSeat: shouldQueueForBotSeat,
           disconnectTimer: null
         });
       } else {
         room.players.push({
           playerId: pending.playerId,
           displayName: pending.displayName,
+          username: pending.username,
           seatIndex: room.players.length,
           isHost: false,
           isReady: false,
@@ -1457,6 +1612,7 @@ export class RoomManager {
           socketId: pending.socketId,
           disconnectTimer: null,
           isBot: false,
+          isBotTakeover: false,
           botDifficulty: null,
           teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
         });
@@ -1465,7 +1621,8 @@ export class RoomManager {
       this.playerRoomIndex.set(targetPlayerId, room.roomId);
     }
 
-    const snapshot = this.toRoomSnapshot(room);
+    const hostSnapshot = this.toRoomSnapshot(room, hostId);
+    const targetSnapshot = this.toRoomSnapshot(room, targetPlayerId);
     const matchState = room.matchState
       ? filterStateForPlayer(room.matchState, targetPlayerId)
       : null;
@@ -1474,15 +1631,15 @@ export class RoomManager {
       room.roomId,
       targetPlayerId,
       pending.socketId,
-      snapshot,
+      targetSnapshot,
       matchState,
       this.filterChatMessagesForPlayer(room, targetPlayerId)
     );
-    this.callbacks.onRoomUpdated?.(snapshot);
+    this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
     if (room.visibility === "public") {
       this.callbacks.onPublicLobbiesChanged?.();
     }
-    return { ok: true, room: snapshot };
+    return { ok: true, room: hostSnapshot };
   }
 
   cancelJoinRequest(playerId: string, roomId: string): ManagerResult {
@@ -1655,6 +1812,7 @@ export class RoomManager {
     room.activeMatchId = matchId;
     room.matchState = created.state;
     room.lastMatchResult = null;
+    room.rematchReadyPlayerIds.clear();
     room.consecutiveBotActions = 0;
 
     try {
@@ -1710,6 +1868,27 @@ export class RoomManager {
     return result;
   }
 
+  toggleRematchReady(playerId: string): ManagerResult<{ room: RoomSnapshot }> {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) {
+      return err("NOT_IN_ROOM", "You are not currently in a room");
+    }
+    if (room.status !== "lobby") {
+      return err("MATCH_IN_PROGRESS", "Cannot signal rematch ready during a match");
+    }
+    if (!room.players.some((p) => p.playerId === playerId && !p.isBot)) {
+      return err("NOT_SEATED_PLAYER", "Only seated players can mark rematch ready");
+    }
+    if (room.rematchReadyPlayerIds.has(playerId)) {
+      room.rematchReadyPlayerIds.delete(playerId);
+    } else {
+      room.rematchReadyPlayerIds.add(playerId);
+    }
+    const viewerSnapshot = this.toRoomSnapshot(room, playerId);
+    this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    return { ok: true, room: viewerSnapshot };
+  }
+
   submitIntent(
     playerId: string,
     clientIntent: ClientGameIntent
@@ -1752,7 +1931,16 @@ export class RoomManager {
 
     room.matchState = applied.state;
     const matchId = room.activeMatchId;
-    const perPlayerStates = this.buildPerPlayerViews(room, applied.state);
+
+    // Auto-swap queued approved spectators into bot seats on round/hand boundaries
+    if (
+      !applied.matchResult &&
+      this.shouldSwapQueuedSpectators(prevPhase, applied.state, applied.events)
+    ) {
+      this.swapQueuedSpectatorsIntoBots(room);
+    }
+
+    const perPlayerStates = this.buildPerPlayerViews(room, room.matchState);
 
     this.callbacks.onMatchStateUpdated?.(
       room.roomId,
@@ -1769,13 +1957,38 @@ export class RoomManager {
       this.options.onMatchResultSaved?.(applied.matchResult);
       const finalStates = perPlayerStates;
 
+      // Record Room Session Tally for placement #1 winner(s)
+      for (const p of applied.matchResult.placements) {
+        if (p.placement === 1) {
+          room.sessionWins.set(p.playerId, (room.sessionWins.get(p.playerId) ?? 0) + 1);
+        }
+      }
+
+      // Clean up disconnected bot-takeover seats now that the match finished
+      room.players = room.players.filter((p) => {
+        if (p.isBotTakeover && !p.isConnected) {
+          this.clearPlayerTimer(p);
+          if (this.playerRoomIndex.get(p.playerId) === room.roomId) {
+            this.playerRoomIndex.delete(p.playerId);
+          }
+          return false;
+        }
+        p.isBotTakeover = false;
+        return true;
+      });
+
+      // Promote any approved spectators still queued for a seat (e.g. 1-round matches)
+      this.promoteQueuedSpectatorsInLobby(room);
+
       room.status = "lobby";
       room.activeMatchId = null;
       room.matchState = null;
       room.lastMatchResult = applied.matchResult;
+      room.rematchReadyPlayerIds.clear();
       for (const p of room.players) {
         p.isReady = p.isBot;
       }
+      this.reindexLobbySeats(room);
 
       this.callbacks.onMatchEnded?.(
         room.roomId,
@@ -1783,9 +1996,14 @@ export class RoomManager {
         applied.matchResult,
         finalStates
       );
-      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
-      if (room.visibility === "public") {
-        this.callbacks.onPublicLobbiesChanged?.();
+
+      if (room.players.some((p) => !p.isBot)) {
+        this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+        if (room.visibility === "public") {
+          this.callbacks.onPublicLobbiesChanged?.();
+        }
+      } else {
+        this.deleteRoom(room);
       }
 
       return {
@@ -1921,10 +2139,12 @@ export class RoomManager {
     const player = room.players.find((p) => p.playerId === playerId);
     if (player) {
       const previousSocketId = player.socketId;
+      const wasBotTakeover = player.isBotTakeover;
       this.clearPlayerTimer(player);
       const wasDisconnected = !player.isConnected;
       player.socketId = newSocketId;
       player.isConnected = true;
+      player.isBotTakeover = false;
       player.disconnectedAt = null;
       if (displayName) {
         player.displayName = displayName;
@@ -1938,7 +2158,18 @@ export class RoomManager {
         );
       }
 
-      const snapshot = this.toRoomSnapshot(room);
+      if (wasBotTakeover && room.status === "in_match" && room.activeMatchId) {
+        this.callbacks.onSeatReclaimed?.(
+          room.roomId,
+          room.activeMatchId,
+          playerId,
+          player.displayName
+        );
+        this.scheduleNextBotAction(room);
+        this.scheduleHumanTurnTimer(room);
+      }
+
+      const viewerSnapshot = this.toRoomSnapshot(room, playerId);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, playerId)
         : null;
@@ -1946,11 +2177,11 @@ export class RoomManager {
       if (wasDisconnected) {
         this.callbacks.onPlayerReconnected?.(room.roomId, playerId);
       }
-      this.callbacks.onRoomUpdated?.(snapshot);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
 
       return {
         roomId: room.roomId,
-        room: snapshot,
+        room: viewerSnapshot,
         matchState,
         chatMessages: this.filterChatMessagesForPlayer(room, playerId)
       };
@@ -1973,14 +2204,14 @@ export class RoomManager {
           "Session resumed in another tab"
         );
       }
-      const snapshot = this.toRoomSnapshot(room);
+      const viewerSnapshot = this.toRoomSnapshot(room, playerId);
       const matchState = room.matchState
         ? filterStateForPlayer(room.matchState, playerId)
         : null;
-      this.callbacks.onRoomUpdated?.(snapshot);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
       return {
         roomId: room.roomId,
-        room: snapshot,
+        room: viewerSnapshot,
         matchState,
         chatMessages: this.filterChatMessagesForPlayer(room, playerId)
       };
@@ -2023,6 +2254,7 @@ export class RoomManager {
     return {
       playerId: `bot_${randomUUID().slice(0, 8)}`,
       displayName,
+      username: null,
       seatIndex: room.players.length,
       isHost: false,
       isReady: true,
@@ -2031,6 +2263,7 @@ export class RoomManager {
       socketId: null,
       disconnectTimer: null,
       isBot: true,
+      isBotTakeover: false,
       botDifficulty: difficulty,
       teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
     };
@@ -2086,7 +2319,8 @@ export class RoomManager {
 
     if (lastState !== room.matchState) {
       room.matchState = lastState;
-      const perPlayerStates = this.buildPerPlayerViews(room, lastState);
+      this.swapQueuedSpectatorsIntoBots(room);
+      const perPlayerStates = this.buildPerPlayerViews(room, room.matchState);
       this.callbacks.onMatchStateUpdated?.(
         room.roomId,
         expectedMatchId,
@@ -2119,7 +2353,7 @@ export class RoomManager {
       for (const seat of state.casino.seats) {
         if (!seat.hasConfirmedBuyIn) {
           const internal = room.players.find((p) => p.playerId === seat.playerId);
-          if (internal && !internal.isBot) return internal;
+          if (internal && !internal.isBot && !internal.isBotTakeover) return internal;
         }
       }
       return null;
@@ -2129,24 +2363,33 @@ export class RoomManager {
       for (const seat of state.casino.seats) {
         if (!seat.isEliminated && seat.currentBet === 0) {
           const internal = room.players.find((p) => p.playerId === seat.playerId);
-          if (internal && !internal.isBot) return internal;
+          if (internal && !internal.isBot && !internal.isBotTakeover) return internal;
         }
       }
       return null;
     }
 
     if (state.phase === "hand_settlement" && state.casino) {
-      // Skip human shot-clock during Texas Hold'em automatic post-hand advance.
+      // During Texas Hold'em auto-advance, ONLY surface a shot-clock for busted humans
+      // holding an open rebuy window (fixes cash-game rebuy-window AFK freeze!).
       if (
         state.casino.mode === "betting_showdown" &&
         this.pokerAutoNextHandMs > 0
       ) {
+        for (const seat of state.casino.seats) {
+          if (seat.hasCashedOut || seat.chips > 0) continue;
+          const internal = room.players.find((p) => p.playerId === seat.playerId);
+          if (!internal || internal.isBot || internal.isBotTakeover) continue;
+          if (computePokerBuyInBounds(state, seat.playerId).canRebuy) {
+            return internal;
+          }
+        }
         return null;
       }
       for (const seat of state.casino.seats) {
         if (!seat.isEliminated && !seat.hasConfirmedNextHand) {
           const internal = room.players.find((p) => p.playerId === seat.playerId);
-          if (internal && !internal.isBot) return internal;
+          if (internal && !internal.isBot && !internal.isBotTakeover) return internal;
         }
       }
       return null;
@@ -2156,17 +2399,17 @@ export class RoomManager {
       const active = state.players[state.currentTurnIndex];
       if (!active) return null;
       const internal = room.players.find((p) => p.playerId === active.playerId);
-      return internal && !internal.isBot ? internal : null;
+      return internal && !internal.isBot && !internal.isBotTakeover ? internal : null;
     }
 
     if (state.phase === "card_exchange") {
       for (const ex of state.pendingExchanges) {
         if (ex.step === "low_gives_highest") {
           const low = room.players.find((p) => p.playerId === ex.lowPlayerId);
-          if (low && !low.isBot) return low;
+          if (low && !low.isBot && !low.isBotTakeover) return low;
         } else if (ex.step === "high_returns_any") {
           const high = room.players.find((p) => p.playerId === ex.highPlayerId);
-          if (high && !high.isBot) return high;
+          if (high && !high.isBot && !high.isBotTakeover) return high;
         }
       }
     }
@@ -2364,7 +2607,7 @@ export class RoomManager {
     }
 
     const actor = room.players.find((p) => p.playerId === playerId);
-    if (!actor || actor.isBot) return;
+    if (!actor || actor.isBot || actor.isBotTakeover) return;
 
     // For simultaneous phases (buy_in / betting / hand_settlement), auto-act all pending humans
     // on the same shared deadline instead of stacking sequential N * duration waits.
@@ -2387,7 +2630,7 @@ export class RoomManager {
             if (!isPending) return false;
           }
           const internal = room.players.find((p) => p.playerId === s.playerId);
-          return Boolean(internal && !internal.isBot);
+          return Boolean(internal && !internal.isBot && !internal.isBotTakeover);
         })
         .map((s) => s.playerId);
 
@@ -2445,7 +2688,7 @@ export class RoomManager {
       for (const seat of state.casino.seats) {
         if (!seat.hasConfirmedBuyIn) {
           const internal = room.players.find((p) => p.playerId === seat.playerId);
-          if (internal?.isBot) return internal;
+          if (internal && (internal.isBot || internal.isBotTakeover)) return internal;
         }
       }
       return null;
@@ -2455,7 +2698,7 @@ export class RoomManager {
       for (const seat of state.casino.seats) {
         if (!seat.isEliminated && seat.currentBet === 0) {
           const internal = room.players.find((p) => p.playerId === seat.playerId);
-          if (internal?.isBot) return internal;
+          if (internal && (internal.isBot || internal.isBotTakeover)) return internal;
         }
       }
       return null;
@@ -2464,7 +2707,7 @@ export class RoomManager {
     if (state.phase === "hand_settlement" && state.casino) {
       for (const seat of state.casino.seats) {
         const internal = room.players.find((p) => p.playerId === seat.playerId);
-        if (!internal?.isBot || seat.hasCashedOut) continue;
+        if (!internal || (!internal.isBot && !internal.isBotTakeover) || seat.hasCashedOut) continue;
 
         if (
           state.definition.playRules.mode === "betting_showdown" &&
@@ -2493,17 +2736,17 @@ export class RoomManager {
       const active = state.players[state.currentTurnIndex];
       if (!active) return null;
       const internal = room.players.find((p) => p.playerId === active.playerId);
-      return internal?.isBot ? internal : null;
+      return internal && (internal.isBot || internal.isBotTakeover) ? internal : null;
     }
 
     if (state.phase === "card_exchange") {
       for (const ex of state.pendingExchanges) {
         if (ex.step === "low_gives_highest") {
           const low = room.players.find((p) => p.playerId === ex.lowPlayerId);
-          if (low?.isBot) return low;
+          if (low && (low.isBot || low.isBotTakeover)) return low;
         } else if (ex.step === "high_returns_any") {
           const high = room.players.find((p) => p.playerId === ex.highPlayerId);
-          if (high?.isBot) return high;
+          if (high && (high.isBot || high.isBotTakeover)) return high;
         }
       }
     }
@@ -2511,11 +2754,30 @@ export class RoomManager {
     return null;
   }
 
-  private computeBotTurnDelayMs(room: InternalRoom): number {
+  private computeBotTurnDelayMs(
+    room: InternalRoom,
+    intent?: PlayerIntent | null
+  ): number {
     const base = this.botTurnDelayMs;
     // Preserve fast, jitter-free timing for automated test suites.
     if (base < 100) {
       return base;
+    }
+
+    // Keep trivial actions (pass, fold, check, stand, next_hand) crisp & snappy
+    // so watching 3 bots pass on a Red Joker never drags.
+    if (intent) {
+      const isTrivial =
+        intent.type === "pass" ||
+        intent.type === "next_hand" ||
+        (intent.type === "poker_action" &&
+          (intent.action === "fold" || intent.action === "check")) ||
+        (intent.type === "blackjack_action" && intent.action === "stand");
+      if (isTrivial) {
+        const min = Math.round(base * 0.34);
+        const max = Math.max(min, Math.round(base * 0.48));
+        return randomInt(min, max + 1);
+      }
     }
 
     const phase = room.matchState?.phase;
@@ -2526,17 +2788,15 @@ export class RoomManager {
       phase === "card_exchange";
 
     if (isPrepPhase) {
-      const min = Math.round(base * 0.55);
-      const max = Math.max(min, Math.round(base * 0.85));
+      const min = Math.round(base * 0.5);
+      const max = Math.max(min, Math.round(base * 0.78));
       return randomInt(min, max + 1);
     }
 
-    const min = Math.round(base * 0.9);
-    const max = Math.max(min, Math.round(base * 1.45));
+    const min = Math.round(base * 0.88);
+    const max = Math.max(min, Math.round(base * 1.38));
     const jittered = randomInt(min, max + 1);
-    // Give human players a touch more breathing room immediately after acting
-    // or at the start of a fresh round/street before the first bot responds.
-    const breathingRoom = room.consecutiveBotActions === 0 ? 350 : 0;
+    const breathingRoom = room.consecutiveBotActions === 0 ? 320 : 0;
     return jittered + breathingRoom;
   }
 
@@ -2551,7 +2811,10 @@ export class RoomManager {
 
     const matchId = room.activeMatchId;
     const difficulty = botActor.botDifficulty ?? "standard";
-    const delayMs = this.computeBotTurnDelayMs(room);
+    const previewIntent = chooseBotIntent(room.matchState, botActor.playerId, {
+      difficulty
+    });
+    const delayMs = this.computeBotTurnDelayMs(room, previewIntent);
     room.botTurnTimer = setTimeout(() => {
       this.executeScheduledBotAction(
         room.roomId,
@@ -2661,6 +2924,35 @@ export class RoomManager {
     player.disconnectTimer = null;
 
     if (room.status === "in_match" && room.activeMatchId) {
+      const otherActiveHumans = room.players.filter(
+        (p) => p.playerId !== playerId && !p.isBot && !p.isBotTakeover
+      );
+
+      if (otherActiveHumans.length > 0) {
+        // Seamless Bot Takeover: keep the match alive and retain playerRoomIndex
+        // so the disconnected player can reclaim their seat if they return before match end.
+        player.isBotTakeover = true;
+        player.botDifficulty = "standard";
+        if (room.hostPlayerId === playerId) {
+          const nextHost =
+            otherActiveHumans.find((p) => p.isConnected) ?? otherActiveHumans[0]!;
+          for (const p of room.players) {
+            p.isHost = p.playerId === nextHost.playerId;
+          }
+          room.hostPlayerId = nextHost.playerId;
+        }
+        this.callbacks.onSeatBotTakeover?.(
+          room.roomId,
+          room.activeMatchId,
+          playerId,
+          player.displayName
+        );
+        this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+        this.scheduleNextBotAction(room);
+        this.scheduleHumanTurnTimer(room);
+        return;
+      }
+
       const matchId = room.activeMatchId;
       const recipients = [
         ...room.players
@@ -2684,7 +2976,7 @@ export class RoomManager {
         );
       }
 
-      if (room.players.some((p) => !p.isBot)) {
+      if (room.players.some((p) => !p.isBot && !p.isBotTakeover)) {
         this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
         if (room.visibility === "public") {
           this.callbacks.onPublicLobbiesChanged?.();
@@ -2890,25 +3182,158 @@ export class RoomManager {
     });
   }
 
+  private shouldSwapQueuedSpectators(
+    prevPhase: MatchState["phase"],
+    nextState: MatchState,
+    events: readonly EngineEvent[]
+  ): boolean {
+    if (events.some((ev) => ev.type === "round_started")) return true;
+    if (
+      prevPhase === "hand_settlement" &&
+      (nextState.phase === "betting" || nextState.phase === "buy_in")
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private swapQueuedSpectatorsIntoBots(room: InternalRoom): void {
+    if (!room.matchState || !room.activeMatchId) return;
+    const queued = room.spectators.filter(
+      (s) => s.queuedForSeat && s.isConnected
+    );
+    if (queued.length === 0) return;
+
+    let swappedAny = false;
+    for (const spec of queued) {
+      const botIndex = room.players.findIndex((p) => p.isBot);
+      if (botIndex === -1) break;
+      const bot = room.players[botIndex]!;
+
+      room.matchState = replaceSeatPlayerInMatch(room.matchState, bot.playerId, {
+        playerId: spec.playerId,
+        displayName: spec.displayName
+      });
+
+      const specIdx = room.spectators.findIndex(
+        (s) => s.playerId === spec.playerId
+      );
+      if (specIdx >= 0) {
+        room.spectators.splice(specIdx, 1);
+      }
+      this.clearSpectatorTimer(spec);
+
+      room.players[botIndex] = {
+        playerId: spec.playerId,
+        displayName: spec.displayName,
+        username: spec.username,
+        seatIndex: bot.seatIndex,
+        isHost: false,
+        isReady: true,
+        isConnected: spec.isConnected,
+        disconnectedAt: null,
+        socketId: spec.socketId,
+        disconnectTimer: null,
+        isBot: false,
+        isBotTakeover: false,
+        botDifficulty: null,
+        teamId: bot.teamId
+      };
+
+      swappedAny = true;
+      this.callbacks.onSeatSwapped?.(
+        room.roomId,
+        room.activeMatchId,
+        bot.displayName,
+        spec.playerId,
+        spec.displayName
+      );
+    }
+
+    if (swappedAny) {
+      this.reindexLobbySeats(room);
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+      if (room.visibility === "public") {
+        this.callbacks.onPublicLobbiesChanged?.();
+      }
+    }
+  }
+
+  private promoteQueuedSpectatorsInLobby(room: InternalRoom): void {
+    const queued = room.spectators.filter(
+      (s) => s.queuedForSeat && s.isConnected
+    );
+    if (queued.length === 0) return;
+
+    for (const spec of queued) {
+      const botIndex = room.players.findIndex((p) => p.isBot);
+      const specIdx = room.spectators.findIndex(
+        (s) => s.playerId === spec.playerId
+      );
+      if (botIndex === -1 && room.players.length >= room.effectiveDefinition.meta.maxPlayers) {
+        spec.queuedForSeat = false;
+        continue;
+      }
+      if (specIdx >= 0) room.spectators.splice(specIdx, 1);
+      this.clearSpectatorTimer(spec);
+
+      const newPlayer: InternalPlayer = {
+        playerId: spec.playerId,
+        displayName: spec.displayName,
+        username: spec.username,
+        seatIndex: botIndex >= 0 ? room.players[botIndex]!.seatIndex : room.players.length,
+        isHost: false,
+        isReady: false,
+        isConnected: spec.isConnected,
+        disconnectedAt: null,
+        socketId: spec.socketId,
+        disconnectTimer: null,
+        isBot: false,
+        isBotTakeover: false,
+        botDifficulty: null,
+        teamId:
+          botIndex >= 0
+            ? room.players[botIndex]!.teamId
+            : room.teamsEnabled
+              ? this.pickLeastPopulatedTeam(room)
+              : null
+      };
+
+      if (botIndex >= 0) {
+        room.players[botIndex] = newPlayer;
+      } else {
+        room.players.push(newPlayer);
+      }
+    }
+  }
+
   private buildPerPlayerViews(
     room: InternalRoom,
     state: MatchState
   ): PerPlayerViewEntry[] {
     const playerViews: PerPlayerViewEntry[] = room.players
-      .filter((p) => !p.isBot)
+      .filter((p) => !p.isBot && !p.isBotTakeover)
       .map((p) => ({
         playerId: p.playerId,
         socketId: p.socketId,
         state: filterStateForPlayer(state, p.playerId)
       }));
 
-    const spectatorViews: PerPlayerViewEntry[] = room.spectators
-      .filter((s) => s.socketId !== null)
-      .map((s) => ({
-        playerId: s.playerId,
-        socketId: s.socketId,
-        state: filterStateForPlayer(state, s.playerId)
-      }));
+    // Cache ONE shared redacted spectator view per tick instead of cloning/filtering per viewer.
+    const connectedSpectators = room.spectators.filter((s) => s.socketId !== null);
+    if (connectedSpectators.length === 0) {
+      return playerViews;
+    }
+
+    const baseSpectatorState = filterStateForPlayer(state, "__spectator__");
+    const spectatorViews: PerPlayerViewEntry[] = connectedSpectators.map((s) => ({
+      playerId: s.playerId,
+      socketId: s.socketId,
+      state: {
+        ...baseSpectatorState,
+        viewerPlayerId: s.playerId
+      }
+    }));
 
     return [...playerViews, ...spectatorViews];
   }
@@ -2922,12 +3347,14 @@ export class RoomManager {
     const players: LobbyPlayer[] = room.players.map((p) => ({
       playerId: p.playerId,
       displayName: p.displayName,
+      username: p.username,
       seatIndex: p.seatIndex,
       isHost: p.isHost,
       isReady: p.isReady,
       isConnected: p.isConnected,
       disconnectedAt: p.disconnectedAt,
       isBot: p.isBot,
+      isBotTakeover: p.isBotTakeover,
       botDifficulty: p.botDifficulty,
       teamId: p.teamId
     }));
@@ -2935,8 +3362,10 @@ export class RoomManager {
     const spectators: Spectator[] = room.spectators.map((s) => ({
       playerId: s.playerId,
       displayName: s.displayName,
+      username: s.username,
       isConnected: s.isConnected,
-      joinedAt: s.joinedAt
+      joinedAt: s.joinedAt,
+      queuedForSeat: s.queuedForSeat
     }));
 
     const pendingJoinRequests: PendingJoinRequest[] = isHostViewer
@@ -2951,11 +3380,17 @@ export class RoomManager {
     const exposedInviteCode =
       room.visibility === "private" && !isHostViewer ? "" : room.inviteCode;
 
+    const sessionWins: Record<string, number> = {};
+    for (const [k, v] of room.sessionWins.entries()) {
+      sessionWins[k] = v;
+    }
+
     return {
       roomId: room.roomId,
       inviteCode: exposedInviteCode,
       name: room.name,
       visibility: room.visibility,
+      requiresApproval: room.requiresApproval,
       status: room.status,
       hostPlayerId: room.hostPlayerId,
       presetId: room.presetId,
@@ -2978,9 +3413,42 @@ export class RoomManager {
       activeTurnDeadline: room.activeTurnDeadline,
       activeMatchId: room.activeMatchId,
       lastMatchResult: room.lastMatchResult,
+      sessionWins,
+      rematchReadyPlayerIds: Array.from(room.rematchReadyPlayerIds),
       createdAt: room.createdAt
     };
   }
+}
+
+function buildLobbySummaryTags(room: InternalRoom): string[] {
+  const tags: string[] = [];
+  const def = room.effectiveDefinition;
+  const rules = def.playRules;
+  if (rules.mode === "betting_showdown") {
+    if (rules.format === "tournament") {
+      tags.push("Tournament");
+    } else {
+      tags.push(`Cash ${rules.smallBlind}/${rules.bigBlind}`);
+    }
+    tags.push(`${rules.startingChips.toLocaleString()} chips`);
+  } else if (rules.mode === "blackjack_table") {
+    tags.push(`Min ${rules.minBet}`);
+    tags.push(`${rules.startingChips.toLocaleString()} chips`);
+    if (def.roundRules.sessionEndMode === "unlimited") {
+      tags.push("Unlimited");
+    }
+  } else {
+    if (def.roundRules.totalRounds > 1) {
+      tags.push(`${def.roundRules.totalRounds} Rounds`);
+    }
+    if (
+      rules.mode === "climb_combo" &&
+      rules.combos.some((c) => c.overrideTier > 0)
+    ) {
+      tags.push("Bombs");
+    }
+  }
+  return tags.slice(0, 3);
 }
 
 function toEngineIntent(

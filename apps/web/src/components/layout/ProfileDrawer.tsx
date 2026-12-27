@@ -1,6 +1,5 @@
 import {
   Check,
-  Coins,
   Copy,
   Crown,
   KeyRound,
@@ -147,12 +146,6 @@ export function ProfileDrawer() {
                       )}
                     </span>
                   </div>
-                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
-                    <Coins className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-                    <span>
-                      {(profile?.virtualBankroll ?? 1000).toLocaleString()} virtual chips
-                    </span>
-                  </p>
                 </div>
               </div>
               <button

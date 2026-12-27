@@ -18,7 +18,7 @@ import {
   Users
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { buildPresetShareUrl } from "../lib/storage.js";
+import { shareUrlOrCopy, buildPresetShareUrl } from "../lib/storage.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 type SourceFilter = "all" | "builtin" | "custom" | "favorites";
@@ -57,6 +57,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
   const openBuilderClone = useAppStore((s) => s.openBuilderClone);
   const openBuilderEdit = useAppStore((s) => s.openBuilderEdit);
   const deleteCustomPreset = useAppStore((s) => s.deleteCustomPreset);
+  const openPlayerProfile = useAppStore((s) => s.openPlayerProfile);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const presets = props.presetsOverride ?? storePresets;
@@ -170,13 +171,24 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
       kind === "code"
         ? preset.shareCode
         : buildPresetShareUrl(preset.shareCode);
-    try {
-      await navigator.clipboard.writeText(text);
+    const outcome =
+      kind === "link"
+        ? await shareUrlOrCopy(text, `${preset.name} on Talo`, preset.description)
+        : await navigator.clipboard
+            .writeText(text)
+            .then(() => "copied" as const)
+            .catch(() => "failed" as const);
+    if (outcome !== "failed") {
       setCopiedId(`${preset.id}:${kind}`);
       pushToast({
         tone: "success",
-        title: kind === "code" ? "Share code copied" : "Share link copied",
-        message: text
+        title:
+          outcome === "shared"
+            ? "Preset link shared"
+            : kind === "code"
+              ? "Share code copied"
+              : "Share link copied",
+        message: outcome === "shared" ? "Sent via your device share sheet." : text
       });
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -185,7 +197,7 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
         copyTimerRef.current = null;
         setCopiedId(null);
       }, 2000);
-    } catch {
+    } else {
       pushToast({
         tone: "info",
         title: "Copy manually",
@@ -415,9 +427,21 @@ export function PresetLibraryView(props: PresetLibraryViewProps = {}) {
                         {preset.authorDisplayName ? (
                           <>
                             By{" "}
-                            <span className="font-semibold text-[var(--text-primary)]">
-                              {preset.authorDisplayName}
-                            </span>
+                            {preset.authorUsername ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openPlayerProfile(preset.authorUsername!)
+                                }
+                                className="font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-primary)] hover:underline"
+                              >
+                                {preset.authorDisplayName}
+                              </button>
+                            ) : (
+                              <span className="font-semibold text-[var(--text-primary)]">
+                                {preset.authorDisplayName}
+                              </span>
+                            )}
                           </>
                         ) : (
                           "Community Preset"

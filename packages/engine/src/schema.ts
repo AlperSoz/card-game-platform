@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+export const CardEffectTypeSchema = z.enum([
+  "wild",
+  "choose_suit",
+  "clear_pile",
+  "skip_next",
+  "reverse_direction",
+  "force_draw",
+  "burn_on_four_of_rank"
+]);
+export type CardEffectType = z.infer<typeof CardEffectTypeSchema>;
+
 export const CardEffectSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("wild") }),
   z.object({
@@ -329,6 +340,7 @@ export const HouseRulePatchSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("strip_effects_by_tag"),
     tag: z.string().min(1),
+    effectType: CardEffectTypeSchema.optional(),
     whenValue: HouseRuleValueSchema.optional()
   })
 ]);
@@ -361,6 +373,7 @@ export const HouseRuleDefinitionSchema = z.object({
     .optional(),
   min: z.number().optional(),
   max: z.number().optional(),
+  step: z.number().positive().optional(),
   applyWhen: HouseRuleValueSchema.optional(),
   visibleWhen: HouseRuleVisibleWhenSchema.optional(),
   patches: HouseRulePatchSchema.array().max(30)

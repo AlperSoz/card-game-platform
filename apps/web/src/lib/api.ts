@@ -464,26 +464,63 @@ export async function deletePresetApi(
   );
 }
 
-export async function listLobbiesApi(): Promise<PublicLobbySummary[]> {
+export async function getPulseApi(): Promise<{
+  activeHumanPlayers: number;
+  openPublicRooms: number;
+}> {
+  return fetchJson("/api/pulse", (raw) => {
+    const obj = (raw ?? {}) as {
+      activeHumanPlayers?: unknown;
+      openPublicRooms?: unknown;
+    };
+    return {
+      activeHumanPlayers:
+        typeof obj.activeHumanPlayers === "number" ? obj.activeHumanPlayers : 0,
+      openPublicRooms:
+        typeof obj.openPublicRooms === "number" ? obj.openPublicRooms : 0
+    };
+  });
+}
+
+export async function listLobbiesWithPulseApi(): Promise<{
+  lobbies: PublicLobbySummary[];
+  activeHumanPlayers: number;
+}> {
   const res = await fetchJson("/api/lobbies", (raw) =>
     ListLobbiesResponseSchema.parse(raw)
   );
+  return {
+    lobbies: res.lobbies,
+    activeHumanPlayers: res.activeHumanPlayers ?? 0
+  };
+}
+
+export async function listLobbiesApi(): Promise<PublicLobbySummary[]> {
+  const res = await listLobbiesWithPulseApi();
   return res.lobbies;
 }
 
 export async function listMatchResultsApi(options?: {
   presetId?: string | undefined;
   limit?: number | undefined;
+  scope?: "all" | "mine" | undefined;
+  token?: string | null | undefined;
 }): Promise<MatchResultRecord[]> {
   const params = new URLSearchParams();
   if (options?.presetId && options.presetId !== "all") {
     params.set("presetId", options.presetId);
   }
+  if (options?.scope === "mine") {
+    params.set("scope", "mine");
+  }
   params.set("limit", String(options?.limit ?? 100));
   const query = params.toString();
   const res = await fetchJson(
     `/api/matches/results${query ? `?${query}` : ""}`,
-    (raw) => ListMatchResultsResponseSchema.parse(raw)
+    (raw) => ListMatchResultsResponseSchema.parse(raw),
+    options?.token
+      ? { method: "GET", headers: buildHeaders(options.token, false) }
+      : undefined
   );
   return res.results;
 }

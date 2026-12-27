@@ -472,9 +472,14 @@ function chooseClimbComboIntent(
         const comboA = a.combo!;
         const comboB = b.combo!;
         if (difficulty === "standard") {
+          const aHasClear = a.cards.some((c) => cardHasEffect(c, "clear_pile"));
+          const bHasClear = b.cards.some((c) => cardHasEffect(c, "clear_pile"));
+          // Preserve clear_pile cards (e.g. 2s in President) when leading early
+          const clearPenaltyA = aHasClear && hand.length > 3 ? 12 : 0;
+          const clearPenaltyB = bHasClear && hand.length > 3 ? 12 : 0;
           // Prefer shedding multi-card non-bomb combos when their top rank is low/moderate
-          const scoreA = comboA.compareValue - (a.cards.length - 1) * 3;
-          const scoreB = comboB.compareValue - (b.cards.length - 1) * 3;
+          const scoreA = comboA.compareValue - (a.cards.length - 1) * 3 + clearPenaltyA;
+          const scoreB = comboB.compareValue - (b.cards.length - 1) * 3 + clearPenaltyB;
           if (scoreA !== scoreB) return scoreA - scoreB;
         }
         if (comboA.compareValue !== comboB.compareValue) {
@@ -494,15 +499,76 @@ function chooseClimbComboIntent(
       for (const card of hand) {
         rankCounts.set(card.rank, (rankCounts.get(card.rank) ?? 0) + 1);
       }
+
+      // Check top-of-pile burn_on_four_of_rank run length for President-style games
+      let pileTopRank: string | null = null;
+      let pileTopRun = 0;
+      if (state.playPile.length > 0) {
+        const topCard = state.playPile[state.playPile.length - 1]!;
+        if (cardHasEffect(topCard, "burn_on_four_of_rank")) {
+          pileTopRank = topCard.rank;
+          for (let i = state.playPile.length - 1; i >= 0; i--) {
+            if (state.playPile[i]!.rank === pileTopRank) pileTopRun += 1;
+            else break;
+          }
+        }
+      }
+
+      // Identify ranks that participate in a potential straight so standard bots avoid breaking straights
+      const straightProtectedRanks = new Set<string>();
+      if (difficulty === "standard" && playRules.straightRules) {
+        const seq = playRules.straightRules.sequenceOrder;
+        const minLen = Math.max(3, playRules.straightRules.minLength);
+        const handRanks = new Set(hand.map((c) => c.rank));
+        for (let start = 0; start <= seq.length - minLen; start++) {
+          let ok = true;
+          for (let off = 0; off < minLen; off++) {
+            if (!handRanks.has(seq[start + off]!)) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            for (let off = 0; off < minLen; off++) {
+              straightProtectedRanks.add(seq[start + off]!);
+            }
+          }
+        }
+      }
+
       const breakPenalty = (play: CandidatePlay): number => {
         if (difficulty !== "standard") return 0;
-        if (play.combo?.kind !== "single") return 0;
-        const count = rankCounts.get(play.cards[0]!.rank) ?? 1;
-        if (count >= 4) return 20;
-        if (count === 3) return 8;
-        if (count === 2) return 4;
-        return 0;
+        let penalty = 0;
+        const isSingle = play.combo?.kind === "single";
+        const firstCard = play.cards[0]!;
+        if (isSingle) {
+          const count = rankCounts.get(firstCard.rank) ?? 1;
+          if (count >= 4) penalty += 20;
+          else if (count === 3) penalty += 8;
+          else if (count === 2) penalty += 4;
+          if (straightProtectedRanks.has(firstCard.rank)) penalty += 6;
+        }
+        // Hold clear_pile cards (like 2s) against low leads unless finishing soon
+        const hasClear = play.cards.some((c) => cardHasEffect(c, "clear_pile"));
+        if (
+          hasClear &&
+          currentCombo.compareValue < 13 &&
+          hand.length > 3 &&
+          minOpponentHand > 2
+        ) {
+          penalty += 14;
+        }
+        // Big bonus for completing a 4-of-a-rank pile burn
+        if (
+          pileTopRank !== null &&
+          play.cards.every((c) => c.rank === pileTopRank) &&
+          pileTopRun + play.cards.length >= 4
+        ) {
+          penalty -= 25;
+        }
+        return penalty;
       };
+
       const sorted = [...sameTier].sort((a, b) => {
         const comboA = a.combo!;
         const comboB = b.combo!;
@@ -514,7 +580,20 @@ function chooseClimbComboIntent(
         if (scoreA !== scoreB) return scoreA - scoreB;
         return comboA.compareValue - comboB.compareValue;
       });
-      return sorted[0]!.intent;
+
+      const best = sorted[0]!;
+      // In President-style games, consider passing rather than wasting a 2 on a tiny lead
+      if (
+        difficulty === "standard" &&
+        canPass &&
+        best.cards.some((c) => cardHasEffect(c, "clear_pile")) &&
+        currentCombo.compareValue <= 10 &&
+        hand.length > 4 &&
+        minOpponentHand > 2
+      ) {
+        return passIntent;
+      }
+      return best.intent;
     }
 
     const bombs = validPlays.filter(
@@ -524,7 +603,9 @@ function chooseClimbComboIntent(
       bombs.length > 0 &&
       (!canPass ||
         (difficulty === "standard"
-          ? hand.length <= 6 || minOpponentHand <= 3
+          ? hand.length <= 6 ||
+            minOpponentHand <= 4 ||
+            currentCombo.compareValue >= 14
           : hand.length <= 4 || minOpponentHand <= 4));
 
     if (shouldBomb) {
@@ -798,6 +879,75 @@ function chooseBlackjackBotIntent(
   return tryAction("hit");
 }
 
+function deterministicUnitRoll(key: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return ((hash >>> 0) % 10000) / 10000;
+}
+
+function getPokerBotProfile(botPlayerId: string): {
+  aggression: number;
+  bluffRate: number;
+  looseness: number;
+} {
+  const bucket = Math.floor(deterministicUnitRoll(`profile:${botPlayerId}`) * 3);
+  if (bucket === 0) {
+    // Tight-aggressive
+    return { aggression: 0.04, bluffRate: 0.08, looseness: -0.04 };
+  }
+  if (bucket === 2) {
+    // Bold / loose-aggressive
+    return { aggression: -0.04, bluffRate: 0.18, looseness: 0.05 };
+  }
+  // Balanced
+  return { aggression: 0, bluffRate: 0.13, looseness: 0 };
+}
+
+function computeDrawEquityBonus(cards: readonly CardInstance[]): number {
+  if (cards.length < 5 || cards.length >= 7) return 0;
+  let bonus = 0;
+
+  // Flush draw (4 of the same suit)
+  const suitCounts = new Map<string, number>();
+  for (const c of cards) {
+    if (c.suit) {
+      suitCounts.set(c.suit, (suitCounts.get(c.suit) ?? 0) + 1);
+    }
+  }
+  for (const count of suitCounts.values()) {
+    if (count === 4) {
+      bonus += 0.12;
+      break;
+    }
+  }
+
+  // Open-ended straight draw (4 distinct consecutive ranks)
+  const rankSet = new Set<number>();
+  for (const c of cards) {
+    const rv = getPokerRankValue(c);
+    rankSet.add(rv);
+    if (rv === 14) rankSet.add(1);
+  }
+  const sortedRanks = Array.from(rankSet).sort((a, b) => a - b);
+  let run = 1;
+  for (let i = 1; i < sortedRanks.length; i++) {
+    if (sortedRanks[i] === sortedRanks[i - 1]! + 1) {
+      run += 1;
+      if (run >= 4) {
+        bonus += 0.09;
+        break;
+      }
+    } else {
+      run = 1;
+    }
+  }
+
+  return Math.min(0.18, bonus);
+}
+
 function estimatePokerStrength(
   holeCards: readonly CardInstance[],
   communityCards: readonly CardInstance[]
@@ -808,47 +958,60 @@ function estimatePokerStrength(
     const ev = evaluateBestPokerHand(all);
     const topRank = ev.tiebreakers[0] ?? 2;
     const rankBonus = (topRank - 2) / 12; // 0..1
-    // Calibrated so One Pair (0.40-0.58) reliably calls standard bets,
-    // Two Pair (0.65-0.74) bets/calls, Trips (0.76-0.83) value-bets/raises,
-    // and Straights+ (0.85-1.0) play strongly.
+    const drawBonus = computeDrawEquityBonus(all);
+    let base = 0.14;
     switch (ev.category) {
       case 0:
-        return 0.14 + rankBonus * 0.14;
+        base = 0.14 + rankBonus * 0.14;
+        break;
       case 1:
-        return 0.4 + rankBonus * 0.18;
+        base = 0.42 + rankBonus * 0.2;
+        break;
       case 2:
-        return 0.65 + rankBonus * 0.09;
+        base = 0.68 + rankBonus * 0.09;
+        break;
       case 3:
-        return 0.76 + rankBonus * 0.07;
+        base = 0.78 + rankBonus * 0.07;
+        break;
       case 4:
-        return 0.85 + rankBonus * 0.05;
+        base = 0.86 + rankBonus * 0.05;
+        break;
       case 5:
-        return 0.9 + rankBonus * 0.04;
+        base = 0.91 + rankBonus * 0.04;
+        break;
       case 6:
-        return 0.95 + rankBonus * 0.02;
+        base = 0.95 + rankBonus * 0.02;
+        break;
       default:
         return Math.min(1, 0.98 + ev.category * 0.002);
     }
+    return Math.min(0.99, base + drawBonus);
   }
 
-  // Pre-flop heuristic
-  const r0 = getPokerRankValue(holeCards[0]!);
-  const r1 = getPokerRankValue(holeCards[1]!);
-  const hi = Math.max(r0, r1);
-  const lo = Math.min(r0, r1);
-  const isPair = r0 === r1;
-  const isSuited =
-    holeCards[0]!.suit !== null && holeCards[0]!.suit === holeCards[1]!.suit;
-  const gap = hi - lo;
+  // Pre-flop heuristic across all hole-card pairs (supports 2+ hole-card variants)
+  let best = 0.08;
+  for (let i = 0; i < holeCards.length; i++) {
+    for (let j = i + 1; j < holeCards.length; j++) {
+      const a = holeCards[i]!;
+      const b = holeCards[j]!;
+      const r0 = getPokerRankValue(a);
+      const r1 = getPokerRankValue(b);
+      const hi = Math.max(r0, r1);
+      const lo = Math.min(r0, r1);
+      const isPair = r0 === r1;
+      const isSuited = a.suit !== null && a.suit === b.suit;
+      const gap = hi - lo;
 
-  if (isPair) {
-    return 0.55 + (hi / 14) * 0.42;
+      let score = isPair
+        ? 0.56 + (hi / 14) * 0.4
+        : ((hi + lo) / 28) * 0.58 +
+          (isSuited ? 0.08 : 0) +
+          (gap <= 2 ? 0.06 : 0) +
+          (hi === 14 && lo >= 10 ? 0.14 : 0);
+      if (score > best) best = score;
+    }
   }
-  let score = (hi + lo) / 28 * 0.58;
-  if (isSuited) score += 0.08;
-  if (gap <= 2) score += 0.06;
-  if (hi === 14 && lo >= 10) score += 0.14;
-  return Math.min(0.95, Math.max(0.08, score));
+  return Math.min(0.95, Math.max(0.08, best));
 }
 
 function choosePokerBotIntent(
@@ -875,6 +1038,11 @@ function choosePokerBotIntent(
   const minRaiseTarget =
     poker.currentBetToMatch + Math.max(activeBigBlind, poker.minRaiseDelta);
   const maxTotalBet = seat.currentBet + seat.chips;
+  const profile = getPokerBotProfile(botPlayerId);
+  const roll = deterministicUnitRoll(
+    `${state.matchId}:${state.roundNumber}:${state.turnNumber}:${poker.streetIndex}:${botPlayerId}`
+  );
+  const sizingFactor = 0.45 + roll * 0.3; // 0.45x .. 0.75x pot
 
   const tryPoker = (
     action: "fold" | "check" | "call" | "bet" | "raise" | "all_in",
@@ -888,22 +1056,36 @@ function choosePokerBotIntent(
   };
 
   if (difficulty === "standard") {
+    const betThreshold = 0.46 + profile.aggression;
+    const isPostFlop = poker.communityCards.length >= 3;
+    const isAggressorOrOpening =
+      poker.lastAggressorPlayerId === botPlayerId ||
+      poker.lastAggressorPlayerId === null;
+    const shouldBluffBet =
+      isPostFlop &&
+      poker.communityCards.length <= 4 &&
+      isAggressorOrOpening &&
+      roll < profile.bluffRate;
+
     if (toCall === 0) {
-      if (strength >= 0.70) {
+      // Value bet strong One Pair+, or pot-aware c-bet/bluff when checked to
+      if (strength >= betThreshold || shouldBluffBet) {
         if (poker.currentBetToMatch > 0) {
-          if (maxTotalBet >= minRaiseTarget) {
+          if (maxTotalBet >= minRaiseTarget && strength >= 0.62 + profile.aggression) {
+            const potRaise = Math.round(poker.potTotal * sizingFactor);
             const target = Math.min(
               maxTotalBet,
-              Math.max(minRaiseTarget, poker.currentBetToMatch + activeBigBlind * 2)
+              Math.max(minRaiseTarget, poker.currentBetToMatch + Math.max(activeBigBlind * 2, potRaise))
             );
             const raise = tryPoker("raise", target);
             if (raise) return raise;
           }
         } else {
-          const size = Math.min(
-            maxTotalBet,
-            Math.max(activeBigBlind, Math.round(poker.potTotal * 0.65))
-          );
+          const rawSize =
+            poker.potTotal > 0
+              ? Math.round(poker.potTotal * sizingFactor)
+              : activeBigBlind * 2;
+          const size = Math.min(maxTotalBet, Math.max(activeBigBlind, rawSize));
           const bet = tryPoker("bet", size);
           if (bet) return bet;
         }
@@ -911,18 +1093,23 @@ function choosePokerBotIntent(
       return tryPoker("check");
     }
 
-    // Facing a bet/raise
-    if (strength >= 0.78 && maxTotalBet >= minRaiseTarget) {
+    // Facing a bet/raise: raise strong hands or occasional semi-bluff on draw
+    const raiseThreshold = 0.72 + profile.aggression;
+    if (
+      maxTotalBet >= minRaiseTarget &&
+      (strength >= raiseThreshold || (roll < profile.bluffRate * 0.45 && strength >= 0.34))
+    ) {
+      const potRaise = Math.round((poker.potTotal + toCall) * sizingFactor);
       const target = Math.min(
         maxTotalBet,
-        Math.max(minRaiseTarget, poker.currentBetToMatch + activeBigBlind * 2)
+        Math.max(minRaiseTarget, poker.currentBetToMatch + Math.max(activeBigBlind * 2, potRaise))
       );
       const raise = tryPoker("raise", target);
       if (raise) return raise;
     }
 
-    const callThreshold = Math.max(0.28, potOdds + 0.06);
-    if (strength >= callThreshold || toCall <= activeBigBlind) {
+    const callThreshold = Math.max(0.24, potOdds + 0.05 - profile.looseness);
+    if (strength >= callThreshold || (toCall <= activeBigBlind && strength >= 0.22)) {
       return tryPoker("call") ?? tryPoker("all_in");
     }
 

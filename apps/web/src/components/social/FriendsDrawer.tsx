@@ -27,6 +27,8 @@ export function FriendsDrawer() {
   const removeFriend = useAppStore((s) => s.removeFriend);
   const openPlayerProfile = useAppStore((s) => s.openPlayerProfile);
   const joinRoom = useAppStore((s) => s.joinRoom);
+  const currentRoom = useAppStore((s) => s.room);
+  const inviteFriendToRoom = useAppStore((s) => s.inviteFriendToRoom);
 
   const drawerRef = useRef<HTMLElement>(null);
   const [usernameInput, setUsernameInput] = useState("");
@@ -259,6 +261,17 @@ export function FriendsDrawer() {
                               </button>
 
                               <div className="flex shrink-0 items-center gap-1">
+                                {currentRoom && friend.isOnline && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void inviteFriendToRoom(friend.playerId)
+                                    }
+                                    className="rounded-lg bg-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+                                  >
+                                    Invite
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>

@@ -308,7 +308,7 @@ describe("Phase 14 — Cash & Tournament Poker, Blackjack Freedom, Presets & Hou
       }
       if (label === "president_no_clear") {
         const twoCard = def.deck.cards.find((c) => c.rank === "2")!;
-        expect(twoCard.effects).toEqual([]);
+        expect(twoCard.effects).toEqual([{ type: "burn_on_four_of_rank" }]);
       }
       if (label === "color_rush_no_wild4") {
         expect(def.deck.cards.some((c) => c.id === "wild_draw4")).toBe(false);

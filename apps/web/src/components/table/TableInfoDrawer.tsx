@@ -306,57 +306,159 @@ export function TableInfoDrawer({
                       How to Play
                     </h3>
 
-                    {mode === "climb_combo" && (
-                      <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 p-3.5">
-                        <p className="text-[var(--text-primary)]">
-                          Empty your hand before everyone else by playing higher
-                          matching combinations — or break the trick with a Bomb.
-                        </p>
-                        <ul className="list-disc space-y-1 pl-4">
-                          <li>
-                            Match the combo shape on the table (Single, Pair,
-                            Triple, or Straight) with a higher rank.
-                          </li>
-                          <li>
-                            <strong className="text-[var(--accent-hover)]">
-                              Bombs:
-                            </strong>{" "}
-                            Four of a Kind beats any normal play; a Straight
-                            Flush beats Four of a Kind (longer or higher wins).
-                          </li>
-                          <li>
-                            Passing locks you out until the trick clears and a
-                            new lead starts.
-                          </li>
-                          <li>
-                            Drag-swipe across cards in your hand to select
-                            combos fast.
-                          </li>
-                        </ul>
-                      </div>
-                    )}
+                    {mode === "climb_combo" && definition?.playRules.mode === "climb_combo" && (() => {
+                      const hasBombs = definition.playRules.combos.some(
+                        (c) => c.overrideTier > 0
+                      );
+                      const hasClear = definition.deck.cards.some((c) =>
+                        c.effects.some((e) => e.type === "clear_pile")
+                      );
+                      const hasBurn4 = definition.deck.cards.some((c) =>
+                        c.effects.some((e) => e.type === "burn_on_four_of_rank")
+                      );
+                      const clearRanks = Array.from(
+                        new Set(
+                          definition.deck.cards
+                            .filter((c) =>
+                              c.effects.some((e) => e.type === "clear_pile")
+                            )
+                            .map((c) => c.rank)
+                        )
+                      );
+                      const shapeLabels = Array.from(
+                        new Set(
+                          definition.playRules.combos.map((c) =>
+                            c.kind.replace(/_/g, " ")
+                          )
+                        )
+                      );
+                      return (
+                        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 p-3.5">
+                          <p className="text-[var(--text-primary)]">
+                            Empty your hand before everyone else by playing higher
+                            matching combinations
+                            {hasBombs ? " — or break the trick with a Bomb." : "."}
+                          </p>
+                          <ul className="list-disc space-y-1 pl-4">
+                            <li>
+                              Valid shapes:{" "}
+                              <span className="capitalize text-[var(--text-primary)]">
+                                {shapeLabels.join(", ")}
+                              </span>
+                              .
+                            </li>
+                            {hasBombs && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  Bombs:
+                                </strong>{" "}
+                                Higher-tier combos beat any lower play anytime.
+                              </li>
+                            )}
+                            {hasClear && clearRanks.length > 0 && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  Clear Pile:
+                                </strong>{" "}
+                                Playing {clearRanks.join(", ")} clears the pile
+                                immediately and keeps your lead.
+                              </li>
+                            )}
+                            {hasBurn4 && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  Four-of-a-Rank Burn:
+                                </strong>{" "}
+                                Four matching cards in a row burn the pile and
+                                keep your lead.
+                              </li>
+                            )}
+                            <li>
+                              {definition.playRules.passing.lockoutUntilTrickClear
+                                ? "Passing locks you out until the trick clears and a new lead starts."
+                                : "Passing skips your current turn, but you can jump back in on the next play."}
+                            </li>
+                            <li>
+                              Drag-swipe across cards in your hand (desktop) or
+                              double-click a rank to select combos fast.
+                            </li>
+                          </ul>
+                        </div>
+                      );
+                    })()}
 
-                    {mode === "match_top" && (
-                      <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 p-3.5">
-                        <p className="text-[var(--text-primary)]">
-                          Race to shed your entire hand by matching the top card
-                          on the play pile.
+                    {mode === "match_top" && (() => {
+                      const specialNotes = definition
+                        ? Array.from(
+                            new Set(
+                              definition.deck.cards
+                                .filter((c) => c.effects.length > 0)
+                                .map((c) => {
+                                  const names = c.effects.map((e) => {
+                                    if (e.type === "wild") return "Wild";
+                                    if (e.type === "choose_suit")
+                                      return `Choose ${e.target}`;
+                                    if (e.type === "skip_next") return "Skip";
+                                    if (e.type === "reverse_direction")
+                                      return "Reverse";
+                                    if (e.type === "force_draw")
+                                      return `+${e.count}${e.stackable ? " stack" : ""}`;
+                                    if (e.type === "clear_pile") return "Clear";
+                                    return e.type;
+                                  });
+                                  return `${c.rank}: ${names.join(", ")}`;
+                                })
+                            )
+                          ).slice(0, 6)
+                        : [];
+                      return (
+                        <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 p-3.5">
+                          <p className="text-[var(--text-primary)]">
+                            Race to shed your entire hand by matching the top card
+                            on the play pile.
+                          </p>
+                          <ul className="list-disc space-y-1 pl-4">
+                            <li>
+                              Play a card matching the active color, suit, or
+                              rank — or play a Wild card to declare a new one.
+                            </li>
+                            {specialNotes.length > 0 && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  Action cards:
+                                </strong>{" "}
+                                {specialNotes.join(" · ")}
+                              </li>
+                            )}
+                            <li>
+                              If you draw a card and still cannot play, hit{" "}
+                              <strong className="text-[var(--text-primary)]">
+                                Pass
+                              </strong>{" "}
+                              to end your turn.
+                            </li>
+                          </ul>
+                        </div>
+                      );
+                    })()}
+
+                    {room?.teamsEnabled && (
+                      <div className="space-y-1.5 rounded-xl border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/8 p-3.5">
+                        <p className="font-semibold text-[var(--accent-hover)]">
+                          Team Partnership Mode
                         </p>
                         <ul className="list-disc space-y-1 pl-4">
                           <li>
-                            Play a card matching the active color, suit, or
-                            rank — or play a Wild card to declare a new one.
+                            Teammates sit across from each other and share a
+                            private <strong>Team</strong> chat tab.
                           </li>
                           <li>
-                            Stackable draw penalties (+2 / +4) force the next
-                            player to draw unless countered.
+                            Points combine across teammates — sweeping the top
+                            spots awards a team sweep bonus.
                           </li>
                           <li>
-                            If you draw a card and still cannot play, hit{" "}
-                            <strong className="text-[var(--text-primary)]">
-                              Pass
-                            </strong>{" "}
-                            to end your turn.
+                            When a partner finishes early, trick control can pass
+                            to the remaining teammate.
                           </li>
                         </ul>
                       </div>

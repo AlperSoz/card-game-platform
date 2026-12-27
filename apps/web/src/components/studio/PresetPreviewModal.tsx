@@ -22,7 +22,7 @@ import {
   cardTemplateToPreviewInstance,
   countTotalDeckCards
 } from "../../lib/builder-utils.js";
-import { buildPresetShareUrl } from "../../lib/storage.js";
+import { buildPresetShareUrl, shareUrlOrCopy } from "../../lib/storage.js";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 
@@ -39,6 +39,7 @@ interface PresetPreviewModalProps {
   onClone: (presetId: string) => void;
   onEdit?: (presetId: string) => void;
   onDelete?: (presetId: string) => void;
+  onClickProfile?: (username: string) => void;
   onNotifyCopy?: (label: string, value: string) => void;
 }
 
@@ -111,6 +112,7 @@ export function PresetPreviewModal({
   onClone,
   onEdit,
   onDelete,
+  onClickProfile,
   onNotifyCopy
 }: PresetPreviewModalProps) {
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
@@ -149,12 +151,22 @@ export function PresetPreviewModal({
   );
 
   const handleCopy = async (value: string, kind: "code" | "link") => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const outcome =
+      kind === "link"
+        ? await shareUrlOrCopy(value, `${preset.name} on Talo`, preset.description)
+        : await navigator.clipboard
+            .writeText(value)
+            .then(() => "copied" as const)
+            .catch(() => "failed" as const);
+    if (outcome !== "failed") {
       setCopiedKind(kind);
       onNotifyCopy?.(
-        kind === "code" ? "Share code copied" : "Preset link copied",
-        value
+        outcome === "shared"
+          ? "Preset link shared"
+          : kind === "code"
+            ? "Share code copied"
+            : "Preset link copied",
+        outcome === "shared" ? "Sent via your device share sheet." : value
       );
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -163,7 +175,7 @@ export function PresetPreviewModal({
         copyTimerRef.current = null;
         setCopiedKind(null);
       }, 2000);
-    } catch {
+    } else {
       onNotifyCopy?.("Copy manually", value);
     }
   };
@@ -239,9 +251,19 @@ export function PresetPreviewModal({
               {preset.source === "custom" && preset.authorDisplayName && (
                 <span className="text-[11px] text-[var(--text-muted)]">
                   By{" "}
-                  <strong className="text-[var(--text-primary)]">
-                    {preset.authorDisplayName}
-                  </strong>
+                  {preset.authorUsername && onClickProfile ? (
+                    <button
+                      type="button"
+                      onClick={() => onClickProfile(preset.authorUsername!)}
+                      className="font-bold text-[var(--text-primary)] transition hover:text-[var(--accent-primary)] hover:underline"
+                    >
+                      {preset.authorDisplayName}
+                    </button>
+                  ) : (
+                    <strong className="text-[var(--text-primary)]">
+                      {preset.authorDisplayName}
+                    </strong>
+                  )}
                 </span>
               )}
             </div>

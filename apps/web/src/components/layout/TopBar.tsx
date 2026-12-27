@@ -75,8 +75,16 @@ export function TopBar() {
   const StatusIcon = statusMeta.icon;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-5 lg:px-6">
+    <header
+      className={`sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md ${
+        inMatchView ? "h-11 sm:h-auto" : ""
+      }`}
+    >
+      <div
+        className={`mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-5 lg:px-6 ${
+          inMatchView ? "h-11 sm:h-14" : "h-14"
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <div className="flex shrink-0 items-center gap-2">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] font-['Space_Grotesk'] text-sm font-bold text-[var(--accent-primary)] shadow-sm">

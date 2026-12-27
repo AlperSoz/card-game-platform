@@ -222,11 +222,12 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
     }
   });
 
-  it("aborts match cleanly without recording MatchResult when disconnect grace window expires", async () => {
+  it("transitions disconnected player to Seamless Bot Takeover when grace expires and lets them reclaim seat before match end", async () => {
     server = await createServer({
       dbPath: ":memory:",
       port: 0,
-      disconnectGraceMs: 150
+      disconnectGraceMs: 150,
+      botTurnDelayMs: 5000
     });
     const { url } = await server.listen();
 
@@ -234,7 +235,7 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
     const p2 = await connectGuestClient(url, { displayName: "Besa" }, sockets);
 
     const created = await emitAck(p1.socket, "lobby:create", {
-      name: "Timeout Room",
+      name: "Takeover Room",
       presetId: "murlan",
       visibility: "public",
       houseRuleOverrides: { rounds: 1 }
@@ -249,25 +250,29 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
     await emitAck(p1.socket, "lobby:start_match", { seed: "timeout-seed" });
     await startPromise;
 
-    const abortedPromise = waitForEvent(p1.socket, "match:aborted");
-    const lobbyReturnPromise = waitForEvent(
-      p1.socket,
-      "lobby:state",
-      (evt) => evt.room.status === "lobby" && evt.room.players.length === 1
-    );
-
+    const takeoverPromise = waitForEvent(p1.socket, "match:seat_bot_takeover");
     p2.socket.disconnect();
 
-    const aborted = await abortedPromise;
-    expect(aborted.disconnectedPlayerId).toBe(p2.ready.session.playerId);
+    const takeover = await takeoverPromise;
+    expect(takeover.playerId).toBe(p2.ready.session.playerId);
+    expect(
+      server.roomManager.getRoomSnapshot(created.room.roomId)?.status
+    ).toBe("in_match");
 
-    const returnedLobby = await lobbyReturnPromise;
-    expect(returnedLobby.room.status).toBe("lobby");
-    expect(returnedLobby.room.lastMatchResult).toBeNull();
-
-    // No incomplete MatchResult should be persisted in SQLite
-    const resultsRes = await fetch(`${url}/api/matches/results`);
-    const resultsBody = (await resultsRes.json()) as { results: unknown[] };
-    expect(resultsBody.results).toHaveLength(0);
+    // Reconnecting before match end reclaims the seat seamlessly
+    const reclaimedPromise = waitForEvent(p1.socket, "match:seat_reclaimed");
+    const p2Returned = await connectGuestClient(
+      url,
+      { token: p2.ready.session.token },
+      sockets
+    );
+    const reclaimed = await reclaimedPromise;
+    expect(reclaimed.playerId).toBe(p2.ready.session.playerId);
+    expect(p2Returned.ready.activeRoomId).toBe(created.room.roomId);
+    const meSeat = p2Returned.ready.room?.players.find(
+      (p) => p.playerId === p2.ready.session.playerId
+    );
+    expect(meSeat?.isBotTakeover).toBe(false);
+    expect(meSeat?.isConnected).toBe(true);
   });
 });

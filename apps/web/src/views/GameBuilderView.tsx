@@ -13,6 +13,7 @@ import {
   Save
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import { BasicsTab } from "../components/studio/BasicsTab.js";
 import { DeckDesignerTab } from "../components/studio/DeckDesignerTab.js";
 import { HouseRulesDesignerTab } from "../components/studio/HouseRulesDesignerTab.js";
@@ -79,7 +80,13 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
   const [isPlaytesting, setIsPlaytesting] = useState(false);
   const [savedRecord, setSavedRecord] = useState<PresetRecord | null>(null);
   const [copiedKind, setCopiedKind] = useState<"code" | "link" | null>(null);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const discardDialogRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  useFocusTrap(discardDialogRef, confirmDiscardOpen, () =>
+    setConfirmDiscardOpen(false)
+  );
 
   useEffect(() => {
     setBuilderDirty(isDirty);
@@ -201,13 +208,8 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
           <button
             type="button"
             onClick={() => {
-              if (
-                isDirty &&
-                typeof window !== "undefined" &&
-                !window.confirm(
-                  "You have unsaved changes in Game Builder. Discard them?"
-                )
-              ) {
+              if (isDirty) {
+                setConfirmDiscardOpen(true);
                 return;
               }
               setBuilderDirty(false);
@@ -523,6 +525,53 @@ export function GameBuilderView(props: GameBuilderViewProps = {}) {
           />
         )}
       </div>
+
+      {confirmDiscardOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmDiscardOpen(false);
+          }}
+        >
+          <div
+            ref={discardDialogRef}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="builder-discard-title"
+            className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl"
+          >
+            <h2
+              id="builder-discard-title"
+              className="font-['Space_Grotesk'] text-base font-bold text-[var(--text-primary)]"
+            >
+              Discard unsaved changes?
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+              You have edits in Game Builder that haven't been saved yet. Leaving now will discard them.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardOpen(false)}
+                className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscardOpen(false);
+                  setBuilderDirty(false);
+                  onClose();
+                }}
+                className="rounded-xl bg-[var(--status-danger)] px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
+              >
+                Discard & Exit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

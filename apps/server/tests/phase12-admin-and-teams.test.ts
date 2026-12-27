@@ -263,6 +263,12 @@ describe("Phase 12 — Admin governance, account hygiene, persistent secret & te
     s2.on("lobbies:changed", () => {
       lobbiesChangedCount += 1;
     });
+    let unsubscribedCount = 0;
+    s3.on("lobbies:changed", () => {
+      unsubscribedCount += 1;
+    });
+    s2.emit("lobby:subscribe_browser");
+    await new Promise((r) => setTimeout(r, 20));
 
     // Reject teams on blackjack
     const bjCreate = await emitAck<{ ok: true; room: { roomId: string } }>(
@@ -293,6 +299,7 @@ describe("Phase 12 — Admin governance, account hygiene, persistent secret & te
     expect(created.room.teamsSupported).toBe(true);
     await new Promise((r) => setTimeout(r, 40));
     expect(lobbiesChangedCount).toBeGreaterThan(0);
+    expect(unsubscribedCount).toBe(0);
 
     await emitAck(s2, "lobby:join", { roomId: created.room.roomId });
     await emitAck(s3, "lobby:join", { roomId: created.room.roomId });

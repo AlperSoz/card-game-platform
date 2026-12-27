@@ -17,6 +17,7 @@ import {
   RoomChatSendPayloadSchema,
   RoomReactionSendPayloadSchema,
   SessionIdentifyPayloadSchema,
+  SocialInviteFriendPayloadSchema,
   SocketAuthHandshakeSchema,
   type AckResult,
   type BotDifficulty,
@@ -107,15 +108,32 @@ function requireSession(
   return session;
 }
 
+const LOBBY_BROWSER_CHANNEL = "lobby-browser";
+
 export function registerSocketHandlers(
   io: TaloServer,
   roomManager: RoomManager,
   config: ServerConfig,
   storage?: StorageRepository
 ): void {
+  const lobbyDebounceMs = config.nodeEnv === "test" ? 0 : 1000;
+  let lobbiesChangedTimer: ReturnType<typeof setTimeout> | null = null;
+  const emitLobbiesChanged = () => {
+    io.to(LOBBY_BROWSER_CHANNEL).emit("lobbies:changed");
+  };
+
   roomManager.setCallbacks({
     onPublicLobbiesChanged() {
-      io.emit("lobbies:changed");
+      if (lobbyDebounceMs <= 0) {
+        emitLobbiesChanged();
+        return;
+      }
+      if (lobbiesChangedTimer !== null) return;
+      lobbiesChangedTimer = setTimeout(() => {
+        lobbiesChangedTimer = null;
+        emitLobbiesChanged();
+      }, lobbyDebounceMs);
+      lobbiesChangedTimer.unref?.();
     },
     onRoomUpdated(room) {
       const channelSockets = io.sockets.adapter.rooms.get(roomChannel(room.roomId));
@@ -286,6 +304,31 @@ export function registerSocketHandlers(
     },
     onTableReaction(roomId, reaction) {
       io.to(roomChannel(roomId)).emit("room:reaction", { reaction });
+    },
+    onSeatBotTakeover(roomId, matchId, playerId, displayName) {
+      io.to(roomChannel(roomId)).emit("match:seat_bot_takeover", {
+        roomId,
+        matchId,
+        playerId,
+        displayName
+      });
+    },
+    onSeatReclaimed(roomId, matchId, playerId, displayName) {
+      io.to(roomChannel(roomId)).emit("match:seat_reclaimed", {
+        roomId,
+        matchId,
+        playerId,
+        displayName
+      });
+    },
+    onSeatSwapped(roomId, matchId, replacedBotName, newPlayerId, newDisplayName) {
+      io.to(roomChannel(roomId)).emit("match:seat_swapped", {
+        roomId,
+        matchId,
+        replacedBotName,
+        newPlayerId,
+        newDisplayName
+      });
     }
   });
 
@@ -474,6 +517,8 @@ export function registerSocketHandlers(
         name: string;
         presetId: string;
         visibility: "public" | "private";
+        requiresApproval?: boolean | undefined;
+        teamsEnabled?: boolean | undefined;
         houseRuleOverrides?: Record<string, boolean | number | string> | undefined;
         botCount?: number | undefined;
         botDifficulty?: BotDifficulty | undefined;
@@ -618,7 +663,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:take_seat", (ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const res = roomManager.takeSeat(session.playerId);
@@ -633,7 +678,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:set_turn_timer", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ turnTimerSeconds: TurnTimerSeconds }>(
@@ -659,7 +704,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("room:chat_send", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{
@@ -684,7 +729,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("room:reaction_send", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ reactionId: QuickReactionId }>(
@@ -710,7 +755,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:set_ready", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ isReady: boolean }>(
@@ -733,7 +778,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:update_house_rules", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{
@@ -756,7 +801,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:change_preset", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{
@@ -807,7 +852,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:add_bot", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{
@@ -828,7 +873,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:remove_bot", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ botPlayerId: string }>(
@@ -874,7 +919,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:rematch", (ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const res = roomManager.rematch(session.playerId);
@@ -888,8 +933,104 @@ export function registerSocketHandlers(
       }
     });
 
+    socket.on("lobby:rematch_ready", (ack) => {
+      const session = requireActiveSocketSession(socket, ack);
+      if (!session) return;
+
+      const res = roomManager.toggleRematchReady(session.playerId);
+      if (!res.ok) {
+        respondError(socket, ack, res.error);
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true, room: res.room });
+      }
+    });
+
+    socket.on("lobby:subscribe_browser", () => {
+      void socket.join(LOBBY_BROWSER_CHANNEL);
+    });
+
+    socket.on("lobby:unsubscribe_browser", () => {
+      void socket.leave(LOBBY_BROWSER_CHANNEL);
+    });
+
+    socket.on("social:invite_friend", (rawPayload, ack) => {
+      const session = requireActiveSocketSession(socket, ack);
+      if (!session) return;
+
+      if ((session.accountKind ?? "guest") !== "registered") {
+        respondError(socket, ack, {
+          code: "REGISTERED_ACCOUNT_REQUIRED",
+          message: "Create an account to invite friends directly"
+        });
+        return;
+      }
+
+      const payload = parsePayload<{ friendPlayerId: string }>(
+        SocialInviteFriendPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      if (storage) {
+        const fs = storage.getFriendshipBetween(
+          session.playerId,
+          payload.friendPlayerId
+        );
+        if (!fs || fs.status !== "accepted") {
+          respondError(socket, ack, {
+            code: "NOT_FRIENDS",
+            message: "You can only directly invite accepted friends"
+          });
+          return;
+        }
+      }
+
+      const invite = roomManager.getRoomInvitePayloadForPlayer(session.playerId);
+      if (!invite) {
+        respondError(socket, ack, {
+          code: "NOT_IN_ROOM",
+          message: "Join or create a table before inviting friends"
+        });
+        return;
+      }
+
+      let delivered = 0;
+      for (const targetSocket of io.sockets.sockets.values()) {
+        if (targetSocket.data.session?.playerId === payload.friendPlayerId) {
+          targetSocket.emit("social:invite_received", {
+            roomId: invite.roomId,
+            roomName: invite.roomName,
+            inviteCode: invite.inviteCode,
+            presetName: invite.presetName,
+            fromPlayerId: session.playerId,
+            fromDisplayName: invite.fromDisplayName,
+            fromUsername: invite.fromUsername ?? session.username ?? null,
+            visibility: invite.visibility
+          });
+          delivered += 1;
+        }
+      }
+
+      if (delivered === 0) {
+        respondError(socket, ack, {
+          code: "FRIEND_OFFLINE",
+          message: "Your friend is not currently connected"
+        });
+        return;
+      }
+
+      if (typeof ack === "function") {
+        ack({ ok: true });
+      }
+    });
+
     socket.on("lobby:set_teams_enabled", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{ enabled: boolean }>(
@@ -915,7 +1056,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:assign_team", (rawPayload, ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const payload = parsePayload<{
@@ -940,7 +1081,7 @@ export function registerSocketHandlers(
     });
 
     socket.on("lobby:auto_balance_teams", (ack) => {
-      const session = requireSession(socket, ack);
+      const session = requireActiveSocketSession(socket, ack);
       if (!session) return;
 
       const res = roomManager.autoBalanceTeams(session.playerId);

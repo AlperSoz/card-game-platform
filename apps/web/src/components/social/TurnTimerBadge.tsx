@@ -1,6 +1,8 @@
 import type { TurnDeadline } from "@talo/protocol";
 import { Clock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { playSoundEffect } from "../../lib/sound.js";
+import { useAppStore } from "../../store/useAppStore.js";
 
 interface TurnTimerBadgeProps {
   deadline: TurnDeadline | null | undefined;
@@ -20,9 +22,14 @@ export function TurnTimerBadge({
   compact = false
 }: TurnTimerBadgeProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const sound = useAppStore((s) => s.sound);
+  const lastTickSecRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!deadline) return;
+    if (!deadline) {
+      lastTickSecRef.current = null;
+      return;
+    }
     setNowMs(Date.now());
     const intervalMs = variant === "bar" ? 200 : 1000;
     const id = window.setInterval(() => {
@@ -31,13 +38,27 @@ export function TurnTimerBadge({
     return () => window.clearInterval(id);
   }, [deadline, variant]);
 
-  if (!deadline) return null;
-
-  const expiresMs = Date.parse(deadline.expiresAt);
-  const startedMs = Date.parse(deadline.startedAt);
+  const expiresMs = deadline ? Date.parse(deadline.expiresAt) : 0;
+  const startedMs = deadline ? Date.parse(deadline.startedAt) : 0;
   const totalMs = Math.max(100, expiresMs - startedMs);
   const remainingMs = Math.max(0, expiresMs - nowMs);
-  const remainingSeconds = Math.ceil(remainingMs / 1000);
+  const remainingSeconds = deadline ? Math.ceil(remainingMs / 1000) : 0;
+
+  useEffect(() => {
+    if (
+      deadline &&
+      variant === "bar" &&
+      remainingSeconds > 0 &&
+      remainingSeconds <= 5 &&
+      lastTickSecRef.current !== remainingSeconds
+    ) {
+      lastTickSecRef.current = remainingSeconds;
+      playSoundEffect("timer_tick", sound);
+    }
+  }, [deadline, variant, remainingSeconds, sound]);
+
+  if (!deadline) return null;
+
   const progress = Math.max(0, Math.min(1, remainingMs / totalMs));
   const tone = getTimerTone(remainingSeconds);
 

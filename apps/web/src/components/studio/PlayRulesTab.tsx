@@ -901,6 +901,60 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               </label>
             ))}
           </div>
+
+          <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2">
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+              <span className="font-semibold text-[var(--text-primary)]">
+                Allow Rebuys
+              </span>
+              <input
+                type="checkbox"
+                checked={draft.playRules.rebuy.enabled}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? {
+                          ...prev,
+                          playRules: {
+                            ...prev.playRules,
+                            rebuy: { ...prev.playRules.rebuy, enabled }
+                          }
+                        }
+                      : prev
+                  );
+                }}
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">
+                Max Rebuys (-1 = Unlimited)
+              </span>
+              <input
+                type="number"
+                min={-1}
+                max={20}
+                value={draft.playRules.rebuy.maxRebuys}
+                onChange={(e) => {
+                  const raw = Math.trunc(Number(e.target.value));
+                  const val = Number.isFinite(raw) ? Math.min(20, Math.max(-1, raw)) : 0;
+                  onChange((prev) =>
+                    prev.playRules.mode === "blackjack_table"
+                      ? {
+                          ...prev,
+                          playRules: {
+                            ...prev.playRules,
+                            rebuy: { ...prev.playRules.rebuy, maxRebuys: val }
+                          }
+                        }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
         </section>
       ) : (
         <section className="space-y-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6">
@@ -1021,8 +1075,237 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
               className="h-4 w-4 accent-[var(--accent-primary)]"
             />
           </label>
+
+          {/* Format, Buy-In, Rebuy & Blind Progression */}
+          <div className="grid gap-3 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Game Format</span>
+              <select
+                value={draft.playRules.format}
+                onChange={(e) => {
+                  const format = e.target.value as "cash" | "tournament";
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, format } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                <option value="cash">Cash Game</option>
+                <option value="tournament">Tournament (Escalating Blinds)</option>
+              </select>
+            </label>
+
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Buy-In Policy</span>
+              <select
+                value={draft.playRules.buyIn.policy}
+                onChange={(e) => {
+                  const policy = e.target.value as
+                    | "fixed"
+                    | "range"
+                    | "match_leader"
+                    | "match_second_highest"
+                    | "match_average";
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? {
+                          ...prev,
+                          playRules: {
+                            ...prev.playRules,
+                            buyIn: { ...prev.playRules.buyIn, policy }
+                          }
+                        }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+              >
+                <option value="fixed">Fixed Stack</option>
+                <option value="range">Custom Range (Min–Max)</option>
+                <option value="match_leader">Match Leader</option>
+                <option value="match_second_highest">Match 2nd Highest</option>
+                <option value="match_average">Match Table Average</option>
+              </select>
+            </label>
+
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Min Buy-In (Optional)</span>
+              <input
+                type="number"
+                min={10}
+                placeholder="Auto (40%)"
+                value={draft.playRules.buyIn.minBuyIn ?? ""}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  onChange((prev) => {
+                    if (prev.playRules.mode !== "betting_showdown") return prev;
+                    if (!raw) {
+                      const { minBuyIn: _drop, ...restBuyIn } = prev.playRules.buyIn;
+                      return { ...prev, playRules: { ...prev.playRules, buyIn: restBuyIn } };
+                    }
+                    return {
+                      ...prev,
+                      playRules: {
+                        ...prev.playRules,
+                        buyIn: {
+                          ...prev.playRules.buyIn,
+                          minBuyIn: Math.max(10, Math.trunc(Number(raw)) || 10)
+                        }
+                      }
+                    };
+                  });
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Max Buy-In (Optional)</span>
+              <input
+                type="number"
+                min={10}
+                placeholder="Auto (200%)"
+                value={draft.playRules.buyIn.maxBuyIn ?? ""}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  onChange((prev) => {
+                    if (prev.playRules.mode !== "betting_showdown") return prev;
+                    if (!raw) {
+                      const { maxBuyIn: _drop, ...restBuyIn } = prev.playRules.buyIn;
+                      return { ...prev, playRules: { ...prev.playRules, buyIn: restBuyIn } };
+                    }
+                    return {
+                      ...prev,
+                      playRules: {
+                        ...prev.playRules,
+                        buyIn: {
+                          ...prev.playRules.buyIn,
+                          maxBuyIn: Math.max(10, Math.trunc(Number(raw)) || 10)
+                        }
+                      }
+                    };
+                  });
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Hands / Blind Level</span>
+              <input
+                type="number"
+                min={0}
+                max={50}
+                value={draft.playRules.handsPerBlindLevel}
+                onChange={(e) => {
+                  const val = Math.min(50, Math.max(0, Math.trunc(Number(e.target.value)) || 0));
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, handsPerBlindLevel: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Antes Start Level</span>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                value={draft.playRules.antesStartLevel}
+                onChange={(e) => {
+                  const val = Math.min(20, Math.max(0, Math.trunc(Number(e.target.value)) || 0));
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? { ...prev, playRules: { ...prev.playRules, antesStartLevel: val } }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+              <span className="font-semibold text-[var(--text-primary)]">Allow Rebuys</span>
+              <input
+                type="checkbox"
+                checked={draft.playRules.rebuy.enabled}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? {
+                          ...prev,
+                          playRules: {
+                            ...prev.playRules,
+                            rebuy: { ...prev.playRules.rebuy, enabled }
+                          }
+                        }
+                      : prev
+                  );
+                }}
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3.5 text-xs">
+              <span className="font-semibold text-[var(--text-primary)]">Allow Top-Up</span>
+              <input
+                type="checkbox"
+                checked={draft.playRules.rebuy.allowTopUp}
+                onChange={(e) => {
+                  const allowTopUp = e.target.checked;
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? {
+                          ...prev,
+                          playRules: {
+                            ...prev.playRules,
+                            rebuy: { ...prev.playRules.rebuy, allowTopUp }
+                          }
+                        }
+                      : prev
+                  );
+                }}
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+
+            <label className="block rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+              <span className="mb-1 block text-[var(--text-muted)]">Max Rebuys (-1 = ∞)</span>
+              <input
+                type="number"
+                min={-1}
+                max={20}
+                value={draft.playRules.rebuy.maxRebuys}
+                onChange={(e) => {
+                  const raw = Math.trunc(Number(e.target.value));
+                  const val = Number.isFinite(raw) ? Math.min(20, Math.max(-1, raw)) : 0;
+                  onChange((prev) =>
+                    prev.playRules.mode === "betting_showdown"
+                      ? {
+                          ...prev,
+                          playRules: {
+                            ...prev.playRules,
+                            rebuy: { ...prev.playRules.rebuy, maxRebuys: val }
+                          }
+                        }
+                      : prev
+                  );
+                }}
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+              />
+            </label>
+          </div>
           <p className="text-xs text-[var(--text-muted)]">
-            Customize street structure, blinds, or starting stacks further in the JSON tab or House Rules designer.
+            Customize street structure or blind schedule levels further in the JSON tab or House Rules designer.
           </p>
         </section>
       )}

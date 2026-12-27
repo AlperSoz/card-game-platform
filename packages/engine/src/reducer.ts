@@ -295,8 +295,12 @@ function determineLeaderIndex(
       return { leaderIndex: 0, rngState };
     }
     case "seat_zero":
-    case "rotate_button":
       return { leaderIndex: 0, rngState };
+    case "rotate_button":
+      return {
+        leaderIndex: players.length > 0 ? (roundNumber - 1) % players.length : 0,
+        rngState
+      };
   }
 }
 
@@ -1187,8 +1191,11 @@ function finalizeRoundAndAdvance(
       roundPoints = Math.max(0, totalPlayers - placement);
     } else if (scoringMode === "wins_only") {
       roundPoints = placement === 1 ? 1 : 0;
-    } else {
+    } else if (scoringMode === "hand_penalty_sum") {
       roundPoints = player.hand.reduce((acc, c) => acc + c.rankValue, 0);
+    } else {
+      // chip_stack / net_profit belong to casino modes; fall back to positive placement points
+      roundPoints = Math.max(0, totalPlayers - placement);
     }
     player.score += roundPoints;
     roundPointsByPlayer.set(player.playerId, roundPoints);
@@ -1837,4 +1844,107 @@ function formatShortCardLabel(card: CardInstance): string {
     return `${card.rank}${suitSymbol}`;
   }
   return card.name;
+}
+
+/**
+ * Pure data-driven helper that swaps a seated player identity (e.g. replacing
+ * a bot seat with an approved human spectator at a round/hand boundary) across
+ * every classic and casino reference without altering cards or RNG integrity.
+ */
+export function replaceSeatPlayerInMatch(
+  state: MatchState,
+  oldPlayerId: string,
+  newPlayer: { playerId: string; displayName: string }
+): MatchState {
+  if (oldPlayerId === newPlayer.playerId) return state;
+  const next = structuredClone(state);
+  const swapId = (id: string) => (id === oldPlayerId ? newPlayer.playerId : id);
+
+  for (const player of next.players) {
+    if (player.playerId === oldPlayerId) {
+      player.playerId = newPlayer.playerId;
+      player.displayName = newPlayer.displayName;
+    }
+  }
+
+  if (next.teams) {
+    for (const team of next.teams) {
+      team.playerIds = team.playerIds.map(swapId);
+    }
+  }
+
+  if (next.activeTrick.lastPlayedBy === oldPlayerId) {
+    next.activeTrick.lastPlayedBy = newPlayer.playerId;
+  }
+  next.activeTrick.passedPlayerIds =
+    next.activeTrick.passedPlayerIds.map(swapId);
+  next.roundFinishedOrder = next.roundFinishedOrder.map(swapId);
+  next.previousRoundFinishedOrder = next.previousRoundFinishedOrder.map(swapId);
+
+  for (const ex of next.pendingExchanges) {
+    if (ex.lowPlayerId === oldPlayerId) ex.lowPlayerId = newPlayer.playerId;
+    if (ex.highPlayerId === oldPlayerId) ex.highPlayerId = newPlayer.playerId;
+  }
+
+  if (next.casino) {
+    for (const seat of next.casino.seats) {
+      if (seat.playerId === oldPlayerId) {
+        seat.playerId = newPlayer.playerId;
+      }
+    }
+
+    if (next.casino.settlement) {
+      for (const entry of next.casino.settlement.entries) {
+        if (entry.playerId === oldPlayerId) {
+          entry.playerId = newPlayer.playerId;
+          entry.displayName = newPlayer.displayName;
+        }
+      }
+      if (next.casino.settlement.potBreakdown) {
+        for (const pb of next.casino.settlement.potBreakdown) {
+          pb.winnerIds = pb.winnerIds.map(swapId);
+        }
+      }
+    }
+
+    if (next.casino.blackjack) {
+      const bj = next.casino.blackjack;
+      if (bj.seatHands[oldPlayerId]) {
+        bj.seatHands[newPlayer.playerId] = bj.seatHands[oldPlayerId]!;
+        delete bj.seatHands[oldPlayerId];
+      }
+      if (bj.activeHandIndexByPlayer[oldPlayerId] !== undefined) {
+        bj.activeHandIndexByPlayer[newPlayer.playerId] =
+          bj.activeHandIndexByPlayer[oldPlayerId]!;
+        delete bj.activeHandIndexByPlayer[oldPlayerId];
+      }
+    }
+
+    if (next.casino.poker) {
+      const poker = next.casino.poker;
+      if (poker.smallBlindPlayerId === oldPlayerId) {
+        poker.smallBlindPlayerId = newPlayer.playerId;
+      }
+      if (poker.bigBlindPlayerId === oldPlayerId) {
+        poker.bigBlindPlayerId = newPlayer.playerId;
+      }
+      if (poker.lastAggressorPlayerId === oldPlayerId) {
+        poker.lastAggressorPlayerId = newPlayer.playerId;
+      }
+      poker.actedPlayerIdsThisStreet =
+        poker.actedPlayerIdsThisStreet.map(swapId);
+      poker.foldedPlayerIds = poker.foldedPlayerIds.map(swapId);
+      poker.allInPlayerIds = poker.allInPlayerIds.map(swapId);
+      if (poker.revealedHands[oldPlayerId]) {
+        poker.revealedHands[newPlayer.playerId] =
+          poker.revealedHands[oldPlayerId]!;
+        delete poker.revealedHands[oldPlayerId];
+      }
+      for (const pot of poker.pots) {
+        pot.eligiblePlayerIds = pot.eligiblePlayerIds.map(swapId);
+      }
+    }
+  }
+
+  return next;
 }

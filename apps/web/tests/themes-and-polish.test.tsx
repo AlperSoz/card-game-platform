@@ -330,7 +330,7 @@ describe("Phase 7 Themes & Table Polish", () => {
     });
     const { container } = render(<ToastStack />);
     const stack = container.firstElementChild;
-    expect(stack?.className).toContain("top-28");
+    expect(stack?.className).toContain("bottom-20");
     expect(stack?.className).toContain("sm:bottom-5");
     expect(stack?.className).toContain("sm:right-4");
   });

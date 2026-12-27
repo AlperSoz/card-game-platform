@@ -313,7 +313,7 @@ export function PokerTable({
         1500
       );
     });
-    if (winners.length > 0) {
+    if (winners.length > 0 && isRunoutActive) {
       const viewerWon = winners.some(
         (w) => w.playerId === state.viewerPlayerId
       );

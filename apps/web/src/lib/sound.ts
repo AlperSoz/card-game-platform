@@ -20,6 +20,7 @@ export type SoundCue =
   | "your_turn"
   | "win"
   | "loss_fold"
+  | "timer_tick"
   | "error";
 
 let audioCtx: AudioContext | null = null;
@@ -168,12 +169,13 @@ export function playSoundEffect(cue: SoundCue, prefs: SoundPreferences): void {
         });
         break;
       case "card_select":
-        playTone(ctx, {
-          freq: 820,
-          endFreq: 960,
-          type: "sine",
-          duration: 0.028,
-          gain: 0.07 * vol
+        // Crisp filtered-noise paper flick instead of retro sine chirp
+        playNoiseBurst(ctx, {
+          filterType: "bandpass",
+          freq: 1950,
+          q: 2.2,
+          duration: 0.026,
+          gain: 0.11 * vol
         });
         break;
       case "bomb":
@@ -210,18 +212,28 @@ export function playSoundEffect(cue: SoundCue, prefs: SoundPreferences): void {
         });
         break;
       case "chip":
-        playTone(ctx, {
-          freq: 2650,
-          type: "sine",
-          duration: 0.055,
-          gain: 0.1 * vol
+        // Warm dual clay poker chip clack
+        playNoiseBurst(ctx, {
+          filterType: "bandpass",
+          freq: 1450,
+          q: 3.1,
+          duration: 0.028,
+          gain: 0.15 * vol
         });
         playTone(ctx, {
-          freq: 3980,
+          freq: 1120,
+          endFreq: 860,
+          type: "triangle",
+          duration: 0.032,
+          gain: 0.08 * vol
+        });
+        playTone(ctx, {
+          freq: 1580,
+          endFreq: 1240,
           type: "sine",
-          duration: 0.045,
-          gain: 0.065 * vol,
-          delay: 0.012
+          duration: 0.026,
+          gain: 0.06 * vol,
+          delay: 0.018
         });
         break;
       case "your_turn":
@@ -240,10 +252,20 @@ export function playSoundEffect(cue: SoundCue, prefs: SoundPreferences): void {
         });
         break;
       case "win":
-        playTone(ctx, { freq: 523.25, type: "triangle", duration: 0.16, gain: 0.12 * vol });
-        playTone(ctx, { freq: 659.25, type: "triangle", duration: 0.16, gain: 0.12 * vol, delay: 0.08 });
-        playTone(ctx, { freq: 783.99, type: "triangle", duration: 0.18, gain: 0.12 * vol, delay: 0.16 });
-        playTone(ctx, { freq: 1046.5, type: "sine", duration: 0.28, gain: 0.11 * vol, delay: 0.24 });
+        // Warm lush major-9th chord swell
+        playTone(ctx, { freq: 392.0, type: "sine", duration: 0.42, gain: 0.09 * vol });
+        playTone(ctx, { freq: 493.88, type: "sine", duration: 0.44, gain: 0.085 * vol, delay: 0.05 });
+        playTone(ctx, { freq: 587.33, type: "sine", duration: 0.46, gain: 0.085 * vol, delay: 0.1 });
+        playTone(ctx, { freq: 783.99, type: "sine", duration: 0.52, gain: 0.08 * vol, delay: 0.15 });
+        break;
+      case "timer_tick":
+        playTone(ctx, {
+          freq: 880,
+          endFreq: 700,
+          type: "sine",
+          duration: 0.03,
+          gain: 0.055 * vol
+        });
         break;
       case "loss_fold":
         playTone(ctx, {

@@ -48,7 +48,8 @@ import type { StorageRepository, StoredUserRecord } from "../storage/repository.
 
 const MatchResultsQuerySchema = z.object({
   presetId: z.string().min(1).max(64).optional(),
-  limit: z.coerce.number().int().min(1).max(200).optional()
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  scope: z.enum(["all", "mine"]).optional()
 });
 
 const AdminUsersQuerySchema = z.object({
@@ -829,13 +830,19 @@ export function registerHttpRoutes(
 
     const myId = auth.user.playerId;
     const rows = storage.listFriendshipsForUser(myId);
+    const otherIds = rows.map((row) =>
+      row.requesterId === myId ? row.addresseeId : row.requesterId
+    );
+    const usersById = new Map(
+      storage.getUsersByIds(otherIds).map((u) => [u.playerId, u])
+    );
     const friends: FriendEntry[] = [];
     const incomingRequests: FriendRequestEntry[] = [];
     const outgoingRequests: FriendRequestEntry[] = [];
 
     for (const row of rows) {
       const otherId = row.requesterId === myId ? row.addresseeId : row.requesterId;
-      const other = storage.getUserById(otherId);
+      const other = usersById.get(otherId);
       if (!other || other.accountKind !== "registered" || !other.username) {
         continue;
       }
@@ -1217,14 +1224,49 @@ export function registerHttpRoutes(
     }
   );
 
+  app.get("/api/pulse", async () => {
+    const lobbies = roomManager.listPublicLobbies();
+    return {
+      activeHumanPlayers: roomManager.getActiveHumanPlayerCount(),
+      openPublicRooms: lobbies.length
+    };
+  });
+
   app.get("/api/lobbies", async () => {
-    return { lobbies: roomManager.listPublicLobbies() };
+    return {
+      lobbies: roomManager.listPublicLobbies(),
+      activeHumanPlayers: roomManager.getActiveHumanPlayerCount()
+    };
   });
 
   app.get("/api/matches/results", async (request, reply) => {
     const parsed = MatchResultsQuerySchema.safeParse(request.query ?? {});
     if (!parsed.success) {
       return reply.code(400).send(formatZodError(parsed.error));
+    }
+
+    const caller = resolveActiveUser(request);
+
+    if (parsed.data.scope === "mine") {
+      if (!caller) {
+        return reply.code(401).send({
+          code: "UNAUTHENTICATED",
+          message: "Sign in or identify a session to view your match history"
+        });
+      }
+      const limit = parsed.data.limit ?? 100;
+      let records = storage.listMatchResultsForPlayer(
+        caller.user.playerId,
+        limit
+      );
+      if (parsed.data.presetId !== undefined) {
+        records = records.filter(
+          (r) => r.matchResult.presetId === parsed.data.presetId
+        );
+      }
+      return {
+        results: records.map(redactMatchRecord)
+      };
     }
 
     const queryOptions: { presetId?: string; limit?: number } = {};
@@ -1235,8 +1277,68 @@ export function registerHttpRoutes(
       queryOptions.limit = parsed.data.limit;
     }
 
+    const rawRecords = storage.listMatchResults(queryOptions);
+    // Respect isPublicProfile === false on global unauthenticated/third-party listings
+    const referencedPlayerIds = new Set<string>();
+    for (const rec of rawRecords) {
+      for (const p of rec.matchResult.placements) {
+        if (!p.playerId.startsWith("bot_")) {
+          referencedPlayerIds.add(p.playerId);
+        }
+      }
+    }
+    const usersById = new Map(
+      storage
+        .getUsersByIds(Array.from(referencedPlayerIds))
+        .map((u) => [u.playerId, u])
+    );
+    const friendIds = new Set<string>();
+    if (caller && caller.user.accountKind === "registered") {
+      for (const f of storage.listFriendshipsForUser(caller.user.playerId)) {
+        if (f.status === "accepted") {
+          friendIds.add(
+            f.requesterId === caller.user.playerId
+              ? f.addresseeId
+              : f.requesterId
+          );
+        }
+      }
+    }
+
+    const sanitized = rawRecords.map((record) => {
+      const redacted = redactMatchRecord(record);
+      return {
+        ...redacted,
+        matchResult: {
+          ...redacted.matchResult,
+          placements: redacted.matchResult.placements.map((p) => {
+            if (
+              p.playerId.startsWith("bot_") ||
+              p.playerId === caller?.user.playerId ||
+              friendIds.has(p.playerId)
+            ) {
+              return p;
+            }
+            const user = usersById.get(p.playerId);
+            if (
+              user &&
+              user.accountKind === "registered" &&
+              !user.isPublicProfile
+            ) {
+              return {
+                ...p,
+                playerId: "private_player",
+                displayName: "Private Player"
+              };
+            }
+            return p;
+          })
+        }
+      };
+    });
+
     return {
-      results: storage.listMatchResults(queryOptions).map(redactMatchRecord)
+      results: sanitized
     };
   });
 

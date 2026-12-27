@@ -1,4 +1,9 @@
 import {
+  canBeatCombo,
+  cardHasEffect,
+  evaluateCombo
+} from "@talo/engine";
+import {
   BookOpen,
   DoorOpen,
   Eye,
@@ -87,6 +92,9 @@ export function MatchTableView() {
   const isThemeDrawerOpen = useAppStore((s) => s.isThemeDrawerOpen);
   const chatMessages = useAppStore((s) => s.chatMessages);
   const unreadChatCount = useAppStore((s) => s.unreadChatCount);
+  const latestFloatingChat = useAppStore((s) => s.latestFloatingChat);
+  const dismissFloatingChat = useAppStore((s) => s.dismissFloatingChat);
+  const openPlayerProfile = useAppStore((s) => s.openPlayerProfile);
   const activeReactions = useAppStore((s) => s.activeReactions);
   const activeTurnDeadline = useAppStore((s) => s.activeTurnDeadline);
 
@@ -97,6 +105,8 @@ export function MatchTableView() {
   const submitIntent = useAppStore((s) => s.submitIntent);
   const dismissPostMatch = useAppStore((s) => s.dismissPostMatch);
   const rematch = useAppStore((s) => s.rematch);
+  const toggleRematchReady = useAppStore((s) => s.toggleRematchReady);
+  const openAuthModal = useAppStore((s) => s.openAuthModal);
   const leaveRoom = useAppStore((s) => s.leaveRoom);
   const leaveRoomAndReturnToBuilder = useAppStore(
     (s) => s.leaveRoomAndReturnToBuilder
@@ -113,8 +123,36 @@ export function MatchTableView() {
   const [tableInfoTab, setTableInfoTab] = useState<TableInfoTab | null>(null);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [showEndSessionConfirm, setShowEndSessionConfirm] = useState(false);
+  const [skippedPlayerId, setSkippedPlayerId] = useState<string | null>(null);
+  const lastSkipLenRef = useRef<number>(recentEvents.length);
   const leaveDialogRef = useRef<HTMLDivElement>(null);
   const endSessionDialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (recentEvents.length < lastSkipLenRef.current) {
+      lastSkipLenRef.current = recentEvents.length;
+      return;
+    }
+    const added = recentEvents.slice(lastSkipLenRef.current);
+    lastSkipLenRef.current = recentEvents.length;
+    if (added.some((ev) => ev.type === "effect_triggered" && ev.effectType === "skip_next")) {
+      const actingIdx = displayState?.players.findIndex(
+        (p) => p.playerId === added.find((e) => e.type === "effect_triggered")?.playerId
+      ) ?? -1;
+      if (actingIdx >= 0 && displayState && displayState.players.length > 1) {
+        const targetIdx =
+          (actingIdx + displayState.direction + displayState.players.length) %
+          displayState.players.length;
+        const target = displayState.players[targetIdx];
+        if (target) {
+          setSkippedPlayerId(target.playerId);
+          const t = window.setTimeout(() => setSkippedPlayerId(null), 1100);
+          return () => window.clearTimeout(t);
+        }
+      }
+    }
+    return undefined;
+  }, [recentEvents]);
 
   useEffect(() => {
     setChatOpen(tableInfoTab === "chat");
@@ -389,6 +427,185 @@ export function MatchTableView() {
     (p) => p.slot !== "top-center"
   );
 
+  // Compute directional entry slot for CenterPile card animation
+  const lastActorSlot = useMemo(() => {
+    const lastPlay =
+      displayState.activeTrick.plays.length > 0
+        ? displayState.activeTrick.plays[displayState.activeTrick.plays.length - 1]
+        : null;
+    if (!lastPlay) return null;
+    if (lastPlay.playerId === displayState.viewerPlayerId) return "viewer" as const;
+    const oppIdx = opponents.findIndex((o) => o.playerId === lastPlay.playerId);
+    return oppIdx >= 0 ? (seatPositions[oppIdx]?.slot ?? null) : null;
+  }, [displayState.activeTrick.plays, displayState.viewerPlayerId, opponents, seatPositions]);
+
+  // Compute declarative rank title badges from previous round placements for exchange-enabled games
+  const rankTitleByPlayerId = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (
+      !definition?.roundRules.betweenRoundsExchange.enabled ||
+      displayState.roundNumber < 2
+    ) {
+      return map;
+    }
+    const placed = displayState.players
+      .map((p) => ({
+        playerId: p.playerId,
+        placement: p.roundPlacements[p.roundPlacements.length - 1] ?? null
+      }))
+      .filter((entry): entry is { playerId: string; placement: number } => entry.placement !== null)
+      .sort((a, b) => a.placement - b.placement);
+    if (placed.length < 2) return map;
+
+    const lastIdx = placed.length - 1;
+    map[placed[0]!.playerId] = "King";
+    map[placed[lastIdx]!.playerId] = "Beggar";
+    if (placed.length >= 4) {
+      map[placed[1]!.playerId] = "Noble";
+      map[placed[lastIdx - 1]!.playerId] = "Squire";
+    }
+    return map;
+  }, [definition, displayState.players, displayState.roundNumber]);
+
+  // Compute live combo validity preview above ActionBar
+  const selectionPreview = useMemo<{ label: string; valid: boolean } | null>(() => {
+    if (!isViewerTurn || selectedCardIds.length === 0 || !definition) {
+      return null;
+    }
+    const selectedSet = new Set(selectedCardIds);
+    const chosen = sortedHand.filter((c) => selectedSet.has(c.instanceId));
+    if (chosen.length === 0) return null;
+
+    if (
+      openingRequiredCardId &&
+      !chosen.some((c) => c.templateId === openingRequiredCardId)
+    ) {
+      return { label: "Must include opening card", valid: false };
+    }
+
+    if (definition.playRules.mode === "climb_combo") {
+      const evaluated = evaluateCombo(chosen, definition.playRules);
+      if (!evaluated) {
+        return { label: "Not a valid combo", valid: false };
+      }
+      const shapeName =
+        evaluated.kind === "four_of_a_kind"
+          ? "Four of a Kind"
+          : evaluated.kind === "straight_flush"
+            ? "Straight Flush"
+            : evaluated.kind.charAt(0).toUpperCase() + evaluated.kind.slice(1);
+      const label =
+        evaluated.overrideTier >= 1
+          ? `Bomb · ${shapeName}`
+          : `${shapeName} (${chosen.length})`;
+      if (displayState.activeTrick.combo) {
+        const beats = canBeatCombo(
+          evaluated,
+          displayState.activeTrick.combo,
+          definition.playRules
+        );
+        return beats
+          ? { label, valid: true }
+          : { label: `${label} · too low`, valid: false };
+      }
+      return { label, valid: true };
+    }
+
+    if (definition.playRules.mode === "match_top") {
+      const matchRules = definition.playRules;
+      const top = displayState.topPlayCard;
+      const sameRank = chosen.every((c) => c.rank === chosen[0]!.rank);
+      if (chosen.length > 1 && (!matchRules.allowMultiSameRank || !sameRank)) {
+        return { label: "Select matching rank cards", valid: false };
+      }
+      const lead = chosen[0]!;
+      const isWild = cardHasEffect(lead, "wild");
+      const isPenaltyCounter =
+        displayState.pendingDrawPenalty > 0
+          ? lead.effects.some((e) => e.type === "force_draw" && e.stackable)
+          : true;
+      if (!isPenaltyCounter) {
+        return { label: `Draw +${displayState.pendingDrawPenalty} or stack`, valid: false };
+      }
+      if (!top || isWild) {
+        return { label: isWild ? "Wild ✓" : `${lead.rank}`, valid: true };
+      }
+      const suitMatch =
+        matchRules.matchBy.includes("suit") &&
+        lead.suit !== null &&
+        lead.suit === (displayState.activeSuit ?? top.suit);
+      const colorMatch =
+        matchRules.matchBy.includes("color") &&
+        lead.color !== null &&
+        lead.color === (displayState.activeColor ?? top.color);
+      const rankMatch =
+        matchRules.matchBy.includes("rank") && lead.rank === top.rank;
+      return suitMatch || colorMatch || rankMatch
+        ? { label: chosen.length > 1 ? `${chosen.length}× ${lead.rank}` : `Play ${lead.rank}`, valid: true }
+        : { label: "Doesn't match top card", valid: false };
+    }
+
+    return null;
+  }, [
+    isViewerTurn,
+    selectedCardIds,
+    definition,
+    sortedHand,
+    openingRequiredCardId,
+    displayState.activeTrick.combo,
+    displayState.topPlayCard,
+    displayState.activeSuit,
+    displayState.activeColor,
+    displayState.pendingDrawPenalty
+  ]);
+
+  // Subtly dim unplayable cards in match_top (Color Rush / Crazy Eights) on viewer's turn
+  const dimmedCardIds = useMemo<string[]>(() => {
+    if (
+      !isViewerTurn ||
+      !definition ||
+      definition.playRules.mode !== "match_top" ||
+      !displayState.topPlayCard
+    ) {
+      return [];
+    }
+    const matchRules = definition.playRules;
+    const top = displayState.topPlayCard;
+    const activeSuit = displayState.activeSuit ?? top.suit;
+    const activeColor = displayState.activeColor ?? top.color;
+    return sortedHand
+      .filter((card) => {
+        if (displayState.pendingDrawPenalty > 0) {
+          return !card.effects.some((e) => e.type === "force_draw" && e.stackable);
+        }
+        if (cardHasEffect(card, "wild")) return false;
+        const suitMatch =
+          matchRules.matchBy.includes("suit") &&
+          card.suit !== null &&
+          card.suit === activeSuit;
+        const colorMatch =
+          matchRules.matchBy.includes("color") &&
+          card.color !== null &&
+          card.color === activeColor;
+        const rankMatch =
+          matchRules.matchBy.includes("rank") && card.rank === top.rank;
+        return !(suitMatch || colorMatch || rankMatch);
+      })
+      .map((c) => c.instanceId);
+  }, [
+    isViewerTurn,
+    definition,
+    displayState.topPlayCard,
+    displayState.activeSuit,
+    displayState.activeColor,
+    displayState.pendingDrawPenalty,
+    sortedHand
+  ]);
+
+  const viewerSpectatorEntry = isSpectator
+    ? room?.spectators.find((s) => s.playerId === session?.playerId)
+    : undefined;
+
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col justify-between bg-[var(--bg-canvas)] px-3 pb-3 pt-3 sm:px-6">
       {/* Compact Table HUD */}
@@ -558,6 +775,28 @@ export function MatchTableView() {
         </div>
       )}
 
+      {/* Floating 3s chat preview when drawer is closed */}
+      {latestFloatingChat && tableInfoTab !== "chat" && (
+        <button
+          type="button"
+          onClick={() => {
+            dismissFloatingChat();
+            setTableInfoTab("chat");
+          }}
+          className="fixed bottom-20 left-3 z-30 flex max-w-[280px] items-center gap-2 rounded-2xl border border-[var(--accent-primary)]/45 bg-[var(--bg-surface)]/95 px-3.5 py-2 text-left text-xs shadow-2xl backdrop-blur-md transition hover:border-[var(--accent-primary)] sm:bottom-5 sm:left-4"
+        >
+          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" />
+          <span className="truncate">
+            <strong className="text-[var(--accent-primary)]">
+              {latestFloatingChat.senderDisplayName}:
+            </strong>{" "}
+            <span className="text-[var(--text-primary)]">
+              {latestFloatingChat.text}
+            </span>
+          </span>
+        </button>
+      )}
+
       {/* Floating reactions from spectators */}
       {spectatorReactions.length > 0 && (
         <div
@@ -626,9 +865,15 @@ export function MatchTableView() {
                     isCurrentTurn={displayState.currentTurnPlayerId === opp.playerId}
                     isConnected={isPlayerConnected(opp.playerId)}
                     isBot={lobbyPlayer?.isBot ?? false}
+                    isBotTakeover={lobbyPlayer?.isBotTakeover ?? false}
                     isPartner={Boolean(hasTeams && viewerTeamId && opp.teamId === viewerTeamId)}
+                    username={lobbyPlayer?.username ?? null}
+                    rankTitle={rankTitleByPlayerId[opp.playerId] ?? null}
+                    isLowCardAlert={definition?.playRules.mode === "match_top" || definition?.playRules.mode === "climb_combo"}
+                    isSkipped={skippedPlayerId === opp.playerId}
                     turnDeadline={activeTurnDeadline}
                     reaction={activeReactions[opp.playerId]}
+                    onClickProfile={(u) => void openPlayerProfile(u)}
                   />
                 );
               })}
@@ -662,9 +907,15 @@ export function MatchTableView() {
                       }
                       isConnected={isPlayerConnected(opp.playerId)}
                       isBot={lobbyPlayer?.isBot ?? false}
+                      isBotTakeover={lobbyPlayer?.isBotTakeover ?? false}
                       isPartner={Boolean(hasTeams && viewerTeamId && opp.teamId === viewerTeamId)}
+                      username={lobbyPlayer?.username ?? null}
+                      rankTitle={rankTitleByPlayerId[opp.playerId] ?? null}
+                      isLowCardAlert={definition?.playRules.mode === "match_top" || definition?.playRules.mode === "climb_combo"}
+                      isSkipped={skippedPlayerId === opp.playerId}
                       turnDeadline={activeTurnDeadline}
                       reaction={activeReactions[opp.playerId]}
+                      onClickProfile={(u) => void openPlayerProfile(u)}
                     />
                   </div>
                 );
@@ -690,6 +941,7 @@ export function MatchTableView() {
                     definition={definition}
                     recentEvents={recentEvents}
                     isViewerTurn={isViewerTurn}
+                    lastActorSlot={lastActorSlot}
                     onDrawCard={() => void submitIntent({ type: "draw_card" })}
                   />
                 )}
@@ -705,9 +957,15 @@ export function MatchTableView() {
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
                   Spectating Live
                 </span>
-                <span className="text-[var(--text-muted)]">
-                  Read-only live table · {displayState.players.length} players
-                </span>
+                {viewerSpectatorEntry?.queuedForSeat ? (
+                  <span className="rounded-full border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-hover)]">
+                    Joining next hand/round
+                  </span>
+                ) : (
+                  <span className="text-[var(--text-muted)]">
+                    Read-only live table · {displayState.players.length} players
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 {displayState.currentTurnPlayerId && (
@@ -734,6 +992,7 @@ export function MatchTableView() {
                     definition={definition}
                     selectedCount={selectedCardIds.length}
                     isSubmitting={isSubmittingIntent}
+                    selectionPreview={selectionPreview}
                     turnDeadline={activeTurnDeadline}
                     viewerReaction={activeReactions[displayState.viewerPlayerId]}
                     onPlay={handlePlayClick}
@@ -751,6 +1010,7 @@ export function MatchTableView() {
                 openingRequiredCardId={openingRequiredCardId}
                 highlightedCardIds={exchangeHighestIds}
                 highlightBadge="Highest"
+                dimmedCardIds={dimmedCardIds}
                 onToggleCard={toggleCardSelection}
                 onSetSelectedCardIds={setSelectedCardIds}
                 onClearSelection={clearSelectedCards}
@@ -919,6 +1179,15 @@ export function MatchTableView() {
           viewerPlayerId={postMatchResult.finalState.viewerPlayerId}
           isCasino={Boolean(postMatchResult.finalState.casino)}
           scoringMode={postMatchResult.finalState.scoringMode}
+          sessionWins={room?.sessionWins}
+          rematchReadyPlayerIds={room?.rematchReadyPlayerIds}
+          isGuest={session?.accountKind !== "registered"}
+          playerUsernames={Object.fromEntries(
+            (room?.players ?? []).map((p) => [p.playerId, p.username ?? null])
+          )}
+          onClickProfile={(u) => void openPlayerProfile(u)}
+          onToggleRematchReady={() => void toggleRematchReady()}
+          onOpenUpgradeModal={() => openAuthModal("upgrade")}
           onPlayAgain={isHost ? () => void rematch() : undefined}
           onReturnToLobby={dismissPostMatch}
           onReturnToBuilder={

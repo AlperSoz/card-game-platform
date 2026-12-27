@@ -210,7 +210,9 @@ export function applyHouseRules(
         case "strip_effects_by_tag": {
           for (const card of cloned.deck.cards) {
             if (card.tags.includes(patch.tag)) {
-              card.effects = [];
+              card.effects = patch.effectType
+                ? card.effects.filter((eff) => eff.type !== patch.effectType)
+                : [];
             }
           }
           break;

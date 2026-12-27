@@ -10,9 +10,15 @@ interface OpponentSeatProps {
   isCurrentTurn: boolean;
   isConnected: boolean;
   isBot?: boolean | undefined;
+  isBotTakeover?: boolean | undefined;
   isPartner?: boolean | undefined;
+  username?: string | null | undefined;
+  rankTitle?: string | null | undefined;
+  isLowCardAlert?: boolean | undefined;
+  isSkipped?: boolean | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   reaction?: TableReaction | null | undefined;
+  onClickProfile?: ((username: string) => void) | undefined;
 }
 
 export function getDisplayInitials(displayName: string): string {
@@ -31,9 +37,15 @@ export function OpponentSeat({
   isCurrentTurn,
   isConnected,
   isBot = false,
+  isBotTakeover = false,
   isPartner = false,
+  username = null,
+  rankTitle = null,
+  isLowCardAlert = false,
+  isSkipped = false,
   turnDeadline = null,
-  reaction = null
+  reaction = null,
+  onClickProfile
 }: OpponentSeatProps) {
   const initials = getDisplayInitials(player.displayName);
   const teamMeta = getTeamMeta(player.teamId);
@@ -53,6 +65,11 @@ export function OpponentSeat({
       }`}
     >
       <SeatReactionBubble reaction={reaction} />
+      {isSkipped && (
+        <span className="pointer-events-none absolute -top-3 left-1/2 z-30 -translate-x-1/2 animate-bounce whitespace-nowrap rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-lg">
+          Skipped!
+        </span>
+      )}
       {/* Avatar with active turn ring */}
       <div
         className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
@@ -64,10 +81,10 @@ export function OpponentSeat({
         }`}
       >
         {initials}
-        {isBot && (
+        {(isBot || isBotTakeover) && (
           <span
             className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)] text-[var(--accent-primary)]"
-            title="AI Bot"
+            title={isBotTakeover ? "Bot covering seat" : "AI Bot"}
           >
             <Bot className="h-2.5 w-2.5" aria-hidden="true" />
           </span>
@@ -82,9 +99,20 @@ export function OpponentSeat({
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-1.5">
-          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
-            {player.displayName}
-          </span>
+          {username && onClickProfile && !isBot ? (
+            <button
+              type="button"
+              onClick={() => onClickProfile(username)}
+              className="truncate text-left text-xs font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-primary)] hover:underline"
+              title={`View @${username}'s profile`}
+            >
+              {player.displayName}
+            </button>
+          ) : (
+            <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
+              {player.displayName}
+            </span>
+          )}
           <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-[var(--text-muted)]">
             {player.score}pt
           </span>
@@ -92,10 +120,23 @@ export function OpponentSeat({
 
         <div className="mt-1 flex flex-wrap items-center gap-1 overflow-hidden">
           {/* Card count chip */}
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-primary)]">
+          <span
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+              isLowCardAlert && player.handCount === 1
+                ? "animate-pulse border-[var(--status-danger)]/60 bg-[var(--status-danger)]/20 text-[#FCA5A5]"
+                : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+            }`}
+          >
             <span className="inline-block h-2.5 w-2 rounded-[2px] border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)]" />
             {player.handCount}
+            {isLowCardAlert && player.handCount === 1 ? " · 1 CARD!" : ""}
           </span>
+
+          {rankTitle && (
+            <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--accent-hover)]">
+              {rankTitle}
+            </span>
+          )}
 
           {teamMeta && (
             <span
@@ -106,11 +147,15 @@ export function OpponentSeat({
             </span>
           )}
 
-          {isBot && (
+          {isBotTakeover ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-300">
+              Bot Sub
+            </span>
+          ) : isBot ? (
             <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
               Bot
             </span>
-          )}
+          ) : null}
 
           {player.finishedPlacement !== null && (
             <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--status-success)]/40 bg-[var(--status-success)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-success)]">
@@ -125,7 +170,7 @@ export function OpponentSeat({
             </span>
           )}
 
-          {!isConnected && (
+          {!isConnected && !isBotTakeover && (
             <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-md border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-danger)]">
               <WifiOff className="h-2.5 w-2.5" />
               Off
@@ -135,7 +180,7 @@ export function OpponentSeat({
 
         {/* Fixed-height status line so "Thinking..." never shifts seat height */}
         <div className="mt-0.5 flex h-4 items-center justify-between gap-1.5">
-          {isBot && isCurrentTurn ? (
+          {(isBot || isBotTakeover) && isCurrentTurn ? (
             <span className="animate-pulse text-[10px] font-medium text-[var(--accent-hover)]">
               Thinking…
             </span>

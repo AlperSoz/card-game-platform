@@ -165,6 +165,7 @@ export {
   RoomChatSendPayloadSchema,
   RoomReactionSendPayloadSchema,
   SessionIdentifyPayloadSchema,
+  SocialInviteFriendPayloadSchema,
   type AckResult,
   type ClientToServerEvents,
   type LobbyAddBotPayload,
@@ -193,6 +194,9 @@ export {
   type MatchAfkAutoActionEvent,
   type MatchEndedEvent,
   type MatchIntentPayload,
+  type MatchSeatBotTakeoverEvent,
+  type MatchSeatReclaimedEvent,
+  type MatchSeatSwappedEvent,
   type MatchStartedEvent,
   type MatchStateEvent,
   type MatchTurnTimerEvent,
@@ -204,5 +208,7 @@ export {
   type ServerRestartingEvent,
   type ServerToClientEvents,
   type SessionIdentifyPayload,
-  type SessionReadyEvent
+  type SessionReadyEvent,
+  type SocialInviteFriendPayload,
+  type SocialInviteReceivedEvent
 } from "./socket-events.js";

@@ -24,6 +24,7 @@ interface PlayerHandProps {
   openingRequiredCardId: string | null;
   highlightedCardIds?: readonly string[];
   highlightBadge?: string;
+  dimmedCardIds?: readonly string[];
   onToggleCard: (cardId: string) => void;
   onSetSelectedCardIds?: (cardIds: string[]) => void;
   onClearSelection: () => void;
@@ -38,6 +39,7 @@ export function PlayerHand({
   openingRequiredCardId,
   highlightedCardIds = [],
   highlightBadge,
+  dimmedCardIds = [],
   onToggleCard,
   onSetSelectedCardIds,
   onClearSelection,
@@ -218,8 +220,9 @@ export function PlayerHand({
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
     setContainerWidth(el.clientWidth || 960);
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width;
       if (width && width > 0) {
@@ -235,7 +238,9 @@ export function PlayerHand({
     () => new Set(highlightedCardIds),
     [highlightedCardIds]
   );
+  const dimmedSet = useMemo(() => new Set(dimmedCardIds), [dimmedCardIds]);
   const count = cards.length;
+  const useTwoRowMobile = containerWidth < 640 && count >= 14;
 
   // Compute quick "Same Rank" utility pill when exactly 1 card is selected
   const sameRankMatches = useMemo(() => {
@@ -365,29 +370,44 @@ export function PlayerHand({
         )}
       </div>
 
-      {/* Arched Card Fan — generous vertical padding prevents clipping raised/hovered/tilted cards */}
+      {/* Arched Card Fan — adaptive 2-row staggered hand on mobile (< 640px) for 14+ cards */}
+      <div className="sr-only" aria-live="polite">
+        {selectedCardIds.length > 0
+          ? `${selectedCardIds.length} card${selectedCardIds.length === 1 ? "" : "s"} selected`
+          : "No cards selected"}
+      </div>
       <div
-        className={`w-full max-w-full overflow-x-auto pb-6 pt-10 ${
-          isDragging ? "cursor-grabbing select-none" : ""
-        }`}
+        className={`w-full max-w-full pb-5 pt-9 ${
+          useTwoRowMobile ? "overflow-x-visible" : "overflow-x-auto"
+        } ${isDragging ? "cursor-grabbing select-none" : ""}`}
       >
         {count === 0 ? (
           <div className="py-8 text-center text-xs text-[var(--text-muted)]">
             No cards remaining in hand.
           </div>
         ) : (
-          <div className="mx-auto flex w-fit items-end justify-center px-6">
-            {cards.map((card, idx) => {
+          (() => {
+            const renderCardItem = (
+              card: CardInstance,
+              idx: number,
+              rowIdx: number,
+              rowLen: number,
+              rowOverlapPx: number,
+              cardSize: "sm" | "md" | "lg"
+            ) => {
               const selected = selectedSet.has(card.instanceId);
+              const dimmed = dimmedSet.has(card.instanceId) && !selected;
               const isOpeningRequired =
                 openingRequiredCardId !== null &&
                 card.templateId === openingRequiredCardId;
               const isExchangeHighlight = highlightedSet.has(card.instanceId);
 
               const normalized =
-                count > 1 ? (idx / (count - 1)) * 2 - 1 : 0; // -1 .. +1
-              const angle = normalized * maxTiltDeg;
-              const arcDrop = Math.pow(normalized, 2) * arcAmplitude;
+                rowLen > 1 ? (rowIdx / (rowLen - 1)) * 2 - 1 : 0; // -1 .. +1
+              const angle = useTwoRowMobile ? 0 : normalized * maxTiltDeg;
+              const arcDrop = useTwoRowMobile
+                ? 0
+                : Math.pow(normalized, 2) * arcAmplitude;
               const badgeText = isExchangeHighlight
                 ? highlightBadge
                 : isOpeningRequired
@@ -437,7 +457,7 @@ export function PlayerHand({
 
               const cardProps: {
                 card: CardInstance;
-                size: "lg";
+                size: "sm" | "md" | "lg";
                 selected: boolean;
                 highlighted: boolean;
                 badge?: string;
@@ -445,7 +465,7 @@ export function PlayerHand({
                 onDoubleClick: () => void;
               } = {
                 card,
-                size: "lg",
+                size: cardSize,
                 selected,
                 highlighted: isOpeningRequired || isExchangeHighlight,
                 onClick: handleCardClick,
@@ -462,7 +482,9 @@ export function PlayerHand({
                     cardWrapperRefs.current[idx] = el;
                   }}
                   layout
-                  className="shrink-0"
+                  className={`shrink-0 transition-opacity ${
+                    dimmed ? "opacity-50 hover:opacity-90" : "opacity-100"
+                  }`}
                   onPointerDown={(e) => {
                     if (e.pointerType && e.pointerType !== "mouse") return;
                     if (e.button !== undefined && e.button !== 0) return;
@@ -488,7 +510,6 @@ export function PlayerHand({
                     btn?.focus();
                   }}
                   onPointerOver={(e) => {
-                    // Fallback strictly gated on threshold already crossed and zero-rect environments (jsdom)
                     const drag = dragPendingRef.current;
                     if (!drag || !dragActiveRef.current) return;
                     if (resolveCardIndexAtClientX(e.clientX) !== null) return;
@@ -497,24 +518,72 @@ export function PlayerHand({
                     applySpanSelection(idx);
                   }}
                   style={{
-                    marginLeft: idx === 0 ? 0 : `${overlapPx}px`,
-                    zIndex: idx + 1,
+                    marginLeft: rowIdx === 0 ? 0 : `${rowOverlapPx}px`,
+                    zIndex: rowIdx + 1,
                     transformOrigin: "bottom center"
                   }}
                   animate={{
-                    y: selected ? -26 : arcDrop,
+                    y: selected ? (useTwoRowMobile ? -14 : -26) : arcDrop,
                     rotate: selected ? 0 : angle
                   }}
                   whileHover={{
-                    y: selected ? -30 : arcDrop - 10
+                    y: selected ? (useTwoRowMobile ? -16 : -30) : arcDrop - 10
                   }}
                   transition={{ type: "spring", stiffness: 380, damping: 26 }}
                 >
                   <PlayingCard {...cardProps} />
                 </motion.div>
               );
-            })}
-          </div>
+            };
+
+            if (useTwoRowMobile) {
+              const splitIdx = Math.ceil(count / 2);
+              const topRow = cards.slice(0, splitIdx);
+              const bottomRow = cards.slice(splitIdx);
+              const rowCardWidth = 56;
+              const avail = Math.max(260, containerWidth - 24);
+              const calcRowOverlap = (len: number) => {
+                if (len <= 1) return 0;
+                const step = (avail - rowCardWidth) / (len - 1);
+                return Math.max(-38, Math.min(-6, Math.floor(step - rowCardWidth)));
+              };
+              const topOverlap = calcRowOverlap(topRow.length);
+              const bottomOverlap = calcRowOverlap(bottomRow.length);
+
+              return (
+                <div
+                  data-testid="player-hand-two-row"
+                  className="flex w-full max-w-full flex-col items-center gap-2 overflow-hidden"
+                >
+                  <div className="flex w-fit items-end justify-center px-2">
+                    {topRow.map((card, rIdx) =>
+                      renderCardItem(card, rIdx, rIdx, topRow.length, topOverlap, "sm")
+                    )}
+                  </div>
+                  <div className="flex w-fit items-end justify-center px-2">
+                    {bottomRow.map((card, rIdx) =>
+                      renderCardItem(
+                        card,
+                        splitIdx + rIdx,
+                        rIdx,
+                        bottomRow.length,
+                        bottomOverlap,
+                        "sm"
+                      )
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div className="mx-auto flex w-fit items-end justify-center px-6">
+                {cards.map((card, idx) =>
+                  renderCardItem(card, idx, idx, count, overlapPx, "lg")
+                )}
+              </div>
+            );
+          })()
         )}
       </div>
     </div>

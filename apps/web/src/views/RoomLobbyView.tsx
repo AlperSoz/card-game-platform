@@ -24,7 +24,7 @@ import { TURN_TIMER_OPTIONS, type BotDifficulty } from "@talo/protocol";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
 import { PendingJoinRequestsBanner } from "../components/lobby/PendingJoinRequestsBanner.js";
 import { RoomChatPanel } from "../components/social/RoomChatPanel.js";
-import { buildInviteShareUrl } from "../lib/storage.js";
+import { buildInviteShareUrl, shareUrlOrCopy } from "../lib/storage.js";
 import { getAllowedTeamIds, getTeamMeta } from "../lib/team-utils.js";
 import { useAppStore } from "../store/useAppStore.js";
 
@@ -32,7 +32,10 @@ export function RoomLobbyView() {
   const session = useAppStore((s) => s.session);
   const room = useAppStore((s) => s.room);
   const presets = useAppStore((s) => s.presets);
+  const friends = useAppStore((s) => s.friends);
   const chatMessages = useAppStore((s) => s.chatMessages);
+  const openPlayerProfile = useAppStore((s) => s.openPlayerProfile);
+  const inviteFriendToRoom = useAppStore((s) => s.inviteFriendToRoom);
   const leaveRoom = useAppStore((s) => s.leaveRoom);
   const setReady = useAppStore((s) => s.setReady);
   const takeSeat = useAppStore((s) => s.takeSeat);
@@ -132,16 +135,33 @@ export function RoomLobbyView() {
   }
 
   const copyText = async (value: string, type: "code" | "link") => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const outcome =
+      type === "link"
+        ? await shareUrlOrCopy(
+            value,
+            `Join ${room.name} on Talo`,
+            `Come play ${room.presetName} at my table!`
+          )
+        : await navigator.clipboard
+            .writeText(value)
+            .then(() => "copied" as const)
+            .catch(() => "failed" as const);
+    if (outcome !== "failed") {
       setCopiedType(type);
       pushToast({
         tone: "success",
-        title: type === "code" ? "Invite code copied" : "Invite link copied",
+        title:
+          outcome === "shared"
+            ? "Invite shared"
+            : type === "code"
+              ? "Invite code copied"
+              : "Invite link copied",
         message:
-          type === "code"
-            ? `Code ${room.inviteCode} copied to clipboard.`
-            : "Shareable room link copied to clipboard."
+          outcome === "shared"
+            ? "Sent via your device share sheet."
+            : type === "code"
+              ? `Code ${room.inviteCode} copied to clipboard.`
+              : "Shareable room link copied to clipboard."
       });
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -150,7 +170,7 @@ export function RoomLobbyView() {
         copyTimerRef.current = null;
         setCopiedType(null);
       }, 2000);
-    } catch {
+    } else {
       pushToast({
         tone: "info",
         title: "Copy manually",
@@ -168,6 +188,25 @@ export function RoomLobbyView() {
   };
 
   const emptySeatCount = Math.max(0, room.maxPlayers - room.players.length);
+  const roomMemberIds = new Set([
+    ...room.players.map((p) => p.playerId),
+    ...room.spectators.map((s) => s.playerId)
+  ]);
+  const invitableFriends =
+    session.accountKind === "registered"
+      ? friends.filter((f) => f.isOnline && !roomMemberIds.has(f.playerId))
+      : [];
+  const sessionWinEntries = Object.entries(room.sessionWins ?? {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([playerId, count]) => ({
+      playerId,
+      count,
+      name:
+        room.players.find((p) => p.playerId === playerId)?.displayName ??
+        room.spectators.find((s) => s.playerId === playerId)?.displayName ??
+        "Player"
+    }));
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -275,6 +314,26 @@ export function RoomLobbyView() {
         </div>
       )}
 
+      {sessionWinEntries.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-primary)]">
+            <Trophy className="h-3.5 w-3.5" />
+            <span>Tonight's Wins</span>
+          </span>
+          {sessionWinEntries.map((entry) => (
+            <span
+              key={entry.playerId}
+              className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-medium text-[var(--text-primary)]"
+            >
+              {entry.name}{" "}
+              <span className="font-mono font-bold text-[var(--accent-primary)]">
+                ×{entry.count}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Two-Column Lobby Grid */}
       <div className="mt-6 grid gap-6 lg:grid-cols-12">
         {/* Left: Players & Readiness */}
@@ -368,9 +427,21 @@ export function RoomLobbyView() {
                         </div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                              {player.displayName}
-                            </span>
+                            {!player.isBot && player.username ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openPlayerProfile(player.username!)
+                                }
+                                className="truncate text-left text-sm font-semibold text-[var(--text-primary)] transition hover:text-[var(--accent-primary)] hover:underline"
+                              >
+                                {player.displayName}
+                              </button>
+                            ) : (
+                              <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                                {player.displayName}
+                              </span>
+                            )}
                             {isSelf && (
                               <span className="text-[11px] text-[var(--text-muted)]">
                                 (You)
@@ -578,6 +649,50 @@ export function RoomLobbyView() {
               )}
             </div>
           </section>
+
+          {/* Online Friends Quick Invite */}
+          {invitableFriends.length > 0 && (
+            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+                  <UserPlus className="h-4 w-4 text-[var(--accent-primary)]" />
+                  <span>Invite Friends Online</span>
+                </h2>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {invitableFriends.length} online
+                </span>
+              </div>
+              <ul className="mt-3 space-y-2">
+                {invitableFriends.slice(0, 6).map((friend) => (
+                  <li
+                    key={friend.playerId}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 px-3 py-2 text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void openPlayerProfile(friend.username)}
+                      className="flex min-w-0 items-center gap-2 text-left"
+                    >
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--status-success)]" />
+                      <span className="truncate font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)]">
+                        {friend.displayName}
+                      </span>
+                      <span className="truncate text-[11px] text-[var(--text-muted)]">
+                        @{friend.username}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void inviteFriendToRoom(friend.playerId)}
+                      className="shrink-0 rounded-lg bg-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
+                    >
+                      Invite
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {/* Spectators Gallery */}
           {(room.spectators.length > 0 || isSpectator) && (

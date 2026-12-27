@@ -17,6 +17,13 @@ interface MatchResultsOverlayProps {
     | "chip_stack"
     | "net_profit"
     | undefined;
+  sessionWins?: Record<string, number> | undefined;
+  rematchReadyPlayerIds?: string[] | undefined;
+  isGuest?: boolean | undefined;
+  playerUsernames?: Record<string, string | null> | undefined;
+  onClickProfile?: ((username: string) => void) | undefined;
+  onToggleRematchReady?: (() => void) | undefined;
+  onOpenUpgradeModal?: (() => void) | undefined;
   onPlayAgain?: (() => void) | undefined;
   onReturnToLobby: () => void;
   onReturnToBuilder?: (() => void) | undefined;
@@ -27,10 +34,21 @@ export function MatchResultsOverlay({
   viewerPlayerId,
   isCasino = false,
   scoringMode,
+  sessionWins = {},
+  rematchReadyPlayerIds = [],
+  isGuest = false,
+  playerUsernames = {},
+  onClickProfile,
+  onToggleRematchReady,
+  onOpenUpgradeModal,
   onPlayAgain,
   onReturnToLobby,
   onReturnToBuilder
 }: MatchResultsOverlayProps) {
+  const viewerRematchReady = rematchReadyPlayerIds.includes(viewerPlayerId);
+  const sessionWinEntries = Object.entries(sessionWins)
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1]);
   const isNetProfit = scoringMode === "net_profit";
   const formatCasinoScore = (score: number): string => {
     if (!isNetProfit) return formatChips(score);
@@ -180,9 +198,19 @@ export function MatchResultsOverlay({
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                        {entry.displayName}
-                      </span>
+                      {playerUsernames[entry.playerId] && onClickProfile ? (
+                        <button
+                          type="button"
+                          onClick={() => onClickProfile(playerUsernames[entry.playerId]!)}
+                          className="truncate text-left text-sm font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] hover:underline"
+                        >
+                          {entry.displayName}
+                        </button>
+                      ) : (
+                        <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                          {entry.displayName}
+                        </span>
+                      )}
                       {entryTeamMeta && (
                         <span
                           className={`rounded-full border px-1.5 py-0.5 text-[9px] font-semibold ${entryTeamMeta.badgeClass}`}
@@ -234,7 +262,43 @@ export function MatchResultsOverlay({
           })}
         </ul>
 
-        <div className="mt-6 flex flex-col gap-2.5">
+        {sessionWinEntries.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 px-3 py-2 text-[11px]">
+            <span className="font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+              Tonight&apos;s Wins:
+            </span>
+            {sessionWinEntries.slice(0, 4).map(([pid, count]) => {
+              const name =
+                matchResult.placements.find((p) => p.playerId === pid)
+                  ?.displayName ?? "Player";
+              return (
+                <span
+                  key={pid}
+                  className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-primary)]"
+                >
+                  {name} {count}W
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {isGuest && onOpenUpgradeModal && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/10 px-3.5 py-2.5 text-xs">
+            <span className="text-[var(--text-primary)]">
+              Save your wins &amp; unlock free salon themes.
+            </span>
+            <button
+              type="button"
+              onClick={onOpenUpgradeModal}
+              className="shrink-0 rounded-lg bg-[var(--accent-primary)] px-3 py-1 text-[11px] font-bold text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+            >
+              Create Account
+            </button>
+          </div>
+        )}
+
+        <div className="mt-5 flex flex-col gap-2.5">
           {onPlayAgain && (
             <button
               type="button"
@@ -242,7 +306,30 @@ export function MatchResultsOverlay({
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
             >
               <Play className="h-4 w-4 fill-current" />
-              <span>Play Again</span>
+              <span>
+                Play Again
+                {rematchReadyPlayerIds.length > 0
+                  ? ` (${rematchReadyPlayerIds.length} ready)`
+                  : ""}
+              </span>
+            </button>
+          )}
+
+          {!onPlayAgain && onToggleRematchReady && (
+            <button
+              type="button"
+              onClick={onToggleRematchReady}
+              className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition ${
+                viewerRematchReady
+                  ? "border-[var(--status-success)]/50 bg-[var(--status-success)]/15 text-[var(--status-success)]"
+                  : "border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)]"
+              }`}
+            >
+              <span>
+                {viewerRematchReady
+                  ? `Ready for Rematch ✓ (${rematchReadyPlayerIds.length})`
+                  : "Ready for Rematch"}
+              </span>
             </button>
           )}
 

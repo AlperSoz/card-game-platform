@@ -151,52 +151,94 @@ export function HouseRulesPanel({
                     )}
 
                   {rule.controlType === "number" && (
-                    <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${rule.label}`}
-                        disabled={
-                          !isHost ||
-                          (rule.min !== undefined &&
-                            Number(currentValue) <= rule.min)
-                        }
-                        onClick={() =>
-                          onUpdateRule(
-                            rule.id,
-                            Math.max(
+                    <div className="flex flex-wrap items-center gap-2">
+                      {rule.options && rule.options.length > 0 && (
+                        <div className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                          {rule.options.map((opt) => {
+                            const numVal = Number(opt.value);
+                            const active = Number(currentValue) === numVal;
+                            return (
+                              <button
+                                key={String(opt.value)}
+                                type="button"
+                                disabled={!isHost}
+                                aria-pressed={active}
+                                onClick={() => onUpdateRule(rule.id, numVal)}
+                                className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                                  active
+                                    ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                                } disabled:cursor-not-allowed disabled:opacity-60`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${rule.label}`}
+                          disabled={
+                            !isHost ||
+                            (rule.min !== undefined &&
+                              Number(currentValue) <= rule.min)
+                          }
+                          onClick={() =>
+                            onUpdateRule(
+                              rule.id,
+                              Math.max(
+                                rule.min ?? -Infinity,
+                                Number(currentValue) - (rule.step ?? 1)
+                              )
+                            )
+                          }
+                          className="rounded p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <input
+                          type="number"
+                          aria-label={rule.label}
+                          disabled={!isHost}
+                          min={rule.min}
+                          max={rule.max}
+                          step={rule.step ?? 1}
+                          value={String(currentValue)}
+                          onChange={(e) => {
+                            const parsed = Number(e.target.value);
+                            if (!Number.isFinite(parsed)) return;
+                            const clamped = Math.max(
                               rule.min ?? -Infinity,
-                              Number(currentValue) - 1
+                              Math.min(rule.max ?? Infinity, Math.trunc(parsed))
+                            );
+                            onUpdateRule(rule.id, clamped);
+                          }}
+                          className="w-20 rounded bg-transparent px-1 py-0.5 text-center font-mono text-xs font-semibold text-[var(--text-primary)] focus:bg-[var(--bg-elevated)] focus:outline-none disabled:opacity-60"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Increase ${rule.label}`}
+                          disabled={
+                            !isHost ||
+                            (rule.max !== undefined &&
+                              Number(currentValue) >= rule.max)
+                          }
+                          onClick={() =>
+                            onUpdateRule(
+                              rule.id,
+                              Math.min(
+                                rule.max ?? Infinity,
+                                Number(currentValue) + (rule.step ?? 1)
+                              )
                             )
-                          )
-                        }
-                        className="rounded p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="min-w-8 text-center font-mono text-xs font-semibold text-[var(--text-primary)]">
-                        {String(currentValue)}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Increase ${rule.label}`}
-                        disabled={
-                          !isHost ||
-                          (rule.max !== undefined &&
-                            Number(currentValue) >= rule.max)
-                        }
-                        onClick={() =>
-                          onUpdateRule(
-                            rule.id,
-                            Math.min(
-                              rule.max ?? Infinity,
-                              Number(currentValue) + 1
-                            )
-                          )
-                        }
-                        className="rounded p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
+                          }
+                          className="rounded p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

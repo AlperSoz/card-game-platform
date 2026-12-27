@@ -65,6 +65,10 @@ export interface StorageRepository {
   getPresetById(id: string): PresetRecord | null;
   getPresetByShareCode(shareCode: string): PresetRecord | null;
   listCustomPresets(): PresetRecord[];
+  listCustomPresetSummaries(options?: {
+    limit?: number | undefined;
+    offset?: number | undefined;
+  }): import("@talo/protocol").PresetSummary[];
   listCustomPresetsByAuthor(playerId: string): PresetRecord[];
   updatePreset(id: string, definition: GameDefinition): PresetRecord | null;
   deletePreset(id: string): boolean;
@@ -76,6 +80,7 @@ export interface StorageRepository {
     playerId: string
   ): { liked: boolean; likeCount: number };
   getPresetLikeCounts(): Record<string, number>;
+  getPresetLikeCount(presetId: string): number;
   listUserLikedPresetIds(playerId: string): string[];
 
   upsertGuestUser(input: {
@@ -92,6 +97,7 @@ export interface StorageRepository {
     defaultCosmetics: ProfileCosmetics;
   }): StoredUserRecord;
   getUserById(playerId: string): StoredUserRecord | null;
+  getUsersByIds(playerIds: string[]): StoredUserRecord[];
   getUserByUsername(username: string): StoredUserRecord | null;
   listUsers(options?: {
     limit?: number | undefined;

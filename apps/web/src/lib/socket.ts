@@ -22,6 +22,7 @@ import type {
   RoomChatSendPayload,
   RoomReactionSendPayload,
   ServerToClientEvents,
+  SocialInviteFriendPayload,
   TableReaction
 } from "@talo/protocol";
 import { io, type Socket } from "socket.io-client";
@@ -234,6 +235,23 @@ export function emitLobbyStartMatch(
 export function emitLobbyRematch(socket: TaloClientSocket) {
   return withAckTimeout<{ matchId: string }>((done) => {
     socket.emit("lobby:rematch", done);
+  });
+}
+
+export function emitLobbyRematchReady(socket: TaloClientSocket) {
+  return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
+    (done) => {
+      socket.emit("lobby:rematch_ready", done);
+    }
+  );
+}
+
+export function emitSocialInviteFriend(
+  socket: TaloClientSocket,
+  payload: SocialInviteFriendPayload
+) {
+  return withAckTimeout<void>((done) => {
+    socket.emit("social:invite_friend", payload, done);
   });
 }
 

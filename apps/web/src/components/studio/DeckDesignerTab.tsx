@@ -34,6 +34,68 @@ export function DeckDesignerTab({ draft, onChange }: DeckDesignerTabProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [newTagInput, setNewTagInput] = useState("");
+  const [bulkRank, setBulkRank] = useState("");
+  const [bulkEffect, setBulkEffect] = useState<CardEffect["type"]>("clear_pile");
+
+  const uniqueRanks = useMemo(() => {
+    const ranks = new Set<string>();
+    for (const c of draft.deck.cards) ranks.add(c.rank);
+    return Array.from(ranks);
+  }, [draft.deck.cards]);
+
+  useEffect(() => {
+    if (!bulkRank && uniqueRanks[0]) {
+      setBulkRank(uniqueRanks[0]);
+    }
+  }, [bulkRank, uniqueRanks]);
+
+  const makeDefaultEffect = (type: CardEffect["type"]): CardEffect => {
+    switch (type) {
+      case "wild":
+        return { type: "wild" };
+      case "clear_pile":
+        return { type: "clear_pile" };
+      case "burn_on_four_of_rank":
+        return { type: "burn_on_four_of_rank" };
+      case "choose_suit":
+        return { type: "choose_suit", target: "suit" };
+      case "skip_next":
+        return { type: "skip_next", count: 1 };
+      case "reverse_direction":
+        return { type: "reverse_direction", actsAsSkipInTwoPlayer: true };
+      case "force_draw":
+        return { type: "force_draw", count: 2, stackable: true };
+    }
+  };
+
+  const applyBulkEffect = (action: "add" | "remove") => {
+    if (!bulkRank) return;
+    onChange((prev) => ({
+      ...prev,
+      deck: {
+        ...prev.deck,
+        cards: prev.deck.cards.map((card) => {
+          if (card.rank !== bulkRank) return card;
+          if (action === "remove") {
+            return {
+              ...card,
+              effects: card.effects.filter((e) => e.type !== bulkEffect)
+            };
+          }
+          if (card.effects.some((e) => e.type === bulkEffect)) return card;
+          return {
+            ...card,
+            effects: [...card.effects, makeDefaultEffect(bulkEffect)]
+          };
+        })
+      }
+    }));
+  };
+
+  const bulkMatchCount = useMemo(
+    () => draft.deck.cards.filter((c) => c.rank === bulkRank).length,
+    [draft.deck.cards, bulkRank]
+  );
 
   useEffect(() => {
     if (selectedIndex >= draft.deck.cards.length) {
@@ -264,6 +326,63 @@ export function DeckDesignerTab({ draft, onChange }: DeckDesignerTabProps) {
             className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/50"
           >
             Minimal 20
+          </button>
+        </div>
+      </div>
+
+      {/* Bulk Edit by Rank Utility */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+          <span className="font-semibold text-[var(--text-primary)]">
+            Bulk Edit by Rank:
+          </span>
+          <select
+            aria-label="Bulk edit rank"
+            value={bulkRank}
+            onChange={(e) => setBulkRank(e.target.value)}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+          >
+            {uniqueRanks.map((rank) => (
+              <option key={rank} value={rank}>
+                Rank {rank}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Bulk edit effect"
+            value={bulkEffect}
+            onChange={(e) => setBulkEffect(e.target.value as CardEffect["type"])}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+          >
+            <option value="clear_pile">Clear Pile</option>
+            <option value="burn_on_four_of_rank">Burn on 4 of Rank</option>
+            <option value="wild">Wild</option>
+            <option value="choose_suit">Choose Suit / Color</option>
+            <option value="skip_next">Skip Next</option>
+            <option value="reverse_direction">Reverse Direction</option>
+            <option value="force_draw">Force Draw (+2)</option>
+          </select>
+          <span className="text-[var(--text-muted)]">
+            ({bulkMatchCount} card{bulkMatchCount === 1 ? "" : "s"})
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={bulkMatchCount === 0}
+            onClick={() => applyBulkEffect("add")}
+            className="rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-3 py-1.5 font-semibold text-[var(--accent-primary)] hover:bg-[var(--accent-primary)]/20 disabled:opacity-40"
+          >
+            Add to All
+          </button>
+          <button
+            type="button"
+            disabled={bulkMatchCount === 0}
+            onClick={() => applyBulkEffect("remove")}
+            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 font-medium text-[var(--text-muted)] hover:border-[var(--status-danger)]/50 hover:text-[var(--status-danger)] disabled:opacity-40"
+          >
+            Remove from All
           </button>
         </div>
       </div>

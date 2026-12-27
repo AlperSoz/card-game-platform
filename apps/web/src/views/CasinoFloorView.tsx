@@ -34,7 +34,7 @@ function CasinoGameCard({
 }: CasinoTableCardProps) {
   const minBots = Math.max(0, preset.minPlayers - 1);
   const maxBots = Math.max(minBots, preset.maxPlayers - 1);
-  const defaultBots = preset.minPlayers === 1 ? 0 : Math.min(2, maxBots);
+  const defaultBots = preset.minPlayers === 1 ? 0 : Math.min(3, maxBots);
 
   const [botCount, setBotCount] = useState(defaultBots);
   const [difficulty, setDifficulty] = useState<BotDifficulty>("standard");
@@ -193,6 +193,8 @@ export function CasinoFloorView() {
   const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
   const isLoadingLobbies = useAppStore((s) => s.isLoadingLobbies);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
+  const subscribeLobbyBrowser = useAppStore((s) => s.subscribeLobbyBrowser);
+  const unsubscribeLobbyBrowser = useAppStore((s) => s.unsubscribeLobbyBrowser);
   const joinRoom = useAppStore((s) => s.joinRoom);
   const quickSeatCasino = useAppStore((s) => s.quickSeatCasino);
   const openHostModalForPreset = useAppStore((s) => s.openHostModalForPreset);
@@ -201,12 +203,16 @@ export function CasinoFloorView() {
   const [inviteCode, setInviteCode] = useState("");
 
   useEffect(() => {
+    subscribeLobbyBrowser();
     void refreshLobbies();
     const timer = window.setInterval(() => {
       void refreshLobbies();
     }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [refreshLobbies]);
+    return () => {
+      unsubscribeLobbyBrowser();
+      window.clearInterval(timer);
+    };
+  }, [refreshLobbies, subscribeLobbyBrowser, unsubscribeLobbyBrowser]);
 
   const friendIdSet = new Set(friends.map((f) => f.playerId));
   const isFriendLobby = (lobby: (typeof lobbies)[number]) =>

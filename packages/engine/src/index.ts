@@ -6,6 +6,7 @@ export {
   BlindLevelSchema,
   CardArtIconSchema,
   CardEffectSchema,
+  CardEffectTypeSchema,
   CardTemplateSchema,
   ClimbComboPlayRulesSchema,
   ComboKindSchema,
@@ -37,6 +38,7 @@ export {
   type BlindLevel,
   type CardArtIcon,
   type CardEffect,
+  type CardEffectType,
   type CardTemplate,
   type ClimbComboPlayRules,
   type ComboKind,
@@ -120,6 +122,7 @@ export { filterStateForPlayer } from "./visibility.js";
 export {
   applyIntent,
   createMatch,
+  replaceSeatPlayerInMatch,
   validateIntent,
   type CreateMatchOptions
 } from "./reducer.js";

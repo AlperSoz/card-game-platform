@@ -35,8 +35,10 @@ export type TurnTimerSeconds = z.infer<typeof TurnTimerSecondsSchema>;
 export const SpectatorSchema = z.object({
   playerId: z.string().min(1),
   displayName: DisplayNameSchema,
+  username: z.string().nullable().default(null),
   isConnected: z.boolean(),
-  joinedAt: z.string().min(1)
+  joinedAt: z.string().min(1),
+  queuedForSeat: z.boolean().default(false)
 });
 export type Spectator = z.infer<typeof SpectatorSchema>;
 
@@ -85,12 +87,14 @@ export type TableReaction = z.infer<typeof TableReactionSchema>;
 export const LobbyPlayerSchema = z.object({
   playerId: z.string().min(1),
   displayName: DisplayNameSchema,
+  username: z.string().nullable().default(null),
   seatIndex: z.number().int().min(0),
   isHost: z.boolean(),
   isReady: z.boolean(),
   isConnected: z.boolean(),
   disconnectedAt: z.string().min(1).nullable(),
   isBot: z.boolean().default(false),
+  isBotTakeover: z.boolean().default(false),
   botDifficulty: BotDifficultySchema.nullable().default(null),
   teamId: TeamIdSchema.nullable().default(null)
 });
@@ -113,6 +117,9 @@ export const PublicLobbySummarySchema = z.object({
   visibility: RoomVisibilitySchema,
   status: RoomStatusSchema,
   playerCount: z.number().int().min(0),
+  botCount: z.number().int().min(0).default(0),
+  requiresApproval: z.boolean().default(false),
+  summaryTags: z.array(z.string()).default([]),
   spectatorCount: z.number().int().min(0).default(0),
   turnTimerSeconds: TurnTimerSecondsSchema.default(0),
   teamsEnabled: z.boolean().default(false),
@@ -130,6 +137,7 @@ export const RoomSnapshotSchema = z.object({
   inviteCode: z.string().min(1),
   name: z.string().min(1),
   visibility: RoomVisibilitySchema,
+  requiresApproval: z.boolean().default(false),
   status: RoomStatusSchema,
   hostPlayerId: z.string().min(1),
   presetId: z.string().min(1),
@@ -157,11 +165,14 @@ export const RoomSnapshotSchema = z.object({
   activeTurnDeadline: TurnDeadlineSchema.nullable().default(null),
   activeMatchId: z.string().min(1).nullable(),
   lastMatchResult: MatchResultSchema.nullable(),
+  sessionWins: z.record(z.number().int().min(0)).default({}),
+  rematchReadyPlayerIds: z.array(z.string()).default([]),
   createdAt: z.string().min(1)
 });
 export type RoomSnapshot = z.infer<typeof RoomSnapshotSchema>;
 
 export const ListLobbiesResponseSchema = z.object({
-  lobbies: PublicLobbySummarySchema.array()
+  lobbies: PublicLobbySummarySchema.array(),
+  activeHumanPlayers: z.number().int().min(0).default(0)
 });
 export type ListLobbiesResponse = z.infer<typeof ListLobbiesResponseSchema>;

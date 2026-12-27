@@ -102,6 +102,10 @@ export function App() {
     (s) => s.cancelPendingJoinRequest
   );
   const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
+  const incomingRoomInvite = useAppStore((s) => s.incomingRoomInvite);
+  const acceptIncomingRoomInvite = useAppStore((s) => s.acceptIncomingRoomInvite);
+  const dismissIncomingRoomInvite = useAppStore((s) => s.dismissIncomingRoomInvite);
+  const openPlayerProfile = useAppStore((s) => s.openPlayerProfile);
   const pushToast = useAppStore((s) => s.pushToast);
   const profile = useAppStore((s) => s.profile);
   const theme = useAppStore((s) => s.theme);
@@ -194,6 +198,7 @@ export function App() {
             onClone={(presetId) => void openBuilderClone(presetId)}
             onEdit={(presetId) => void openBuilderEdit(presetId)}
             onDelete={(presetId) => void deleteCustomPreset(presetId)}
+            onClickProfile={(username) => void openPlayerProfile(username)}
             onNotifyCopy={(title, message) =>
               pushToast({ tone: "success", title, message })
             }
@@ -209,6 +214,37 @@ export function App() {
         pending={pendingJoinApproval}
         onCancel={() => void cancelPendingJoinRequest()}
       />
+      {incomingRoomInvite && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-16 z-[75] flex w-[min(92vw,420px)] -translate-x-1/2 items-center justify-between gap-3 rounded-2xl border border-[var(--accent-primary)]/60 bg-[var(--bg-surface)]/95 px-4 py-3 shadow-2xl backdrop-blur-md"
+        >
+          <div className="min-w-0 text-xs">
+            <p className="font-bold text-[var(--accent-primary)]">
+              Table Invite from {incomingRoomInvite.fromDisplayName}
+            </p>
+            <p className="truncate text-[var(--text-muted)]">
+              {incomingRoomInvite.roomName} · {incomingRoomInvite.presetName}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void acceptIncomingRoomInvite()}
+              className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-bold text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+            >
+              Join
+            </button>
+            <button
+              type="button"
+              onClick={dismissIncomingRoomInvite}
+              className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
         </div>
       </ErrorBoundary>
     </MotionConfig>

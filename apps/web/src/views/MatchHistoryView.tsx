@@ -14,7 +14,8 @@ import {
   X
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../hooks/useFocusTrap.js";
 import {
   computeCareerStats,
   findPlayerPlacement,
@@ -47,14 +48,8 @@ function MatchScorecardModal({
   onClose: () => void;
   onPlayAgain: (presetId: string, presetName: string) => void;
 }) {
-  useEffect(() => {
-    if (!record) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [record, onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, record !== null, onClose);
 
   if (!record) return null;
 
@@ -69,6 +64,7 @@ function MatchScorecardModal({
       }}
     >
       <motion.div
+        ref={dialogRef}
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl"
@@ -277,8 +273,11 @@ export function MatchHistoryView() {
     useState<MatchResultRecord | null>(null);
 
   useEffect(() => {
-    void refreshMatchHistory();
-  }, [refreshMatchHistory]);
+    void refreshMatchHistory(
+      presetFilter === "all" ? undefined : presetFilter,
+      scope
+    );
+  }, [refreshMatchHistory, scope, presetFilter]);
 
   const playerIdentity = useMemo(
     () =>

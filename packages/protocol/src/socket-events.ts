@@ -50,6 +50,8 @@ export const LobbyCreatePayloadSchema = z.object({
   name: z.string().trim().min(1).max(40),
   presetId: z.string().min(1),
   visibility: RoomVisibilitySchema.default("public"),
+  requiresApproval: z.boolean().optional(),
+  teamsEnabled: z.boolean().optional(),
   houseRuleOverrides: z.record(HouseRuleValueSchema).optional(),
   botCount: z.number().int().min(0).max(5).optional(),
   botDifficulty: BotDifficultySchema.optional(),
@@ -277,6 +279,46 @@ export interface MatchAfkAutoActionEvent {
   actionSummary: string;
 }
 
+export const SocialInviteFriendPayloadSchema = z.object({
+  friendPlayerId: z.string().min(1)
+});
+export type SocialInviteFriendPayload = z.infer<
+  typeof SocialInviteFriendPayloadSchema
+>;
+
+export interface SocialInviteReceivedEvent {
+  roomId: string;
+  roomName: string;
+  inviteCode: string;
+  presetName: string;
+  fromPlayerId: string;
+  fromDisplayName: string;
+  fromUsername: string | null;
+  visibility: "public" | "private";
+}
+
+export interface MatchSeatBotTakeoverEvent {
+  roomId: string;
+  matchId: string;
+  playerId: string;
+  displayName: string;
+}
+
+export interface MatchSeatReclaimedEvent {
+  roomId: string;
+  matchId: string;
+  playerId: string;
+  displayName: string;
+}
+
+export interface MatchSeatSwappedEvent {
+  roomId: string;
+  matchId: string;
+  replacedBotName: string;
+  newPlayerId: string;
+  newDisplayName: string;
+}
+
 export interface ServerRestartingEvent {
   message: string;
   reconnectAfterMs: number;
@@ -342,6 +384,15 @@ export interface ClientToServerEvents {
   "lobby:rematch": (
     ack?: (res: AckResult<{ matchId: string }>) => void
   ) => void;
+  "lobby:rematch_ready": (
+    ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
+  ) => void;
+  "lobby:subscribe_browser": () => void;
+  "lobby:unsubscribe_browser": () => void;
+  "social:invite_friend": (
+    payload: SocialInviteFriendPayload,
+    ack?: (res: AckResult) => void
+  ) => void;
   "lobby:set_teams_enabled": (
     payload: LobbySetTeamsEnabledPayload,
     ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
@@ -390,6 +441,10 @@ export interface ServerToClientEvents {
   "match:aborted": (payload: MatchAbortedEvent) => void;
   "match:turn_timer": (payload: MatchTurnTimerEvent) => void;
   "match:afk_auto_action": (payload: MatchAfkAutoActionEvent) => void;
+  "match:seat_bot_takeover": (payload: MatchSeatBotTakeoverEvent) => void;
+  "match:seat_reclaimed": (payload: MatchSeatReclaimedEvent) => void;
+  "match:seat_swapped": (payload: MatchSeatSwappedEvent) => void;
+  "social:invite_received": (payload: SocialInviteReceivedEvent) => void;
   "server:restarting": (payload: ServerRestartingEvent) => void;
   "error:protocol": (payload: ProtocolError) => void;
 }

@@ -92,9 +92,12 @@ describe("Phase 15 — Card Fan Fix, Poker Fold Disable, Friend Pinning & Commun
           visibility: "public",
           status: "lobby",
           playerCount: 1,
+          botCount: 0,
           spectatorCount: 0,
           turnTimerSeconds: 30,
+          requiresApproval: false,
           teamsEnabled: false,
+          summaryTags: [],
           minPlayers: 2,
           maxPlayers: 6,
           hostPlayerId: "u-friend",
@@ -130,6 +133,7 @@ describe("Phase 15 — Card Fan Fix, Poker Fold Disable, Friend Pinning & Commun
         updatedAt: "2026-01-02T00:00:00Z",
         authorPlayerId: "a",
         authorDisplayName: "Alice",
+        authorUsername: "alice",
         likeCount: 1,
         likedByMe: false,
         playCount: 50
@@ -149,6 +153,7 @@ describe("Phase 15 — Card Fan Fix, Poker Fold Disable, Friend Pinning & Commun
         updatedAt: "2026-01-01T00:00:00Z",
         authorPlayerId: "b",
         authorDisplayName: "Bob",
+        authorUsername: "bob",
         likeCount: 12,
         likedByMe: true,
         playCount: 10

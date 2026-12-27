@@ -175,7 +175,13 @@ export const PRESIDENT_PRESET: GameDefinition = {
       controlType: "boolean",
       defaultValue: true,
       applyWhen: false,
-      patches: [{ op: "strip_effects_by_tag", tag: "clear_card" }]
+      patches: [
+        {
+          op: "strip_effects_by_tag",
+          tag: "clear_card",
+          effectType: "clear_pile"
+        }
+      ]
     },
     {
       id: "lockoutOnPass",

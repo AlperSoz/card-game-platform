@@ -100,6 +100,7 @@ const OWNED_PRESET: PresetSummary = {
   updatedAt: "2026-12-19T12:00:00.000Z",
   authorPlayerId: "usr_guest",
   authorDisplayName: "AlperGuest",
+  authorUsername: "alperguest",
   likeCount: 0,
   likedByMe: false,
   playCount: 0
@@ -120,6 +121,7 @@ const OTHER_PRESET: PresetSummary = {
   updatedAt: "2026-12-19T12:00:00.000Z",
   authorPlayerId: "usr_someone_else",
   authorDisplayName: "Besa",
+  authorUsername: "besa",
   likeCount: 0,
   likedByMe: false,
   playCount: 0
@@ -209,7 +211,7 @@ describe("Phase 10 — Profiles, Auth, Entitlements & Ownership UI", () => {
 
     expect(screen.getByText("AlperGuest")).toBeInTheDocument();
     expect(screen.getByText("Guest")).toBeInTheDocument();
-    expect(screen.getByText("1,250 virtual chips")).toBeInTheDocument();
+    expect(screen.queryByText(/virtual chips/i)).not.toBeInTheDocument();
     expect(screen.getByText("25%")).toBeInTheDocument();
     expect(screen.getByText("Murlan")).toBeInTheDocument();
     expect(screen.getByText("1 / 3 unlocked")).toBeInTheDocument();

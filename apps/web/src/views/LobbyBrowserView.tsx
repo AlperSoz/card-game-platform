@@ -92,9 +92,10 @@ export function LobbyBrowserView() {
   const setLobbySearchQuery = useAppStore((s) => s.setLobbySearchQuery);
   const toggleFavoritePreset = useAppStore((s) => s.toggleFavoritePreset);
   const refreshLobbies = useAppStore((s) => s.refreshLobbies);
+  const subscribeLobbyBrowser = useAppStore((s) => s.subscribeLobbyBrowser);
+  const unsubscribeLobbyBrowser = useAppStore((s) => s.unsubscribeLobbyBrowser);
+  const activeHumanPlayers = useAppStore((s) => s.activeHumanPlayers);
   const joinRoom = useAppStore((s) => s.joinRoom);
-  const playtestPresetWithBots = useAppStore((s) => s.playtestPresetWithBots);
-  const quickSeatCasino = useAppStore((s) => s.quickSeatCasino);
   const createRoom = useAppStore((s) => s.createRoom);
   const setTeamsEnabled = useAppStore((s) => s.setTeamsEnabled);
   const autoBalanceTeams = useAppStore((s) => s.autoBalanceTeams);
@@ -103,36 +104,28 @@ export function LobbyBrowserView() {
   const [inviteCode, setInviteCode] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [launchingModeId, setLaunchingModeId] = useState<string | null>(null);
+  const [openHybridTable, setOpenHybridTable] = useState(true);
 
   const handleQuickPlay = async (mode: (typeof QUICK_PLAY_MODES)[number]) => {
     if (launchingModeId) return;
     setLaunchingModeId(mode.id);
     try {
-      if (mode.teams) {
-        const created = await createRoom({
-          name: "2v2 Murlan Quick Play",
-          presetId: mode.presetId,
-          visibility: "private",
-          botCount: mode.botCount,
-          botDifficulty: "standard"
-        });
-        if (created) {
+      const visibility = openHybridTable ? "public" : "private";
+      const created = await createRoom({
+        name: openHybridTable ? `${mode.label} Table` : `${mode.label} Solo`,
+        presetId: mode.presetId,
+        visibility,
+        requiresApproval: openHybridTable,
+        teamsEnabled: mode.teams,
+        botCount: mode.botCount,
+        botDifficulty: "standard"
+      });
+      if (created) {
+        if (mode.teams) {
           await setTeamsEnabled(true);
           await autoBalanceTeams();
-          await startMatch();
         }
-      } else if (mode.category === "casino") {
-        await quickSeatCasino(mode.presetId, {
-          presetName: mode.label,
-          botCount: mode.botCount,
-          difficulty: "standard"
-        });
-      } else {
-        await playtestPresetWithBots(mode.presetId, {
-          presetName: mode.label,
-          botCount: mode.botCount,
-          difficulty: "standard"
-        });
+        await startMatch();
       }
     } finally {
       setLaunchingModeId(null);
@@ -140,12 +133,16 @@ export function LobbyBrowserView() {
   };
 
   useEffect(() => {
+    subscribeLobbyBrowser();
     void refreshLobbies();
     const timer = window.setInterval(() => {
       void refreshLobbies();
     }, 15_000);
-    return () => window.clearInterval(timer);
-  }, [refreshLobbies]);
+    return () => {
+      unsubscribeLobbyBrowser();
+      window.clearInterval(timer);
+    };
+  }, [refreshLobbies, subscribeLobbyBrowser, unsubscribeLobbyBrowser]);
 
   const presetSourceById = useMemo(() => {
     const map = new Map<string, "builtin" | "custom">();
@@ -261,6 +258,12 @@ export function LobbyBrowserView() {
           </h1>
           <p className="mt-1 text-sm text-[var(--text-muted)]">
             Join an open public table, enter a 6-character invite code, or host your own room.
+            {activeHumanPlayers > 0 && (
+              <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[var(--status-success)]/35 bg-[var(--status-success)]/12 px-2 py-0.5 text-[11px] font-semibold text-[var(--status-success)]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
+                {activeHumanPlayers} online
+              </span>
+            )}
           </p>
         </div>
 
@@ -303,16 +306,29 @@ export function LobbyBrowserView() {
         aria-label="Quick Play vs Bots"
         className="mt-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 p-4"
       >
-        <div className="mb-3 flex items-center gap-2">
-          <Bot className="h-4 w-4 text-[var(--accent-primary)]" />
-          <h2 className="font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
-            Quick Play vs Bots
-          </h2>
-          <span className="text-[11px] text-[var(--text-muted)]">
-            Instant 1-click tables
-          </span>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-[var(--accent-primary)]" />
+            <h2 className="font-['Space_Grotesk'] text-sm font-bold text-[var(--text-primary)]">
+              Quick Play vs Bots
+            </h2>
+            <span className="hidden text-[11px] text-[var(--text-muted)] sm:inline">
+              Instant 1-click tables
+            </span>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/80 px-3 py-1 text-[11px] text-[var(--text-muted)]">
+            <input
+              type="checkbox"
+              checked={openHybridTable}
+              onChange={(e) => setOpenHybridTable(e.target.checked)}
+              className="h-3.5 w-3.5 accent-[var(--accent-primary)]"
+            />
+            <span className={openHybridTable ? "font-semibold text-[var(--accent-primary)]" : ""}>
+              Open Table (Host Approves)
+            </span>
+          </label>
         </div>
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
           {QUICK_PLAY_MODES.map((mode) => {
             const busy = launchingModeId === mode.id;
             const disabled = launchingModeId !== null;

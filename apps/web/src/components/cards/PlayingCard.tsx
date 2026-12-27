@@ -194,7 +194,7 @@ export function PlayingCard({
     : highlighted
       ? "ring-2 ring-[var(--accent-primary)]/70 playing-card-shadow"
       : isNoir
-        ? "ring-1 ring-white/15"
+        ? "ring-1 ring-white/30 shadow-[0_6px_16px_rgba(0,0,0,0.55)]"
         : isGilded
           ? "ring-1 ring-[#C99B4B]/45 playing-card-shadow"
           : "ring-1 ring-black/15 playing-card-shadow";
@@ -213,17 +213,18 @@ export function PlayingCard({
         ? "text-sm font-bold"
         : "text-base font-bold";
 
-  const cornerPipSize = isFourColor
-    ? size === "sm"
-      ? "mt-0.5 h-3 w-3"
-      : size === "md"
-        ? "mt-0.5 h-3.5 w-3.5"
-        : "mt-0.5 h-4 w-4"
-    : size === "sm"
-      ? "mt-0.5 h-2.5 w-2.5"
-      : size === "md"
+  const cornerPipSize =
+    isFourColor || isGilded
+      ? size === "sm"
         ? "mt-0.5 h-3 w-3"
-        : "mt-0.5 h-3.5 w-3.5";
+        : size === "md"
+          ? "mt-0.5 h-3.5 w-3.5"
+          : "mt-0.5 h-4 w-4"
+      : size === "sm"
+        ? "mt-0.5 h-2.5 w-2.5"
+        : size === "md"
+          ? "mt-0.5 h-3 w-3"
+          : "mt-0.5 h-3.5 w-3.5";
 
   const centerSuitSize = isFourColor
     ? size === "sm"

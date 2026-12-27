@@ -42,6 +42,7 @@ function toSummary(
     updatedAt: record.updatedAt,
     authorPlayerId: record.authorPlayerId,
     authorDisplayName: record.authorDisplayName,
+    authorUsername: record.authorUsername ?? null,
     likeCount: isCustom ? (likeCounts?.[record.id] ?? record.likeCount ?? 0) : 0,
     likedByMe: isCustom ? (likedSet?.has(record.id) ?? record.likedByMe ?? false) : false,
     playCount: isCustom ? (record.playCount ?? 0) : 0
@@ -64,6 +65,7 @@ function builtinToRecord(definition: GameDefinition): PresetRecord {
     updatedAt: null,
     authorPlayerId: null,
     authorDisplayName: null,
+    authorUsername: null,
     likeCount: 0,
     likedByMe: false,
     playCount: 0,
@@ -82,7 +84,10 @@ function generateShareCode(): string {
 export class PresetService {
   constructor(private readonly storage: StorageRepository) {}
 
-  listPresets(viewerPlayerId?: string | null): PresetSummary[] {
+  listPresets(
+    viewerPlayerId?: string | null,
+    options?: { limit?: number | undefined; offset?: number | undefined }
+  ): PresetSummary[] {
     const builtins = Object.values(BUILTIN_PRESETS).map((def) =>
       toSummary(builtinToRecord(def))
     );
@@ -91,8 +96,12 @@ export class PresetService {
       ? new Set(this.storage.listUserLikedPresetIds(viewerPlayerId))
       : undefined;
     const custom = this.storage
-      .listCustomPresets()
-      .map((rec) => toSummary(rec, likeCounts, likedSet));
+      .listCustomPresetSummaries(options)
+      .map((sum) => ({
+        ...sum,
+        likeCount: likeCounts[sum.id] ?? 0,
+        likedByMe: likedSet?.has(sum.id) ?? false
+      }));
     return [...builtins, ...custom];
   }
 
@@ -126,14 +135,14 @@ export class PresetService {
       this.storage.getPresetByShareCode(key.toUpperCase());
     if (!record) return null;
 
-    const likeCounts = this.storage.getPresetLikeCounts();
-    const likedSet = viewerPlayerId
-      ? new Set(this.storage.listUserLikedPresetIds(viewerPlayerId))
-      : undefined;
+    const likeCount = this.storage.getPresetLikeCount(record.id);
+    const likedByMe = viewerPlayerId
+      ? this.storage.listUserLikedPresetIds(viewerPlayerId).includes(record.id)
+      : false;
     return {
       ...record,
-      likeCount: likeCounts[record.id] ?? 0,
-      likedByMe: likedSet?.has(record.id) ?? false
+      likeCount,
+      likedByMe
     };
   }
 

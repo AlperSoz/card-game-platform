@@ -11,6 +11,7 @@ import {
   type AccountKind,
   type MatchResultRecord,
   type PresetRecord,
+  type PresetSummary,
   type ProfileCosmetics,
   type UserRole
 } from "@talo/protocol";
@@ -33,6 +34,7 @@ interface PresetRow {
   definition_json: string;
   author_player_id: string | null;
   author_display_name: string | null;
+  author_username?: string | null;
   play_count: number | null;
   created_at: string;
   updated_at: string;
@@ -102,6 +104,7 @@ function mapPresetRow(row: PresetRow): PresetRecord {
     updatedAt: row.updated_at,
     authorPlayerId: row.author_player_id ?? null,
     authorDisplayName: row.author_display_name ?? null,
+    authorUsername: row.author_username ?? null,
     likeCount: 0,
     likedByMe: false,
     playCount: typeof row.play_count === "number" ? Math.max(0, row.play_count) : 0,
@@ -530,20 +533,83 @@ export class SqliteStorageRepository implements StorageRepository {
 
   listCustomPresets(): PresetRecord[] {
     const stmt = this.db.prepare(`
-      SELECT ${PRESET_SELECT_COLUMNS}
-      FROM custom_presets
-      ORDER BY updated_at DESC, id ASC
+      SELECT cp.id, cp.share_code, cp.name, cp.version, cp.definition_json, cp.author_player_id, cp.author_display_name, u.username AS author_username, cp.play_count, cp.created_at, cp.updated_at
+      FROM custom_presets cp
+      LEFT JOIN users u ON u.player_id = cp.author_player_id
+      ORDER BY cp.updated_at DESC, cp.id ASC
     `);
     const rows = stmt.all() as unknown as PresetRow[];
     return rows.map(mapPresetRow);
   }
 
+  listCustomPresetSummaries(
+    options: { limit?: number | undefined; offset?: number | undefined } = {}
+  ): PresetSummary[] {
+    const limit = Math.max(1, Math.min(options.limit ?? 200, 500));
+    const offset = Math.max(0, options.offset ?? 0);
+    const stmt = this.db.prepare(`
+      SELECT cp.id, cp.share_code, cp.name, cp.version, cp.definition_json, cp.author_player_id, cp.author_display_name, u.username AS author_username, cp.play_count, cp.created_at, cp.updated_at
+      FROM custom_presets cp
+      LEFT JOIN users u ON u.player_id = cp.author_player_id
+      ORDER BY cp.updated_at DESC, cp.id ASC
+      LIMIT ? OFFSET ?
+    `);
+    const rows = stmt.all(limit, offset) as unknown as PresetRow[];
+    const summaries: PresetSummary[] = [];
+    for (const row of rows) {
+      try {
+        // Lightweight metadata extract — avoids running full GameDefinitionSchema.parse()
+        // on every custom deck synchronously on GET /api/presets.
+        const raw = JSON.parse(row.definition_json) as {
+          meta?: {
+            name?: string;
+            description?: string;
+            version?: string;
+            category?: "classic" | "casino";
+            minPlayers?: number;
+            maxPlayers?: number;
+          };
+          houseRules?: PresetSummary["houseRules"];
+        };
+        const meta = raw.meta ?? {};
+        summaries.push({
+          id: row.id,
+          shareCode: row.share_code,
+          source: "custom",
+          name: typeof meta.name === "string" ? meta.name : row.name,
+          description:
+            typeof meta.description === "string" ? meta.description : "",
+          version: typeof meta.version === "string" ? meta.version : row.version,
+          category: meta.category === "casino" ? "casino" : "classic",
+          minPlayers:
+            typeof meta.minPlayers === "number" ? meta.minPlayers : 2,
+          maxPlayers:
+            typeof meta.maxPlayers === "number" ? meta.maxPlayers : 6,
+          houseRules: Array.isArray(raw.houseRules) ? raw.houseRules : [],
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          authorPlayerId: row.author_player_id ?? null,
+          authorDisplayName: row.author_display_name ?? null,
+          authorUsername: row.author_username ?? null,
+          likeCount: 0,
+          likedByMe: false,
+          playCount:
+            typeof row.play_count === "number" ? Math.max(0, row.play_count) : 0
+        });
+      } catch {
+        // Skip corrupted row without crashing catalog listing
+      }
+    }
+    return summaries;
+  }
+
   listCustomPresetsByAuthor(playerId: string): PresetRecord[] {
     const stmt = this.db.prepare(`
-      SELECT ${PRESET_SELECT_COLUMNS}
-      FROM custom_presets
-      WHERE author_player_id = ?
-      ORDER BY updated_at DESC, id ASC
+      SELECT cp.id, cp.share_code, cp.name, cp.version, cp.definition_json, cp.author_player_id, cp.author_display_name, u.username AS author_username, cp.play_count, cp.created_at, cp.updated_at
+      FROM custom_presets cp
+      LEFT JOIN users u ON u.player_id = cp.author_player_id
+      WHERE cp.author_player_id = ?
+      ORDER BY cp.updated_at DESC, cp.id ASC
     `);
     const rows = stmt.all(playerId) as unknown as PresetRow[];
     return rows.map(mapPresetRow);
@@ -603,6 +669,15 @@ export class SqliteStorageRepository implements StorageRepository {
       counts[row.preset_id] = Number(row.cnt);
     }
     return counts;
+  }
+
+  getPresetLikeCount(presetId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) as cnt FROM preset_likes WHERE preset_id = ?"
+      )
+      .get(presetId) as { cnt: number } | undefined;
+    return row ? Number(row.cnt) : 0;
   }
 
   listUserLikedPresetIds(playerId: string): string[] {
@@ -772,6 +847,17 @@ export class SqliteStorageRepository implements StorageRepository {
     );
     const row = stmt.get(playerId) as UserRow | undefined;
     return row ? mapUserRow(row) : null;
+  }
+
+  getUsersByIds(playerIds: string[]): StoredUserRecord[] {
+    if (playerIds.length === 0) return [];
+    const unique = Array.from(new Set(playerIds));
+    const placeholders = unique.map(() => "?").join(", ");
+    const stmt = this.db.prepare(
+      `SELECT ${USER_SELECT_COLUMNS} FROM users WHERE player_id IN (${placeholders})`
+    );
+    const rows = stmt.all(...unique) as unknown as UserRow[];
+    return rows.map(mapUserRow);
   }
 
   getUserByUsername(username: string): StoredUserRecord | null {

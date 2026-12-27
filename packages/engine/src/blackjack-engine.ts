@@ -700,6 +700,19 @@ export function validateBlackjackIntent(
           message: "Rebuy is not available right now"
         };
       }
+      if (intent.amount !== undefined) {
+        if (
+          !Number.isInteger(intent.amount) ||
+          intent.amount < rules.minBet ||
+          intent.amount > rules.startingChips
+        ) {
+          return {
+            valid: false,
+            code: "INVALID_REBUY_AMOUNT",
+            message: `Rebuy amount must be between ${rules.minBet} and ${rules.startingChips} chips`
+          };
+        }
+      }
       return { valid: true };
     }
     if (intent.type !== "next_hand") {
@@ -883,6 +896,26 @@ export function applyBlackjackIntent(
       events.push({ type: "match_ended", matchResult });
       return { ok: true, state: next, events, matchResult };
     }
+    if (next.phase === "betting") {
+      const allPlaced = casino.seats.every(
+        (s) => s.isEliminated || s.currentBet > 0
+      );
+      if (allPlaced) {
+        const dealResult = dealInitialBlackjackCards(next, events, nowIso);
+        if (dealResult.finished) {
+          const matchResult = buildMatchResult(next);
+          events.push({ type: "match_ended", matchResult });
+          return { ok: true, state: next, events, matchResult };
+        }
+      }
+    } else if (next.phase === "hand_settlement") {
+      const allConfirmed = casino.seats.every(
+        (s) => s.isEliminated || s.hasConfirmedNextHand
+      );
+      if (allConfirmed) {
+        advanceToNextBlackjackHand(next, events);
+      }
+    }
     return { ok: true, state: next, events };
   }
 
@@ -919,47 +952,7 @@ export function applyBlackjackIntent(
       (s) => s.isEliminated || s.hasConfirmedNextHand
     );
     if (allConfirmed) {
-      next.roundNumber += 1;
-      next.roundTurnNumber = 0;
-      casino.settlement = null;
-      bj.dealerHand = [];
-      bj.dealerHoleCardHidden = true;
-      bj.seatHands = {};
-      bj.activeHandIndexByPlayer = {};
-
-      for (const s of casino.seats) {
-        s.currentBet = 0;
-        s.totalHandContribution = 0;
-        s.hasConfirmedNextHand = false;
-        s.lastAction = null;
-      }
-      for (const p of next.players) {
-        p.hand = [];
-      }
-
-      const activeCount = casino.seats.filter((s) => !s.isEliminated).length;
-      if (
-        bj.needsReshuffle ||
-        next.drawPile.length < activeCount * 6 + 6
-      ) {
-        const rawShoe = buildDeckInstances(next.definition);
-        const shuffled = shuffleCards(rawShoe, next.rngState);
-        next.drawPile = shuffled.items;
-        next.rngState = shuffled.nextState;
-        bj.shoeTotal = rawShoe.length;
-        bj.needsReshuffle = false;
-        events.push({
-          type: "pile_reshuffled",
-          cardCount: next.drawPile.length
-        });
-      }
-
-      next.phase = "betting";
-      events.push({
-        type: "round_started",
-        roundNumber: next.roundNumber,
-        leaderPlayerId: next.players[0]!.playerId
-      });
+      advanceToNextBlackjackHand(next, events);
     }
     return { ok: true, state: next, events };
   }
@@ -1050,6 +1043,52 @@ export function applyBlackjackIntent(
 }
 
 export { rulesCanSplit };
+
+function advanceToNextBlackjackHand(
+  next: MatchState,
+  events: EngineEvent[]
+): void {
+  const casino = next.casino!;
+  const bj = casino.blackjack!;
+  next.roundNumber += 1;
+  next.roundTurnNumber = 0;
+  casino.settlement = null;
+  bj.dealerHand = [];
+  bj.dealerHoleCardHidden = true;
+  bj.seatHands = {};
+  bj.activeHandIndexByPlayer = {};
+
+  for (const s of casino.seats) {
+    s.currentBet = 0;
+    s.totalHandContribution = 0;
+    s.hasConfirmedNextHand = false;
+    s.lastAction = null;
+  }
+  for (const p of next.players) {
+    p.hand = [];
+  }
+
+  const activeCount = casino.seats.filter((s) => !s.isEliminated).length;
+  if (bj.needsReshuffle || next.drawPile.length < activeCount * 6 + 6) {
+    const rawShoe = buildDeckInstances(next.definition);
+    const shuffled = shuffleCards(rawShoe, next.rngState);
+    next.drawPile = shuffled.items;
+    next.rngState = shuffled.nextState;
+    bj.shoeTotal = rawShoe.length;
+    bj.needsReshuffle = false;
+    events.push({
+      type: "pile_reshuffled",
+      cardCount: next.drawPile.length
+    });
+  }
+
+  next.phase = "betting";
+  events.push({
+    type: "round_started",
+    roundNumber: next.roundNumber,
+    leaderPlayerId: next.players[0]!.playerId
+  });
+}
 
 function rulesCanSplit(
   hand: BlackjackSeatHand,

@@ -5,6 +5,8 @@ import type {
 } from "@talo/engine";
 import { Flame, Layers, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import type { SeatSlot } from "../../lib/table-layout.js";
 import {
   formatCardTemplateHint,
   formatComboLabel,
@@ -23,7 +25,28 @@ interface CenterPileProps {
   definition: GameDefinition | null;
   recentEvents: readonly EngineEvent[];
   isViewerTurn: boolean;
+  lastActorSlot?: SeatSlot | "viewer" | null | undefined;
   onDrawCard: () => void;
+}
+
+function getEntryOffset(slot: SeatSlot | "viewer" | null | undefined): {
+  x: number;
+  y: number;
+} {
+  switch (slot) {
+    case "top-center":
+      return { x: 0, y: -38 };
+    case "upper-left":
+    case "mid-left":
+      return { x: -64, y: -14 };
+    case "upper-right":
+    case "mid-right":
+      return { x: 64, y: -14 };
+    case "viewer":
+      return { x: 0, y: 36 };
+    default:
+      return { x: 0, y: 20 };
+  }
 }
 
 export function CenterPile({
@@ -31,8 +54,99 @@ export function CenterPile({
   definition,
   recentEvents,
   isViewerTurn,
+  lastActorSlot = null,
   onDrawCard
 }: CenterPileProps) {
+  const [tableCallout, setTableCallout] = useState<{
+    id: string;
+    label: string;
+    tone: "gold" | "crimson" | "sky";
+  } | null>(null);
+  const [heldClearCards, setHeldClearCards] = useState<
+    PlayerViewState["activeTrick"]["plays"][number]["cards"] | null
+  >(null);
+  const lastSeenEventCountRef = useRef<number>(recentEvents.length);
+  const calloutTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const newEvents = recentEvents.slice(lastSeenEventCountRef.current);
+    if (recentEvents.length < lastSeenEventCountRef.current) {
+      lastSeenEventCountRef.current = recentEvents.length;
+      return;
+    }
+    lastSeenEventCountRef.current = recentEvents.length;
+    if (newEvents.length === 0) return;
+
+    let nextCallout: { label: string; tone: "gold" | "crimson" | "sky" } | null =
+      null;
+    let clearCards:
+      | PlayerViewState["activeTrick"]["plays"][number]["cards"]
+      | null = null;
+
+    for (const ev of newEvents) {
+      if (ev.type === "cards_played") {
+        if (ev.combo && ev.combo.overrideTier >= 2) {
+          nextCallout = { label: "STRAIGHT FLUSH BOMB!", tone: "crimson" };
+        } else if (ev.combo && ev.combo.overrideTier === 1) {
+          nextCallout = { label: "BOMB! Four of a Kind", tone: "gold" };
+        }
+        clearCards = ev.cards;
+      } else if (ev.type === "effect_triggered") {
+        if (ev.effectType === "clear_pile") {
+          nextCallout = { label: "CLEARED THE PILE!", tone: "gold" };
+        } else if (ev.effectType === "burn_on_four_of_rank") {
+          nextCallout = { label: "4-OF-A-KIND BURN!", tone: "crimson" };
+        } else if (ev.effectType === "reverse_direction") {
+          nextCallout = { label: "DIRECTION REVERSED!", tone: "sky" };
+        } else if (ev.effectType === "force_draw") {
+          nextCallout = { label: "DRAW PENALTY!", tone: "crimson" };
+        }
+      }
+    }
+
+    if (nextCallout) {
+      if (calloutTimerRef.current !== null) {
+        window.clearTimeout(calloutTimerRef.current);
+      }
+      const id = `${Date.now()}-${Math.random()}`;
+      setTableCallout({ id, ...nextCallout });
+      calloutTimerRef.current = window.setTimeout(() => {
+        calloutTimerRef.current = null;
+        setTableCallout((cur) => (cur?.id === id ? null : cur));
+      }, 950);
+    }
+
+    const didClear = newEvents.some(
+      (ev) =>
+        ev.type === "effect_triggered" &&
+        (ev.effectType === "clear_pile" ||
+          ev.effectType === "burn_on_four_of_rank")
+    );
+    if (didClear && clearCards && clearCards.length > 0) {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+      setHeldClearCards(clearCards);
+      holdTimerRef.current = window.setTimeout(() => {
+        holdTimerRef.current = null;
+        setHeldClearCards(null);
+      }, 720);
+    }
+  }, [recentEvents]);
+
+  useEffect(() => {
+    return () => {
+      if (calloutTimerRef.current !== null) {
+        window.clearTimeout(calloutTimerRef.current);
+      }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+    };
+  }, []);
+
+  const entryOffset = getEntryOffset(lastActorSlot);
   const latestPlay =
     state.activeTrick.plays.length > 0
       ? state.activeTrick.plays[state.activeTrick.plays.length - 1]
@@ -80,7 +194,30 @@ export function CenterPile({
   }
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 px-4 py-2">
+    <div className="relative flex flex-col items-center justify-center gap-3 px-4 py-2">
+      <AnimatePresence>
+        {tableCallout && (
+          <motion.div
+            key={tableCallout.id}
+            initial={{ opacity: 0, scale: 0.72, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: -12 }}
+            exit={{ opacity: 0, scale: 0.9, y: -26 }}
+            transition={{ type: "spring", stiffness: 420, damping: 24 }}
+            className={`pointer-events-none absolute -top-4 z-40 whitespace-nowrap rounded-full border px-4 py-1 text-xs font-black uppercase tracking-wider shadow-2xl ${
+              tableCallout.tone === "crimson"
+                ? "border-[var(--status-danger)]/70 bg-[var(--status-danger)]/90 text-white"
+                : tableCallout.tone === "sky"
+                  ? "border-sky-400/70 bg-sky-600/90 text-white"
+                  : "border-[var(--accent-hover)] bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+            }`}
+            role="status"
+            aria-live="assertive"
+          >
+            {tableCallout.label}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Climb-Combo Active Trick */}
       {latestPlay ? (
         <div className="flex flex-col items-center gap-2.5">
@@ -116,9 +253,21 @@ export function CenterPile({
                 className="pointer-events-none absolute -translate-y-2 scale-90 opacity-25 blur-[0.5px]"
                 aria-hidden="true"
               >
-                <div className="flex -space-x-8 sm:-space-x-6">
+                <div
+                  className={`flex ${
+                    previousPlay.cards.length >= 10
+                      ? "-space-x-9 sm:-space-x-6"
+                      : previousPlay.cards.length >= 6
+                        ? "-space-x-12 sm:-space-x-8"
+                        : "-space-x-8 sm:-space-x-6"
+                  }`}
+                >
                   {previousPlay.cards.map((card) => (
-                    <PlayingCard key={card.instanceId} card={card} size="md" />
+                    <PlayingCard
+                      key={card.instanceId}
+                      card={card}
+                      size={previousPlay.cards.length >= 10 ? "sm" : "md"}
+                    />
                   ))}
                 </div>
               </div>
@@ -127,20 +276,29 @@ export function CenterPile({
             <AnimatePresence mode="popLayout">
               <motion.div
                 key={`${state.turnNumber}-${latestPlay.cards.map((c) => c.instanceId).join("-")}`}
-                initial={{ opacity: 0, scale: 0.86, y: 18 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
+                initial={{ opacity: 0, scale: 0.84, x: entryOffset.x, y: entryOffset.y }}
+                animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
                 transition={{ type: "spring", stiffness: 360, damping: 26 }}
-                className="relative z-10 flex w-fit items-center justify-center -space-x-7 sm:-space-x-4"
+                className={`relative z-10 flex w-fit items-center justify-center ${
+                  latestPlay.cards.length >= 10
+                    ? "-space-x-9 sm:-space-x-6"
+                    : latestPlay.cards.length >= 6
+                      ? "-space-x-12 sm:-space-x-8"
+                      : "-space-x-7 sm:-space-x-4"
+                }`}
               >
                 {latestPlay.cards.map((card, idx) => (
                   <div
                     key={card.instanceId}
                     className="shrink-0"
                     style={{
-                      transform: `rotate(${(idx - (latestPlay.cards.length - 1) / 2) * 2.5}deg)`
+                      transform: `rotate(${(idx - (latestPlay.cards.length - 1) / 2) * (latestPlay.cards.length >= 10 ? 1.2 : 2.5)}deg)`
                     }}
                   >
-                    <PlayingCard card={card} size="md" />
+                    <PlayingCard
+                      card={card}
+                      size={latestPlay.cards.length >= 10 ? "sm" : "md"}
+                    />
                   </div>
                 ))}
               </motion.div>
@@ -213,6 +371,21 @@ export function CenterPile({
             </div>
           )}
         </div>
+      ) : heldClearCards && heldClearCards.length > 0 ? (
+        <motion.div
+          initial={{ opacity: 1, scale: 1 }}
+          animate={{ opacity: 0.85, scale: 1.06 }}
+          className="flex flex-col items-center gap-2 py-2"
+        >
+          <div className="flex items-center justify-center -space-x-5">
+            {heldClearCards.map((card) => (
+              <PlayingCard key={card.instanceId} card={card} size="md" highlighted />
+            ))}
+          </div>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-primary)]">
+            Clearing pile…
+          </span>
+        </motion.div>
       ) : (
         /* Empty Fresh Trick (Climb-Combo Lead) */
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--accent-primary)]/30 bg-[var(--bg-canvas)]/35 px-7 py-6 text-center">

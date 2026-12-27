@@ -24,6 +24,7 @@ import type {
   QuickReactionId,
   RoomSnapshot,
   RoomVisibility,
+  SocialInviteReceivedEvent,
   TableReaction,
   TeamId,
   TurnDeadline,
@@ -47,7 +48,7 @@ import {
   fetchPlayerProfileApi,
   getPresetApi,
   getProfileMeApi,
-  listLobbiesApi,
+  listLobbiesWithPulseApi,
   listMatchResultsApi,
   listPresetsApi,
   loginAccountApi,
@@ -77,6 +78,7 @@ import {
   emitLobbyKick,
   emitLobbyLeave,
   emitLobbyRematch,
+  emitLobbyRematchReady,
   emitLobbyRemoveBot,
   emitLobbyRespondJoinRequest,
   emitLobbySetReady,
@@ -88,6 +90,7 @@ import {
   emitMatchIntent,
   emitRoomChatSend,
   emitRoomReactionSend,
+  emitSocialInviteFriend,
   extractErrorMessage,
   type TaloClientSocket
 } from "../lib/socket.js";
@@ -183,6 +186,7 @@ interface AppState {
   hostModalPresetId: string | null;
 
   lobbies: PublicLobbySummary[];
+  activeHumanPlayers: number;
   isLoadingLobbies: boolean;
   lobbyFilterTab: LobbyFilterTab;
   lobbySearchQuery: string;
@@ -233,10 +237,19 @@ interface AppState {
   chatMessages: ChatMessage[];
   unreadChatCount: number;
   isChatOpen: boolean;
+  latestFloatingChat: ChatMessage | null;
+  incomingRoomInvite: SocialInviteReceivedEvent | null;
   activeReactions: Record<string, TableReaction>;
   activeTurnDeadline: TurnDeadline | null;
 
   setChatOpen: (open: boolean) => void;
+  dismissFloatingChat: () => void;
+  dismissIncomingRoomInvite: () => void;
+  acceptIncomingRoomInvite: () => Promise<boolean>;
+  inviteFriendToRoom: (friendPlayerId: string) => Promise<boolean>;
+  subscribeLobbyBrowser: () => void;
+  unsubscribeLobbyBrowser: () => void;
+  toggleRematchReady: () => Promise<void>;
   takeSeat: () => Promise<boolean>;
   setTurnTimer: (seconds: TurnTimerSeconds) => Promise<void>;
   setTeamsEnabled: (enabled: boolean) => Promise<boolean>;
@@ -301,7 +314,7 @@ interface AppState {
 
   toggleSoundMuted: () => void;
   setSoundVolume: (volume: number) => void;
-  refreshMatchHistory: (presetId?: string) => Promise<void>;
+  refreshMatchHistory: (presetId?: string, scope?: "all" | "mine") => Promise<void>;
 
   initializeApp: () => Promise<void>;
   enterAsGuest: (displayName: string) => Promise<boolean>;
@@ -333,6 +346,8 @@ interface AppState {
     name: string;
     presetId: string;
     visibility: RoomVisibility;
+    requiresApproval?: boolean;
+    teamsEnabled?: boolean;
     houseRuleOverrides?: Record<string, HouseRuleValue>;
     botCount?: number;
     botDifficulty?: BotDifficulty;
@@ -442,6 +457,14 @@ export const useAppStore = create<AppState>((set, get) => {
     set((state) => ({
       toasts: [...state.toasts.slice(-4), entry]
     }));
+  };
+
+  let floatingChatTimer: number | null = null;
+  const clearFloatingChatTimer = () => {
+    if (floatingChatTimer !== null) {
+      window.clearTimeout(floatingChatTimer);
+      floatingChatTimer = null;
+    }
   };
 
   const connectWithToken = (token: string) => {
@@ -660,18 +683,64 @@ export const useAppStore = create<AppState>((set, get) => {
 
     socket.on("room:chat_message", ({ message }) => {
       const selfId = get().session?.playerId;
+      let shouldFloat = false;
       set((state) => {
         if (state.chatMessages.some((m) => m.id === message.id)) {
           return state;
         }
         const shouldIncrement =
           !state.isChatOpen && message.senderPlayerId !== selfId;
+        shouldFloat =
+          !state.isChatOpen &&
+          message.senderPlayerId !== selfId &&
+          state.matchState !== null;
         return {
           chatMessages: [...state.chatMessages.slice(-49), message],
           unreadChatCount: shouldIncrement
             ? state.unreadChatCount + 1
-            : state.unreadChatCount
+            : state.unreadChatCount,
+          latestFloatingChat: shouldFloat ? message : state.latestFloatingChat
         };
+      });
+      if (shouldFloat) {
+        clearFloatingChatTimer();
+        floatingChatTimer = window.setTimeout(() => {
+          floatingChatTimer = null;
+          set((s) =>
+            s.latestFloatingChat?.id === message.id
+              ? { latestFloatingChat: null }
+              : s
+          );
+        }, 3200);
+      }
+    });
+
+    socket.on("social:invite_received", (invite) => {
+      set({ incomingRoomInvite: invite });
+      playSoundEffect("your_turn", get().sound);
+    });
+
+    socket.on("match:seat_bot_takeover", ({ displayName }) => {
+      pushToast({
+        tone: "info",
+        title: "Bot stepped in",
+        message: `A bot is covering ${displayName}'s seat so the match continues.`
+      });
+    });
+
+    socket.on("match:seat_reclaimed", ({ displayName }) => {
+      pushToast({
+        tone: "success",
+        title: "Player reconnected",
+        message: `${displayName} reclaimed their seat.`
+      });
+    });
+
+    socket.on("match:seat_swapped", ({ replacedBotName, newDisplayName }) => {
+      pushToast({
+        tone: "success",
+        title: "Player joined table",
+        message: `${newDisplayName} took over ${replacedBotName}'s seat for the new hand.`
       });
     });
 
@@ -908,6 +977,7 @@ export const useAppStore = create<AppState>((set, get) => {
     isBuilderDirty: false,
     hostModalPresetId: null,
     lobbies: [],
+    activeHumanPlayers: 0,
     isLoadingLobbies: false,
     lobbyFilterTab: "all",
     lobbySearchQuery: "",
@@ -958,14 +1028,83 @@ export const useAppStore = create<AppState>((set, get) => {
     chatMessages: [],
     unreadChatCount: 0,
     isChatOpen: false,
+    latestFloatingChat: null,
+    incomingRoomInvite: null,
     activeReactions: {},
     activeTurnDeadline: null,
 
     setChatOpen(open) {
+      if (open) {
+        clearFloatingChatTimer();
+      }
       set((state) => ({
         isChatOpen: open,
-        unreadChatCount: open ? 0 : state.unreadChatCount
+        unreadChatCount: open ? 0 : state.unreadChatCount,
+        latestFloatingChat: open ? null : state.latestFloatingChat
       }));
+    },
+
+    dismissFloatingChat() {
+      clearFloatingChatTimer();
+      set({ latestFloatingChat: null });
+    },
+
+    dismissIncomingRoomInvite() {
+      set({ incomingRoomInvite: null });
+    },
+
+    async acceptIncomingRoomInvite() {
+      const invite = get().incomingRoomInvite;
+      if (!invite) return false;
+      set({ incomingRoomInvite: null });
+      return get().joinRoom(
+        invite.inviteCode
+          ? { inviteCode: invite.inviteCode }
+          : { roomId: invite.roomId }
+      );
+    },
+
+    async inviteFriendToRoom(friendPlayerId) {
+      if (!activeSocket) return false;
+      const res = await emitSocialInviteFriend(activeSocket, {
+        friendPlayerId
+      });
+      if (!res.ok) {
+        pushToast({
+          tone: "warning",
+          title: "Could not send invite",
+          message: extractErrorMessage(res.error)
+        });
+        return false;
+      }
+      pushToast({
+        tone: "success",
+        title: "Invite sent!",
+        message: "Your friend received a live invite banner."
+      });
+      return true;
+    },
+
+    subscribeLobbyBrowser() {
+      activeSocket?.emit("lobby:subscribe_browser");
+    },
+
+    unsubscribeLobbyBrowser() {
+      activeSocket?.emit("lobby:unsubscribe_browser");
+    },
+
+    async toggleRematchReady() {
+      if (!activeSocket) return;
+      const res = await emitLobbyRematchReady(activeSocket);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not update rematch ready",
+          message: extractErrorMessage(res.error)
+        });
+        return;
+      }
+      set({ room: res.room });
     },
 
     async takeSeat() {
@@ -1124,12 +1263,15 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ sound: next });
     },
 
-    async refreshMatchHistory(presetId) {
+    async refreshMatchHistory(presetId, scope) {
       set({ isLoadingHistory: true });
       try {
+        const token = get().session?.token ?? null;
         const results = await listMatchResultsApi({
           presetId,
-          limit: 100
+          limit: 100,
+          scope,
+          token
         });
         set({ matchHistory: results, isLoadingHistory: false });
       } catch {
@@ -1996,11 +2138,15 @@ export const useAppStore = create<AppState>((set, get) => {
     async refreshCatalog() {
       try {
         const token = get().session?.token ?? null;
-        const [presets, lobbies] = await Promise.all([
+        const [presets, lobbiesRes] = await Promise.all([
           listPresetsApi(token),
-          listLobbiesApi()
+          listLobbiesWithPulseApi()
         ]);
-        set({ presets, lobbies });
+        set({
+          presets,
+          lobbies: lobbiesRes.lobbies,
+          activeHumanPlayers: lobbiesRes.activeHumanPlayers
+        });
       } catch {
         // Non-fatal during initial offline state; individual views handle retries.
       }
@@ -2009,8 +2155,12 @@ export const useAppStore = create<AppState>((set, get) => {
     async refreshLobbies() {
       set({ isLoadingLobbies: true });
       try {
-        const lobbies = await listLobbiesApi();
-        set({ lobbies, isLoadingLobbies: false });
+        const res = await listLobbiesWithPulseApi();
+        set({
+          lobbies: res.lobbies,
+          activeHumanPlayers: res.activeHumanPlayers,
+          isLoadingLobbies: false
+        });
       } catch (error) {
         set({ isLoadingLobbies: false });
         pushToast({
@@ -2272,6 +2422,7 @@ export const useAppStore = create<AppState>((set, get) => {
             updatedAt: saved.updatedAt,
             authorPlayerId: saved.authorPlayerId,
             authorDisplayName: saved.authorDisplayName,
+            authorUsername: saved.authorUsername,
             likeCount: saved.likeCount ?? 0,
             likedByMe: saved.likedByMe ?? false,
             playCount: saved.playCount ?? 0
@@ -2364,6 +2515,8 @@ export const useAppStore = create<AppState>((set, get) => {
         name: string;
         presetId: string;
         visibility: RoomVisibility;
+        requiresApproval?: boolean;
+        teamsEnabled?: boolean;
         houseRuleOverrides?: Record<string, HouseRuleValue>;
         botCount?: number;
         botDifficulty?: BotDifficulty;
@@ -2373,6 +2526,12 @@ export const useAppStore = create<AppState>((set, get) => {
         presetId: input.presetId,
         visibility: input.visibility
       };
+      if (input.requiresApproval !== undefined) {
+        payload.requiresApproval = input.requiresApproval;
+      }
+      if (input.teamsEnabled !== undefined) {
+        payload.teamsEnabled = input.teamsEnabled;
+      }
       if (input.houseRuleOverrides !== undefined) {
         payload.houseRuleOverrides = input.houseRuleOverrides;
       }
@@ -2673,7 +2832,15 @@ export const useAppStore = create<AppState>((set, get) => {
         (await get().ensurePresetDefinition(presetId));
       const minPlayers =
         definition?.meta.minPlayers ?? summary?.minPlayers ?? 2;
-      const botCount = options?.botCount ?? Math.max(minPlayers === 1 ? 0 : 1, minPlayers - 1);
+      const maxPlayers =
+        definition?.meta.maxPlayers ?? summary?.maxPlayers ?? 4;
+      const isClassicMultiplayer =
+        (definition?.meta.category ?? summary?.category ?? "classic") ===
+          "classic" && maxPlayers >= 4;
+      const defaultBots = isClassicMultiplayer
+        ? Math.min(3, maxPlayers - 1)
+        : Math.max(minPlayers === 1 ? 0 : 1, minPlayers - 1);
+      const botCount = options?.botCount ?? defaultBots;
       const baseName =
         options?.presetName ?? definition?.meta.name ?? summary?.name ?? "Custom";
       const roomName = `${baseName} Playtest`.slice(0, 40);

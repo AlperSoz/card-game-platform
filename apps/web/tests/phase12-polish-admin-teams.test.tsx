@@ -142,6 +142,7 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
         updatedAt: "2026-12-20T01:00:00.000Z",
         authorPlayerId: "user_2",
         authorDisplayName: "Mira",
+        authorUsername: "mira",
         likeCount: 0,
         likedByMe: false,
         playCount: 0
@@ -290,6 +291,7 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
           updatedAt: "2026-12-20T00:00:00.000Z",
           authorPlayerId: null,
           authorDisplayName: null,
+          authorUsername: null,
           likeCount: 0,
           likedByMe: false,
           playCount: 0
@@ -304,6 +306,7 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
         presetVersion: "1.0.0",
         category: "classic",
         visibility: "private",
+        requiresApproval: false,
         hostPlayerId: "p1",
         status: "lobby",
         minPlayers: 2,
@@ -321,11 +324,14 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
         spectators: [],
         pendingJoinRequests: [],
         lastMatchResult: null,
+        sessionWins: {},
+        rematchReadyPlayerIds: [],
         createdAt: "2026-12-20T00:00:00.000Z",
         players: [
           {
             playerId: "p1",
             displayName: "Host",
+            username: null,
             seatIndex: 0,
             teamId: "team_a",
             isHost: true,
@@ -333,11 +339,13 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             isConnected: true,
             disconnectedAt: null,
             isBot: false,
+            isBotTakeover: false,
             botDifficulty: null
           },
           {
             playerId: "p2",
             displayName: "Bot 1",
+            username: null,
             seatIndex: 1,
             teamId: "team_a",
             isHost: false,
@@ -345,11 +353,13 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             isConnected: true,
             disconnectedAt: null,
             isBot: true,
+            isBotTakeover: false,
             botDifficulty: "standard"
           },
           {
             playerId: "p3",
             displayName: "Bot 2",
+            username: null,
             seatIndex: 2,
             teamId: "team_a",
             isHost: false,
@@ -357,11 +367,13 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             isConnected: true,
             disconnectedAt: null,
             isBot: true,
+            isBotTakeover: false,
             botDifficulty: "standard"
           },
           {
             playerId: "p4",
             displayName: "Bot 3",
+            username: null,
             seatIndex: 3,
             teamId: "team_b",
             isHost: false,
@@ -369,6 +381,7 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             isConnected: true,
             disconnectedAt: null,
             isBot: true,
+            isBotTakeover: false,
             botDifficulty: "standard"
           }
         ]

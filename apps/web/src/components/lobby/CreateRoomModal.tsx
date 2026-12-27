@@ -33,13 +33,24 @@ export function CreateRoomModal({
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>("standard");
   const [turnTimerSeconds, setTurnTimerSeconds] =
     useState<TurnTimerSeconds>(30);
+  const [requiresApproval, setRequiresApproval] = useState(false);
+  const [teamsEnabled, setTeamsEnabled] = useState(false);
+  const [startingChipsInput, setStartingChipsInput] = useState<string>("1000");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const presetDefinitions = useAppStore((s) => s.presetDefinitions);
   const selectedPreset = presets.find((p) => p.id === presetId);
+  const selectedStartingChipsRule = selectedPreset?.houseRules.find(
+    (r) => r.id === "startingChips" && r.controlType === "number"
+  );
+  const selectedSupportsTeams =
+    presetDefinitions[presetId]?.teamRules.supported ??
+    ["murlan", "color_rush", "crazy_eights", "president"].includes(presetId);
   const maxBots = Math.max(0, (selectedPreset?.maxPlayers ?? 6) - 1);
   const wasOpenRef = useRef(false);
   const hasEditedTimerRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const presetListRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const wasOpen = wasOpenRef.current;
@@ -48,6 +59,9 @@ export function CreateRoomModal({
 
     setName(session ? `${session.displayName}'s Table` : "Card Table");
     setVisibility("public");
+    setRequiresApproval(false);
+    setTeamsEnabled(false);
+    setStartingChipsInput("1000");
     setBotCount(0);
     setBotDifficulty("standard");
     setTurnTimerSeconds(30);
@@ -64,6 +78,16 @@ export function CreateRoomModal({
     setTurnTimerSeconds(visibility === "public" && botCount === 0 ? 30 : 0);
   }, [visibility, botCount]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const selectedBtn = presetListRef.current?.querySelector(
+      '[data-selected="true"]'
+    ) as HTMLElement | null;
+    if (selectedBtn && typeof selectedBtn.scrollIntoView === "function") {
+      selectedBtn.scrollIntoView({ block: "nearest" });
+    }
+  }, [isOpen, presetId]);
+
   useFocusTrap(dialogRef, isOpen, onClose);
 
   useEffect(() => {
@@ -77,23 +101,22 @@ export function CreateRoomModal({
     const trimmed = name.trim();
     if (!trimmed) return;
     setIsSubmitting(true);
-    const ok = await createRoom(
-      botCount > 0
-        ? {
-            name: trimmed,
-            presetId,
-            visibility,
-            botCount,
-            botDifficulty,
-            turnTimerSeconds
-          }
-        : {
-            name: trimmed,
-            presetId,
-            visibility,
-            turnTimerSeconds
-          }
-    );
+    const parsedChips = Number.parseInt(startingChipsInput, 10);
+    const hasCustomChips =
+      Boolean(selectedStartingChipsRule) &&
+      Number.isFinite(parsedChips) &&
+      parsedChips >= (selectedStartingChipsRule?.min ?? 100) &&
+      parsedChips <= (selectedStartingChipsRule?.max ?? 100000);
+    const ok = await createRoom({
+      name: trimmed,
+      presetId,
+      visibility,
+      requiresApproval: visibility === "public" ? requiresApproval : false,
+      teamsEnabled: selectedSupportsTeams ? teamsEnabled : false,
+      ...(hasCustomChips ? { houseRuleOverrides: { startingChips: parsedChips } } : {}),
+      ...(botCount > 0 ? { botCount, botDifficulty } : {}),
+      turnTimerSeconds
+    });
     setIsSubmitting(false);
     if (ok) {
       onClose();
@@ -156,13 +179,17 @@ export function CreateRoomModal({
             <span className="mb-2 block text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
               Game Preset
             </span>
-            <div className="grid max-h-60 gap-2.5 overflow-y-auto pr-1">
+            <div
+              ref={presetListRef}
+              className="grid max-h-60 gap-2.5 overflow-y-auto pr-1"
+            >
               {presets.map((preset) => {
                 const selected = preset.id === presetId;
                 return (
                   <button
                     key={preset.id}
                     type="button"
+                    data-selected={selected ? "true" : undefined}
                     onClick={() => setPresetId(preset.id)}
                     className={`rounded-xl border p-3.5 text-left transition ${
                       selected
@@ -225,6 +252,88 @@ export function CreateRoomModal({
               </button>
             </div>
           </div>
+
+          {visibility === "public" && (
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3.5 py-2.5 text-xs">
+              <div>
+                <span className="block font-semibold text-[var(--text-primary)]">
+                  Require Host Approval
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  Approve players before they join or swap into a bot seat
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={requiresApproval}
+                onChange={(e) => setRequiresApproval(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+          )}
+
+          {selectedSupportsTeams && (
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3.5 py-2.5 text-xs">
+              <div>
+                <span className="block font-semibold text-[var(--text-primary)]">
+                  2v2 Teams Mode
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  Pair players across from each other with private team chat
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={teamsEnabled}
+                onChange={(e) => setTeamsEnabled(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent-primary)]"
+              />
+            </label>
+          )}
+
+          {selectedStartingChipsRule && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                    Starting Chips (Custom Buy-In)
+                  </span>
+                  <span className="text-[11px] text-[var(--text-muted)]">
+                    {selectedStartingChipsRule.min?.toLocaleString() ?? 100} –{" "}
+                    {selectedStartingChipsRule.max?.toLocaleString() ?? "100,000"} play-money chips
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  aria-label="Starting Chips"
+                  min={selectedStartingChipsRule.min ?? 100}
+                  max={selectedStartingChipsRule.max ?? 100000}
+                  step={selectedStartingChipsRule.step ?? 100}
+                  value={startingChipsInput}
+                  onChange={(e) => setStartingChipsInput(e.target.value)}
+                  className="w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-center font-mono text-xs font-bold text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </div>
+              {selectedStartingChipsRule.options && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {selectedStartingChipsRule.options.map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => setStartingChipsInput(String(opt.value))}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        Number(startingChipsInput) === Number(opt.value)
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3.5">
             <div className="flex items-center justify-between gap-3">

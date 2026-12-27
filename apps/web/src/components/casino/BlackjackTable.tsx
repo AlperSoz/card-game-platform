@@ -112,9 +112,79 @@ export function BlackjackTable({
   const [lastPlacedBet, setLastPlacedBet] = useState<number>(0);
   const [isDragOverBetCircle, setIsDragOverBetCircle] = useState(false);
   const [chipFlights, setChipFlights] = useState<ChipFlightItem[]>([]);
+  const [revealedDealerCount, setRevealedDealerCount] = useState<number>(99);
+  const pendingAutoBetRef = useRef<number | null>(null);
+  const revealTimersRef = useRef<number[]>([]);
   const flightTimersRef = useRef<number[]>([]);
   const prevPhaseRef = useRef<string>(state.phase);
   const prevBetRef = useRef<number>(viewerSeat?.currentBet ?? 0);
+
+  const clearRevealTimers = useCallback(() => {
+    for (const t of revealTimersRef.current) {
+      window.clearTimeout(t);
+    }
+    revealTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    const dealerCardsCount = bj?.dealerVisibleCards.length ?? 0;
+    const isEnteringSettlement =
+      state.phase === "hand_settlement" &&
+      prevPhaseRef.current !== "hand_settlement" &&
+      dealerCardsCount >= 2;
+
+    if (isEnteringSettlement) {
+      clearRevealTimers();
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      if (reducedMotion) {
+        setRevealedDealerCount(dealerCardsCount);
+      } else {
+        setRevealedDealerCount(1);
+        const holeTimer = window.setTimeout(() => {
+          setRevealedDealerCount(2);
+        }, 250);
+        revealTimersRef.current.push(holeTimer);
+        for (let step = 3; step <= dealerCardsCount; step++) {
+          const t = window.setTimeout(() => {
+            setRevealedDealerCount(step);
+          }, 250 + (step - 2) * 550);
+          revealTimersRef.current.push(t);
+        }
+      }
+    } else if (state.phase !== "hand_settlement") {
+      clearRevealTimers();
+      setRevealedDealerCount(99);
+    }
+    return () => {
+      if (state.phase !== "hand_settlement") {
+        clearRevealTimers();
+      }
+    };
+  }, [state.phase, bj?.dealerVisibleCards.length, clearRevealTimers]);
+
+  useEffect(() => {
+    return () => clearRevealTimers();
+  }, [clearRevealTimers]);
+
+  // Execute queued 1-click "Rebet & Deal" once betting phase opens
+  useEffect(() => {
+    if (
+      state.phase === "betting" &&
+      pendingAutoBetRef.current !== null &&
+      viewerSeat &&
+      viewerSeat.currentBet === 0 &&
+      !viewerSeat.isEliminated
+    ) {
+      const queued = pendingAutoBetRef.current;
+      pendingAutoBetRef.current = null;
+      if (queued >= minBet && queued <= maxBetAllowed) {
+        setLastPlacedBet(queued);
+        void onSubmitIntent({ type: "place_bet", amount: queued });
+      }
+    }
+  }, [state.phase, viewerSeat, minBet, maxBetAllowed, onSubmitIntent]);
 
   const isCoarsePointer = useMemo(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -325,11 +395,17 @@ export function BlackjackTable({
 
   if (!casino || !bj) return null;
 
+  const isRevealingDealer =
+    state.phase === "hand_settlement" &&
+    revealedDealerCount < bj.dealerVisibleCards.length;
+
   const dealerValueText = bj.dealerHoleCardHidden
     ? bj.dealerVisibleCards.length > 0
       ? `${bj.dealerVisibleValue.total} + ?`
       : "—"
-    : formatBjValue(bj.dealerVisibleValue);
+    : isRevealingDealer
+      ? "…"
+      : formatBjValue(bj.dealerVisibleValue);
 
   const betHelperText =
     betAmount < minBet
@@ -525,17 +601,27 @@ export function BlackjackTable({
                 </div>
               ) : (
                 <>
-                  {bj.dealerVisibleCards.map((card, idx) => (
-                    <motion.div
-                      key={card.instanceId}
-                      initial={{ opacity: 0, y: -16, scale: 0.9 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ delay: idx * 0.08 }}
-                    >
-                      <PlayingCard card={card} size="md" />
-                    </motion.div>
-                  ))}
-                  {bj.dealerHoleCardHidden && bj.dealerCardCount > 1 && (
+                  {bj.dealerVisibleCards
+                    .slice(
+                      0,
+                      state.phase === "hand_settlement"
+                        ? Math.min(bj.dealerVisibleCards.length, revealedDealerCount)
+                        : bj.dealerVisibleCards.length
+                    )
+                    .map((card, idx) => (
+                      <motion.div
+                        key={card.instanceId}
+                        initial={{ opacity: 0, y: -16, scale: 0.9 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        transition={{ delay: state.phase === "hand_settlement" ? 0 : idx * 0.08 }}
+                      >
+                        <PlayingCard card={card} size="md" />
+                      </motion.div>
+                    ))}
+                  {((bj.dealerHoleCardHidden && bj.dealerCardCount > 1) ||
+                    (state.phase === "hand_settlement" &&
+                      revealedDealerCount < 2 &&
+                      bj.dealerVisibleCards.length >= 2)) && (
                     <motion.div
                       initial={{ opacity: 0, y: -16, scale: 0.9 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -549,7 +635,20 @@ export function BlackjackTable({
           </div>
 
           {/* Center Interactive Betting Circle Dropzone / Settlement Banner */}
-          {state.phase === "hand_settlement" && casino.settlement ? (
+          {state.phase === "hand_settlement" &&
+          casino.settlement &&
+          isRevealingDealer ? (
+            <button
+              type="button"
+              onClick={() => {
+                clearRevealTimers();
+                setRevealedDealerCount(bj.dealerVisibleCards.length);
+              }}
+              className="rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)]/90 px-4 py-1.5 text-xs font-semibold text-[var(--accent-hover)] transition hover:border-[var(--accent-primary)]"
+            >
+              Dealer drawing… (Skip)
+            </button>
+          ) : state.phase === "hand_settlement" && casino.settlement ? (
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -656,7 +755,7 @@ export function BlackjackTable({
                           ))}
                         </div>
 
-                        {hand.outcome && (
+                        {hand.outcome && !isRevealingDealer && (
                           <span
                             className={`rounded-full border px-3 py-0.5 text-xs font-bold ${getOutcomeBadgeStyle(hand.outcome)}`}
                           >
@@ -908,6 +1007,24 @@ export function BlackjackTable({
                       className="rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 px-3.5 py-2.5 text-xs font-semibold text-[#FCA5A5] hover:bg-[var(--status-danger)]/20 disabled:opacity-45"
                     >
                       Cash Out
+                    </button>
+                  )}
+                {lastPlacedBet >= minBet &&
+                  viewerSeat &&
+                  !viewerSeat.isEliminated &&
+                  !waitingForOthersNextHand &&
+                  viewerSeat.chips >= lastPlacedBet && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        pendingAutoBetRef.current = lastPlacedBet;
+                        void onSubmitIntent({ type: "next_hand" });
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 px-4 py-2.5 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)] disabled:opacity-45"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Rebet &amp; Deal ({formatChips(lastPlacedBet)})</span>
                     </button>
                   )}
                 <button

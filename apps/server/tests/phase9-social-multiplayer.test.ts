@@ -148,11 +148,28 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       expect(midTakeSeat.error.code).toBe("MATCH_IN_PROGRESS");
     }
 
-    // Guest leaves -> match aborts back to lobby -> watcher takes the open seat
-    const watcherAborted = waitForEvent(watcher.socket, "match:aborted");
+    // Guest leaves -> Seamless Bot Takeover keeps match alive for Host & Watcher
+    const takeoverPromise = waitForEvent(watcher.socket, "match:seat_bot_takeover");
     await emitAck(guest.socket, "lobby:leave");
-    await watcherAborted;
+    const takeover = await takeoverPromise;
+    expect(takeover.playerId).toBe(guest.ready.session.playerId);
+    expect(
+      server.roomManager.getRoomSnapshot(created.room.roomId)?.status
+    ).toBe("in_match");
 
+    // In a fresh lobby room, a spectator can call lobby:take_seat cleanly
+    await emitAck(watcher.socket, "lobby:leave");
+    const secondRoom = await emitAck(guest.socket, "lobby:create", {
+      name: "Open Lobby Seat",
+      presetId: "murlan",
+      visibility: "public"
+    });
+    expect(secondRoom.ok).toBe(true);
+    if (!secondRoom.ok) return;
+    await emitAck(watcher.socket, "lobby:join", {
+      roomId: secondRoom.room.roomId,
+      asSpectator: true
+    });
     const takeSeatRes = await emitAck(watcher.socket, "lobby:take_seat");
     expect(takeSeatRes.ok).toBe(true);
     if (!takeSeatRes.ok) return;

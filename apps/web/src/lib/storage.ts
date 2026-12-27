@@ -258,3 +258,30 @@ export function buildPresetShareUrl(shareCodeOrId: string): string {
   const path = window.location.pathname;
   return `${origin}${path}?preset=${encodeURIComponent(normalized)}`;
 }
+
+export async function shareUrlOrCopy(
+  url: string,
+  title: string,
+  text: string
+): Promise<"shared" | "copied" | "failed"> {
+  const isTouchDevice =
+    typeof window !== "undefined" &&
+    (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+  if (isTouchDevice && typeof navigator.share === "function") {
+    try {
+      await navigator.share({ title, text, url });
+      return "shared";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return "failed";
+      }
+      // Fall through to clipboard copy
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    return "copied";
+  } catch {
+    return "failed";
+  }
+}

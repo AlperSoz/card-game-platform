@@ -36,7 +36,7 @@ export function CardExchangePanel({
       </div>
 
       <h2 className="mt-3 font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
-        Round {state.roundNumber} · King / Beggar Exchange
+        Round {state.roundNumber} · Card Exchange
       </h2>
 
       {activeForViewer ? (

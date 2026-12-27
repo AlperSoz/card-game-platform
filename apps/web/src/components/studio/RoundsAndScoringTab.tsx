@@ -98,22 +98,58 @@ export function RoundsAndScoringTab({
             id="builder-total-rounds"
             type="number"
             min={1}
-            max={20}
+            max={50}
             value={roundRules.totalRounds}
             onChange={(e) =>
               onChange((prev) => ({
                 ...prev,
                 roundRules: {
                   ...prev.roundRules,
-                  totalRounds: Math.max(
-                    1,
-                    Math.trunc(Number(e.target.value)) || 1
+                  totalRounds: Math.min(
+                    50,
+                    Math.max(1, Math.trunc(Number(e.target.value)) || 1)
                   )
                 }
               }))
             }
             className="w-28 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
           />
+        </div>
+
+        <div>
+          <label
+            htmlFor="builder-session-end-mode"
+            className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+          >
+            Session End Mode
+          </label>
+          <select
+            id="builder-session-end-mode"
+            value={roundRules.sessionEndMode}
+            onChange={(e) =>
+              onChange((prev) => ({
+                ...prev,
+                roundRules: {
+                  ...prev.roundRules,
+                  sessionEndMode: e.target.value as
+                    | "fixed_rounds"
+                    | "unlimited"
+                    | "elimination"
+                }
+              }))
+            }
+            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-xs font-medium text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+          >
+            <option value="fixed_rounds">
+              Fixed Number of Rounds / Hands
+            </option>
+            <option value="unlimited">
+              Unlimited Session (Cash / Free Play)
+            </option>
+            <option value="elimination">
+              Elimination (Last Player Standing)
+            </option>
+          </select>
         </div>
 
         <div>
@@ -173,6 +209,7 @@ export function RoundsAndScoringTab({
                       | "hand_penalty_sum"
                       | "wins_only"
                       | "chip_stack"
+                      | "net_profit"
                   }
                 }
               }))
@@ -183,6 +220,7 @@ export function RoundsAndScoringTab({
             <option value="hand_penalty_sum">Hand Penalty Sum</option>
             <option value="wins_only">Wins Only</option>
             <option value="chip_stack">Final Chip Stack (Casino)</option>
+            <option value="net_profit">Net Profit (Cash / Rebuys)</option>
           </select>
         </div>
       </section>

@@ -387,17 +387,17 @@ export function SuitedEffectBadge({
       title={art.label}
       className={`pointer-events-none absolute z-20 inline-flex items-center gap-0.5 rounded-full border font-bold shadow-sm ${pillColor} ${
         size === "sm"
-          ? "right-0.5 top-0.5 px-1 py-0.5 text-[7px]"
+          ? "left-1 top-8 px-1 py-0.5 text-[6px]"
           : size === "md"
-            ? "right-1 top-1 px-1.5 py-0.5 text-[8px]"
-            : "right-1.5 top-1.5 px-1.5 py-0.5 text-[9px]"
+            ? "left-1.5 top-10 px-1 py-0.5 text-[7px]"
+            : "left-1.5 top-11 px-1.5 py-0.5 text-[8px]"
       }`}
     >
       <CardActionCornerGlyph
         art={art}
-        className={size === "sm" ? "h-2.5 w-2.5" : "h-3 w-3"}
+        className={size === "sm" ? "h-2 w-2" : "h-2.5 w-2.5"}
       />
-      {size !== "sm" &&
+      {size === "lg" &&
         art.icon !== "draw_two" &&
         art.icon !== "draw_four" &&
         art.icon !== "wild_draw_four" && (

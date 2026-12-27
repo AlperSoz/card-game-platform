@@ -40,6 +40,7 @@ const PRESET_SUMMARIES: PresetSummary[] = [
     updatedAt: null,
     authorPlayerId: null,
     authorDisplayName: null,
+    authorUsername: null,
     likeCount: 0,
     likedByMe: false,
     playCount: 0
@@ -59,6 +60,7 @@ const PRESET_SUMMARIES: PresetSummary[] = [
     updatedAt: null,
     authorPlayerId: null,
     authorDisplayName: null,
+    authorUsername: null,
     likeCount: 0,
     likedByMe: false,
     playCount: 0

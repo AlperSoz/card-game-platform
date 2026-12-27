@@ -10,6 +10,7 @@ interface ActionBarProps {
   definition: GameDefinition | null;
   selectedCount: number;
   isSubmitting: boolean;
+  selectionPreview?: { label: string; valid: boolean } | null | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   viewerReaction?: TableReaction | null | undefined;
   onPlay: () => void;
@@ -22,6 +23,7 @@ export function ActionBar({
   definition,
   selectedCount,
   isSubmitting,
+  selectionPreview = null,
   turnDeadline = null,
   viewerReaction = null,
   onPlay,
@@ -100,6 +102,19 @@ export function ActionBar({
 
         {viewerDeadline && (
           <TurnTimerBadge deadline={viewerDeadline} variant="bar" />
+        )}
+
+        {selectionPreview && (
+          <span
+            data-testid="selection-preview-pill"
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+              selectionPreview.valid
+                ? "border-[var(--status-success)]/45 bg-[var(--status-success)]/14 text-[var(--status-success)]"
+                : "border-amber-400/40 bg-amber-500/12 text-amber-300"
+            }`}
+          >
+            {selectionPreview.valid ? "✓" : "!"} {selectionPreview.label}
+          </span>
         )}
 
         {viewer && (

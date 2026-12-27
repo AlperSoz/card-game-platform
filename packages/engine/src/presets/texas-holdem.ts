@@ -79,9 +79,7 @@ export const TEXAS_HOLDEM_PRESET: GameDefinition = {
     headsUpDealerPostsSmallBlind: true,
     format: "cash",
     buyIn: {
-      policy: "fixed",
-      minBuyIn: 400,
-      maxBuyIn: 2000
+      policy: "fixed"
     },
     rebuy: {
       enabled: true,
@@ -184,9 +182,12 @@ export const TEXAS_HOLDEM_PRESET: GameDefinition = {
       id: "startingChips",
       label: "Starting Chips",
       description:
-        "Standard virtual chip stack (also scales Cash Game min/max buy-in range to 40%–200%).",
-      controlType: "select",
+        "Custom virtual chip stack (100–100,000). Cash Game buy-in ranges scale proportionally to 40%–200%.",
+      controlType: "number",
       defaultValue: 1000,
+      min: 100,
+      max: 100000,
+      step: 100,
       options: [
         { label: "500", value: 500 },
         { label: "1,000", value: 1000 },
@@ -194,15 +195,7 @@ export const TEXAS_HOLDEM_PRESET: GameDefinition = {
         { label: "5,000", value: 5000 }
       ],
       patches: [
-        { op: "set", path: "playRules.startingChips", value: "$value" },
-        { op: "set", path: "playRules.buyIn.minBuyIn", value: 200, whenValue: 500 },
-        { op: "set", path: "playRules.buyIn.maxBuyIn", value: 1000, whenValue: 500 },
-        { op: "set", path: "playRules.buyIn.minBuyIn", value: 400, whenValue: 1000 },
-        { op: "set", path: "playRules.buyIn.maxBuyIn", value: 2000, whenValue: 1000 },
-        { op: "set", path: "playRules.buyIn.minBuyIn", value: 1000, whenValue: 2500 },
-        { op: "set", path: "playRules.buyIn.maxBuyIn", value: 5000, whenValue: 2500 },
-        { op: "set", path: "playRules.buyIn.minBuyIn", value: 2000, whenValue: 5000 },
-        { op: "set", path: "playRules.buyIn.maxBuyIn", value: 10000, whenValue: 5000 }
+        { op: "set", path: "playRules.startingChips", value: "$value" }
       ]
     },
     {

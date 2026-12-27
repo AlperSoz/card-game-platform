@@ -24,6 +24,7 @@ export const PresetSummarySchema = z.object({
   updatedAt: z.string().min(1).nullable(),
   authorPlayerId: z.string().nullable().default(null),
   authorDisplayName: z.string().nullable().default(null),
+  authorUsername: z.string().nullable().default(null),
   likeCount: z.number().int().nonnegative().default(0),
   likedByMe: z.boolean().default(false),
   playCount: z.number().int().nonnegative().default(0)

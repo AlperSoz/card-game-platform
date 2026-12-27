@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import compress from "@fastify/compress";
 import cors from "@fastify/cors";
@@ -167,11 +167,98 @@ export async function createServer(
   });
 
   const staticRoot = path.resolve(config.staticWebDir);
-  if (config.serveStaticWeb && existsSync(path.join(staticRoot, "index.html"))) {
+  const indexHtmlPath = path.join(staticRoot, "index.html");
+  if (config.serveStaticWeb && existsSync(indexHtmlPath)) {
+    const baseIndexHtml = readFileSync(indexHtmlPath, "utf8");
+    const escapeHtml = (input: string) =>
+      input
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const renderDynamicIndexHtml = (rawUrl: string): string => {
+      try {
+        const parsed = new URL(rawUrl, "http://talo.local");
+        const inviteCode = parsed.searchParams.get("invite")?.trim().toUpperCase();
+        const presetCode = parsed.searchParams.get("preset")?.trim().toUpperCase();
+
+        let title = "Talo — Play Classic & Custom Card Games Online";
+        let description =
+          "Server-authoritative multiplayer card games: Murlan, 2v2 Teams, President, Color Rush, Crazy Eights, Blackjack, Texas Hold'em & Custom Game Studio.";
+
+        if (inviteCode) {
+          const publicLobby = roomManager
+            .listPublicLobbies()
+            .find((l) => {
+              const snap = roomManager.getRoomSnapshot(l.roomId);
+              return snap?.inviteCode.toUpperCase() === inviteCode;
+            });
+          if (publicLobby) {
+            title = `Join ${publicLobby.name} (${publicLobby.presetName}) — Talo`;
+            description = `${publicLobby.hostDisplayName} invited you to play ${publicLobby.presetName} on Talo (${publicLobby.playerCount}/${publicLobby.maxPlayers} seated).`;
+          } else {
+            title = `You're invited to table ${inviteCode} — Talo`;
+            description = `Jump straight into room ${inviteCode} to play live multiplayer cards on Talo.`;
+          }
+        } else if (presetCode) {
+          const preset = presetService.getPreset(presetCode);
+          if (preset) {
+            title = `${preset.name} — Custom Card Game on Talo`;
+            description = `${preset.description}${preset.authorDisplayName ? ` Created by ${preset.authorDisplayName}.` : ""}`;
+          }
+        }
+
+        const safeTitle = escapeHtml(title);
+        const safeDesc = escapeHtml(description);
+        let html = baseIndexHtml;
+        html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+        html = html.replace(
+          /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:title" content="${safeTitle}" />`
+        );
+        html = html.replace(
+          /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:description" content="${safeDesc}" />`
+        );
+        if (!/property="og:image"/i.test(html)) {
+          html = html.replace(
+            "</head>",
+            `  <meta property="og:image" content="/og-banner.svg" />\n    <meta name="twitter:image" content="/og-banner.svg" />\n  </head>`
+          );
+        }
+        html = html.replace(
+          /<meta\s+name="twitter:card"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:card" content="summary_large_image" />`
+        );
+        html = html.replace(
+          /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:title" content="${safeTitle}" />`
+        );
+        html = html.replace(
+          /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:description" content="${safeDesc}" />`
+        );
+        return html;
+      } catch {
+        return baseIndexHtml;
+      }
+    };
+
+    app.get("/", async (request, reply) => {
+      if (request.url.includes("invite=") || request.url.includes("preset=")) {
+        return reply
+          .type("text/html; charset=utf-8")
+          .send(renderDynamicIndexHtml(request.url));
+      }
+      return reply.type("text/html; charset=utf-8").send(baseIndexHtml);
+    });
+
     await app.register(fastifyStatic, {
       root: staticRoot,
       prefix: "/",
       wildcard: false,
+      index: false,
       setHeaders(res, filePath) {
         if (
           filePath.includes(`${path.sep}assets${path.sep}`) ||
@@ -193,7 +280,9 @@ export async function createServer(
         !urlPath.startsWith("/socket.io") &&
         urlPath !== "/health"
       ) {
-        return reply.sendFile("index.html");
+        return reply
+          .type("text/html; charset=utf-8")
+          .send(renderDynamicIndexHtml(request.url));
       }
       return reply.code(404).send({
         code: "NOT_FOUND",

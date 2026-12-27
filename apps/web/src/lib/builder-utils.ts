@@ -1,5 +1,6 @@
 import {
   applyHouseRules,
+  buildStandard52Deck,
   BUILTIN_PRESETS,
   COLOR_RUSH_PRESET,
   DEFAULT_TEAM_RULES,
@@ -169,9 +170,7 @@ export function generateStandard54Cards(): CardTemplate[] {
 }
 
 export function generateStandard52Cards(): CardTemplate[] {
-  return structuredClone(MURLAN_PRESET.deck.cards).filter(
-    (card) => !card.tags.includes("joker")
-  );
+  return buildStandard52Deck();
 }
 
 export function generateColorRushCards(): CardTemplate[] {
@@ -715,12 +714,15 @@ export function diagnoseGameDefinition(
         message: "Blackjack tables should enable the Dealer Hand zone."
       });
     }
-    if (draft.roundRules.scoring.mode !== "chip_stack") {
+    if (
+      draft.roundRules.scoring.mode !== "chip_stack" &&
+      draft.roundRules.scoring.mode !== "net_profit"
+    ) {
       warnings.push({
         severity: "warning",
         tab: "rounds",
         path: "roundRules.scoring.mode",
-        message: "Casino Blackjack tables should use chip_stack scoring."
+        message: "Casino Blackjack tables should use chip_stack or net_profit scoring."
       });
     }
     if (draft.roundRules.endCondition !== "hand_settlement") {
@@ -764,12 +766,15 @@ export function diagnoseGameDefinition(
         message: "Poker Showdown tables should enable the Community Board zone."
       });
     }
-    if (draft.roundRules.scoring.mode !== "chip_stack") {
+    if (
+      draft.roundRules.scoring.mode !== "chip_stack" &&
+      draft.roundRules.scoring.mode !== "net_profit"
+    ) {
       warnings.push({
         severity: "warning",
         tab: "rounds",
         path: "roundRules.scoring.mode",
-        message: "Poker Showdown tables should use chip_stack scoring."
+        message: "Poker Showdown tables should use chip_stack or net_profit scoring."
       });
     }
     if (draft.roundRules.endCondition !== "hand_settlement") {

@@ -86,8 +86,14 @@ export function computePokerBuyInBounds(
   const casino = state.casino!;
   const poker = casino.poker!;
   const seat = casino.seats.find((s) => s.playerId === playerId);
-  const baseMin = rules.buyIn.minBuyIn ?? rules.startingChips;
-  const baseMax = rules.buyIn.maxBuyIn ?? rules.startingChips;
+  const activeBigBlind = poker.currentBigBlind || rules.bigBlind;
+  const derivedMin = Math.max(
+    activeBigBlind,
+    Math.round((rules.startingChips * 0.4) / 10) * 10
+  );
+  const baseMin = rules.buyIn.minBuyIn ?? derivedMin;
+  const baseMax =
+    rules.buyIn.maxBuyIn ?? Math.max(baseMin, rules.startingChips * 2);
 
   const otherStacks = casino.seats
     .filter((s) => s.playerId !== playerId && !s.hasCashedOut && s.chips > 0)
@@ -107,12 +113,22 @@ export function computePokerBuyInBounds(
       max = Math.max(baseMin, baseMax);
       break;
     case "match_leader": {
+      if (state.phase === "buy_in") {
+        min = baseMin;
+        max = Math.max(baseMin, baseMax);
+        break;
+      }
       const highest = otherStacks[0] ?? 0;
       min = baseMin;
       max = Math.max(baseMax, highest);
       break;
     }
     case "match_second_highest": {
+      if (state.phase === "buy_in") {
+        min = baseMin;
+        max = Math.max(baseMin, baseMax);
+        break;
+      }
       min = baseMin;
       if (otherStacks.length >= 2) {
         max = Math.max(baseMin, otherStacks[1]!);
@@ -122,6 +138,11 @@ export function computePokerBuyInBounds(
       break;
     }
     case "match_average": {
+      if (state.phase === "buy_in") {
+        min = baseMin;
+        max = Math.max(baseMin, baseMax);
+        break;
+      }
       min = baseMin;
       if (otherStacks.length > 0) {
         const sum = otherStacks.reduce((acc, v) => acc + v, 0);

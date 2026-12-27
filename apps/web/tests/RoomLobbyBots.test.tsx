@@ -19,6 +19,7 @@ const BASE_ROOM: RoomSnapshot = {
   inviteCode: "BOT123",
   name: "Bot Arena",
   visibility: "private",
+  requiresApproval: false,
   status: "lobby",
   hostPlayerId: "p_host",
   presetId: "murlan",
@@ -34,6 +35,7 @@ const BASE_ROOM: RoomSnapshot = {
     {
       playerId: "p_host",
       displayName: "Alper",
+      username: null,
       seatIndex: 0,
       teamId: null,
       isHost: true,
@@ -41,11 +43,13 @@ const BASE_ROOM: RoomSnapshot = {
       isConnected: true,
       disconnectedAt: null,
       isBot: false,
+      isBotTakeover: false,
       botDifficulty: null
     },
     {
       playerId: "bot_1",
       displayName: "Bot Nova",
+      username: null,
       seatIndex: 1,
       teamId: null,
       isHost: false,
@@ -53,6 +57,7 @@ const BASE_ROOM: RoomSnapshot = {
       isConnected: true,
       disconnectedAt: null,
       isBot: true,
+      isBotTakeover: false,
       botDifficulty: "standard"
     }
   ],
@@ -66,6 +71,8 @@ const BASE_ROOM: RoomSnapshot = {
   allowedTeamCounts: [2, 3],
   playersPerTeam: { min: 2, max: 3 },
   lastMatchResult: null,
+  sessionWins: {},
+  rematchReadyPlayerIds: [],
   createdAt: "2026-12-18T00:00:00.000Z"
 };
 
@@ -124,6 +131,7 @@ describe("RoomLobbyView AI Bot Controls", () => {
           {
             playerId: "p_guest",
             displayName: "Guest",
+            username: null,
             seatIndex: 2,
             teamId: null,
             isHost: false,
@@ -131,6 +139,7 @@ describe("RoomLobbyView AI Bot Controls", () => {
             isConnected: true,
             disconnectedAt: null,
             isBot: false,
+            isBotTakeover: false,
             botDifficulty: null
           }
         ]

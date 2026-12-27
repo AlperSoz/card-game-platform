@@ -52,6 +52,7 @@ const BASE_ROOM: RoomSnapshot = {
   inviteCode: "ABC123",
   name: "Social Table",
   visibility: "public",
+  requiresApproval: false,
   status: "lobby",
   hostPlayerId: "p1",
   presetId: "murlan",
@@ -67,6 +68,7 @@ const BASE_ROOM: RoomSnapshot = {
     {
       playerId: "p1",
       displayName: "HostAlper",
+      username: null,
       seatIndex: 0,
       teamId: null,
       isHost: true,
@@ -74,6 +76,7 @@ const BASE_ROOM: RoomSnapshot = {
       isConnected: true,
       disconnectedAt: null,
       isBot: false,
+      isBotTakeover: false,
       botDifficulty: null
     }
   ],
@@ -81,7 +84,9 @@ const BASE_ROOM: RoomSnapshot = {
     {
       playerId: "spec_1",
       displayName: "WatcherBesa",
+      username: null,
       isConnected: true,
+      queuedForSeat: false,
       joinedAt: "2026-12-19T12:00:00.000Z"
     }
   ],
@@ -94,6 +99,8 @@ const BASE_ROOM: RoomSnapshot = {
   playersPerTeam: { min: 2, max: 3 },
   activeMatchId: null,
   lastMatchResult: null,
+  sessionWins: {},
+  rematchReadyPlayerIds: [],
   createdAt: "2026-12-19T12:00:00.000Z"
 };
 
@@ -131,6 +138,7 @@ describe("Phase 9 — Social Multiplayer UI", () => {
           updatedAt: null,
           authorPlayerId: null,
           authorDisplayName: null,
+          authorUsername: null,
           likeCount: 0,
           likedByMe: false,
           playCount: 0
@@ -198,9 +206,12 @@ describe("Phase 9 — Social Multiplayer UI", () => {
       visibility: "public",
       status: "in_match",
       playerCount: 3,
+      botCount: 0,
       spectatorCount: 2,
       turnTimerSeconds: 20,
+      requiresApproval: false,
       teamsEnabled: false,
+      summaryTags: [],
       minPlayers: 2,
       maxPlayers: 6,
       hostDisplayName: "Alper",

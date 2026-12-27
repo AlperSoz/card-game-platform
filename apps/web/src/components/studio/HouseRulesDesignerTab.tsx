@@ -1,6 +1,8 @@
 import {
   applyHouseRules,
+  CardEffectTypeSchema,
   ComboKindSchema,
+  type CardEffectType,
   type ComboKind,
   type GameDefinition,
   type HouseRuleDefinition,
@@ -490,6 +492,91 @@ export function HouseRulesDesignerTab({
                     )}
                   </div>
 
+                  {/* Optional visibleWhen */}
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-[var(--text-muted)]">
+                      <input
+                        type="checkbox"
+                        checked={rule.visibleWhen !== undefined}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          const fallbackRule = draft.houseRules.find(
+                            (_, i) => i !== ruleIdx
+                          );
+                          updateRule(ruleIdx, (r) => {
+                            if (!enabled) {
+                              const { visibleWhen: _removed, ...rest } = r;
+                              return rest;
+                            }
+                            return {
+                              ...r,
+                              visibleWhen: {
+                                ruleId: fallbackRule?.id ?? "",
+                                equals: fallbackRule?.defaultValue ?? true
+                              }
+                            };
+                          });
+                        }}
+                        className="accent-[var(--accent-primary)]"
+                      />
+                      <span>Only show in lobby when another rule matches</span>
+                    </label>
+                    {rule.visibleWhen !== undefined && (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={rule.visibleWhen.ruleId}
+                          onChange={(e) =>
+                            updateRule(ruleIdx, (r) =>
+                              r.visibleWhen
+                                ? {
+                                    ...r,
+                                    visibleWhen: {
+                                      ...r.visibleWhen,
+                                      ruleId: e.target.value
+                                    }
+                                  }
+                                : r
+                            )
+                          }
+                          placeholder="Target rule ID"
+                          aria-label={`Visible when rule ID for ${rule.label}`}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                        />
+                        <input
+                          type="text"
+                          value={
+                            Array.isArray(rule.visibleWhen.equals)
+                              ? rule.visibleWhen.equals.map(String).join(", ")
+                              : String(rule.visibleWhen.equals)
+                          }
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const equalsVal = raw.includes(",")
+                              ? raw
+                                  .split(",")
+                                  .map((part) => coerceRuleValue(part.trim()))
+                              : coerceRuleValue(raw);
+                            updateRule(ruleIdx, (r) =>
+                              r.visibleWhen
+                                ? {
+                                    ...r,
+                                    visibleWhen: {
+                                      ...r.visibleWhen,
+                                      equals: equalsVal
+                                    }
+                                  }
+                                : r
+                            );
+                          }}
+                          placeholder="Equals value (comma-separated for multiple)"
+                          aria-label={`Visible when equals for ${rule.label}`}
+                          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   {rule.controlType === "number" && (
                     <>
                       <div>
@@ -651,10 +738,15 @@ export function HouseRulesDesignerTab({
                                 comboKind: "straight",
                                 minLength: "$value"
                               });
-                            } else {
+                            } else if (op === "exclude_cards_by_tag") {
                               updatePatch(ruleIdx, pIdx, {
                                 op: "exclude_cards_by_tag",
                                 tag: uniqueCardTags[0] ?? "joker"
+                              });
+                            } else {
+                              updatePatch(ruleIdx, pIdx, {
+                                op: "strip_effects_by_tag",
+                                tag: uniqueCardTags[0] ?? "action"
                               });
                             }
                           }}
@@ -667,6 +759,9 @@ export function HouseRulesDesignerTab({
                           </option>
                           <option value="exclude_cards_by_tag">
                             Exclude cards by tag
+                          </option>
+                          <option value="strip_effects_by_tag">
+                            Strip effects by tag
                           </option>
                         </select>
 
@@ -866,6 +961,85 @@ export function HouseRulesDesignerTab({
                           />
                         </div>
                       )}
+
+                      {patch.op === "strip_effects_by_tag" && (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            value={patch.tag}
+                            onChange={(e) =>
+                              updatePatch(ruleIdx, pIdx, {
+                                ...patch,
+                                tag: e.target.value
+                              })
+                            }
+                            placeholder="Card tag (e.g. two)"
+                            aria-label={`Strip effects tag for patch ${pIdx + 1}`}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 font-mono text-xs text-[var(--text-primary)]"
+                          />
+                          <select
+                            aria-label={`Effect type to strip for patch ${pIdx + 1}`}
+                            value={patch.effectType ?? "__all__"}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === "__all__") {
+                                const { effectType: _drop, ...rest } = patch;
+                                updatePatch(ruleIdx, pIdx, rest);
+                              } else {
+                                updatePatch(ruleIdx, pIdx, {
+                                  ...patch,
+                                  effectType: val as CardEffectType
+                                });
+                              }
+                            }}
+                            className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                          >
+                            <option value="__all__">All effects on card</option>
+                            {CardEffectTypeSchema.options.map((eff) => (
+                              <option key={eff} value={eff}>
+                                Only {eff}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Optional patch-level whenValue */}
+                      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)]/50 pt-2">
+                        <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                          <input
+                            type="checkbox"
+                            checked={patch.whenValue !== undefined}
+                            onChange={(e) => {
+                              if (!e.target.checked) {
+                                const { whenValue: _drop, ...rest } = patch;
+                                updatePatch(ruleIdx, pIdx, rest);
+                              } else {
+                                updatePatch(ruleIdx, pIdx, {
+                                  ...patch,
+                                  whenValue: rule.defaultValue
+                                });
+                              }
+                            }}
+                            className="accent-[var(--accent-primary)]"
+                          />
+                          <span>Only when rule value equals</span>
+                        </label>
+                        {patch.whenValue !== undefined && (
+                          <input
+                            type="text"
+                            value={String(patch.whenValue)}
+                            onChange={(e) =>
+                              updatePatch(ruleIdx, pIdx, {
+                                ...patch,
+                                whenValue: coerceRuleValue(e.target.value)
+                              })
+                            }
+                            aria-label={`When value for patch ${pIdx + 1}`}
+                            className="w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 font-mono text-[11px] text-[var(--text-primary)]"
+                          />
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>

@@ -1,8 +1,39 @@
 import { AlertCircle, ArrowRight, ShieldCheck, Sparkles, Ticket, User } from "lucide-react";
 import { motion } from "motion/react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { BRAND } from "../config/brand.js";
+import { getPulseApi } from "../lib/api.js";
 import { useAppStore } from "../store/useAppStore.js";
+
+const FUN_GUEST_PREFIXES = [
+  "Velvet",
+  "Gold",
+  "Crimson",
+  "Royal",
+  "Amber",
+  "Lucky",
+  "Midnight",
+  "Wild"
+] as const;
+const FUN_GUEST_NOUNS = [
+  "Ace",
+  "Jack",
+  "King",
+  "Queen",
+  "Dealer",
+  "Spade",
+  "Fox",
+  "Joker"
+] as const;
+
+function makeFunGuestName(): string {
+  const prefix =
+    FUN_GUEST_PREFIXES[Math.floor(Math.random() * FUN_GUEST_PREFIXES.length)]!;
+  const noun =
+    FUN_GUEST_NOUNS[Math.floor(Math.random() * FUN_GUEST_NOUNS.length)]!;
+  const num = Math.floor(10 + Math.random() * 89);
+  return `${prefix}${noun}${num}`;
+}
 
 type EntryTab = "guest" | "login" | "register";
 
@@ -19,7 +50,22 @@ export function GuestEntryView() {
   const resetPassword = useAppStore((s) => s.resetPassword);
 
   const [tab, setTab] = useState<EntryTab | "reset">("guest");
-  const [displayName, setDisplayName] = useState(rememberedDisplayName);
+  const [displayName, setDisplayName] = useState(
+    () => rememberedDisplayName.trim() || makeFunGuestName()
+  );
+  const [livePlayers, setLivePlayers] = useState<number>(0);
+
+  useEffect(() => {
+    let active = true;
+    void getPulseApi()
+      .then((res) => {
+        if (active) setLivePlayers(res.activeHumanPlayers);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
@@ -104,8 +150,14 @@ export function GuestEntryView() {
             Play instantly as a guest, or sign in to save your stats, presets, and salon themes.
           </p>
           <p className="mt-2 text-[11px] font-medium text-[var(--accent-primary)]/90">
-            Murlan · 2v2 Teams · Color Rush · Blackjack · Texas Hold&apos;em · Custom Games
+            Murlan · 2v2 Teams · President · Color Rush · Crazy Eights · Blackjack · Texas Hold&apos;em · Studio
           </p>
+          {livePlayers > 0 && (
+            <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--status-success)]/40 bg-[var(--status-success)]/12 px-3 py-1 text-[11px] font-semibold text-[var(--status-success)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--status-success)]" />
+              {livePlayers} player{livePlayers === 1 ? "" : "s"} at tables right now
+            </div>
+          )}
         </div>
 
         {/* Mode Tabs */}

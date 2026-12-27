@@ -80,13 +80,18 @@ export const BLACKJACK_PRESET: GameDefinition = {
     {
       id: "startingChips",
       label: "Starting Chips",
-      description: "Virtual chip stack each player begins the session with.",
-      controlType: "select",
+      description:
+        "Virtual chip stack each player begins the session with (100–100,000).",
+      controlType: "number",
       defaultValue: 1000,
+      min: 100,
+      max: 100000,
+      step: 100,
       options: [
-        { label: "500 chips", value: 500 },
-        { label: "1,000 chips", value: 1000 },
-        { label: "2,500 chips", value: 2500 }
+        { label: "500", value: 500 },
+        { label: "1,000", value: 1000 },
+        { label: "2,500", value: 2500 },
+        { label: "5,000", value: 5000 }
       ],
       patches: [
         {
