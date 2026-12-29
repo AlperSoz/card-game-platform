@@ -6,6 +6,7 @@ import {
 } from "@talo/engine";
 import { z } from "zod";
 import { DisplayNameSchema } from "./auth.js";
+import { AvatarConfigSchema, DEFAULT_AVATAR_CONFIG } from "./cosmetics.js";
 
 export const RoomVisibilitySchema = z.enum(["public", "private"]);
 export type RoomVisibility = z.infer<typeof RoomVisibilitySchema>;
@@ -38,7 +39,8 @@ export const SpectatorSchema = z.object({
   username: z.string().nullable().default(null),
   isConnected: z.boolean(),
   joinedAt: z.string().min(1),
-  queuedForSeat: z.boolean().default(false)
+  queuedForSeat: z.boolean().default(false),
+  avatar: AvatarConfigSchema.default({ ...DEFAULT_AVATAR_CONFIG })
 });
 export type Spectator = z.infer<typeof SpectatorSchema>;
 
@@ -96,7 +98,8 @@ export const LobbyPlayerSchema = z.object({
   isBot: z.boolean().default(false),
   isBotTakeover: z.boolean().default(false),
   botDifficulty: BotDifficultySchema.nullable().default(null),
-  teamId: TeamIdSchema.nullable().default(null)
+  teamId: TeamIdSchema.nullable().default(null),
+  avatar: AvatarConfigSchema.default({ ...DEFAULT_AVATAR_CONFIG })
 });
 export type LobbyPlayer = z.infer<typeof LobbyPlayerSchema>;
 

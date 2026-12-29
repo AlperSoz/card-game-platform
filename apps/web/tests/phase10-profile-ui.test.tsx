@@ -1,10 +1,11 @@
 import { MURLAN_PRESET } from "@talo/engine";
-import type {
-  CosmeticCatalogItem,
-  GuestSession,
-  PresetRecord,
-  PresetSummary,
-  UserProfile
+import {
+  DEFAULT_AVATAR_CONFIG,
+  type CosmeticCatalogItem,
+  type GuestSession,
+  type PresetRecord,
+  type PresetSummary,
+  type UserProfile
 } from "@talo/protocol";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -72,7 +73,8 @@ const SAMPLE_PROFILE: UserProfile = {
     feltId: "obsidian-gold",
     cardBackId: "talo-gold-filigree",
     cardFaceId: "classic-ivory",
-    avatarBadge: null
+    avatarBadge: null,
+    avatar: { ...DEFAULT_AVATAR_CONFIG }
   },
   unlockedCosmeticIds: ["obsidian-gold"],
   favoritePresetIds: [],

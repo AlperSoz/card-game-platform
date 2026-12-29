@@ -4,8 +4,12 @@ import {
   AccountKindSchema,
   AdminListUsersResponseSchema,
   AdminUpdateUserRoleRequestSchema,
+  AvatarConfigSchema,
   BotDifficultySchema,
   ChangePasswordRequestSchema,
+  DEFAULT_AVATAR_CONFIG,
+  ProfileCosmeticsPatchSchema,
+  ProfileUpdateAvatarPayloadSchema,
   ResetPasswordRequestSchema,
   RotateRecoveryCodeResponseSchema,
   ChatChannelSchema,
@@ -601,5 +605,54 @@ describe("@talo/protocol schemas", () => {
         avatarBadge: "x".repeat(40)
       }).success
     ).toBe(false);
+  });
+
+  it("validates avatar cosmetics defaults and backwards-compatible legacy payloads", () => {
+    const defaultAvatar = AvatarConfigSchema.parse({});
+    expect(defaultAvatar).toEqual(DEFAULT_AVATAR_CONFIG);
+
+    const legacyCosmetics = ProfileCosmeticsSchema.parse({
+      feltId: "obsidian-gold",
+      cardBackId: "talo-gold-filigree",
+      cardFaceId: "classic-ivory"
+    });
+    expect(legacyCosmetics.avatar).toEqual(DEFAULT_AVATAR_CONFIG);
+
+    const legacyPlayer = LobbyPlayerSchema.parse({
+      playerId: "p_legacy",
+      displayName: "Legacy",
+      seatIndex: 0,
+      isHost: true,
+      isReady: true,
+      isConnected: true,
+      disconnectedAt: null
+    });
+    expect(legacyPlayer.avatar).toEqual(DEFAULT_AVATAR_CONFIG);
+
+    const legacySpectator = SpectatorSchema.parse({
+      playerId: "s_legacy",
+      displayName: "Watcher",
+      isConnected: true,
+      joinedAt: "2026-12-27T00:00:00.000Z"
+    });
+    expect(legacySpectator.avatar).toEqual(DEFAULT_AVATAR_CONFIG);
+
+    const patch = ProfileCosmeticsPatchSchema.parse({
+      avatar: { outfit: "outfit-ivory-vest", eyewear: "eyewear-gold-rounds" }
+    });
+    expect(patch.avatar?.outfit).toBe("outfit-ivory-vest");
+
+    expect(
+      ProfileUpdateAvatarPayloadSchema.safeParse({
+        avatar: { hair: "hair-wavy-bob" }
+      }).success
+    ).toBe(true);
+
+    expect(
+      SessionIdentifyPayloadSchema.safeParse({
+        displayName: "Guest",
+        avatar: { ...DEFAULT_AVATAR_CONFIG, outfit: "outfit-noir-turtleneck" }
+      }).success
+    ).toBe(true);
   });
 });

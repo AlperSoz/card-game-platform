@@ -538,6 +538,13 @@ export function registerHttpRoutes(
         updated.playerId
       );
 
+      if (parsed.data.equippedCosmetics?.avatar !== undefined) {
+        roomManager.updatePlayerAvatar(
+          updated.playerId,
+          profile.equippedCosmetics.avatar
+        );
+      }
+
       if (parsed.data.displayName !== undefined) {
         const refreshedSession = createSessionForUser(
           {

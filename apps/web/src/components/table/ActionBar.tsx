@@ -10,6 +10,7 @@ interface ActionBarProps {
   definition: GameDefinition | null;
   selectedCount: number;
   isSubmitting: boolean;
+  embedded3d?: boolean | undefined;
   selectionPreview?: { label: string; valid: boolean } | null | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   viewerReaction?: TableReaction | null | undefined;
@@ -23,6 +24,7 @@ export function ActionBar({
   definition,
   selectedCount,
   isSubmitting,
+  embedded3d = false,
   selectionPreview = null,
   turnDeadline = null,
   viewerReaction = null,
@@ -78,7 +80,13 @@ export function ActionBar({
       : null;
 
   return (
-    <div className="relative flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl">
+    <div
+      className={
+        embedded3d
+          ? "pointer-events-auto relative flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)]/70 bg-[#0f1117]/88 px-3.5 py-2 shadow-2xl backdrop-blur-md"
+          : "relative flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl"
+      }
+    >
       <SeatReactionBubble reaction={viewerReaction} className="-top-4 left-4" />
       <div className="flex flex-wrap items-center gap-3">
         <span
@@ -133,7 +141,7 @@ export function ActionBar({
             type="button"
             disabled={drawDisabled}
             onClick={onDraw}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65"
           >
             <Layers className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span>
@@ -156,7 +164,7 @@ export function ActionBar({
           type="button"
           disabled={!canPass || isSubmitting}
           onClick={onPass}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-65 ${
             highlightPass
               ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)] shadow-[0_0_16px_rgba(229,184,105,0.25)] hover:bg-[var(--accent-primary)]/28"
               : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--text-muted)]"
@@ -176,7 +184,7 @@ export function ActionBar({
           type="button"
           disabled={!isViewerTurn || selectedCount === 0 || isSubmitting}
           onClick={onPlay}
-          className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-65"
         >
           <Send className="h-3.5 w-3.5" />
           <span>
@@ -184,7 +192,7 @@ export function ActionBar({
           </span>
           <kbd
             aria-hidden="true"
-            className="hidden rounded border border-black/25 bg-black/15 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-80 sm:inline-flex"
+            className="hidden rounded border border-black/35 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-90 sm:inline-flex"
           >
             ↵
           </kbd>

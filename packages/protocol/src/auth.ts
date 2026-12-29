@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { CosmeticCatalogItemSchema } from "./cosmetics.js";
+import {
+  AvatarConfigPatchSchema,
+  AvatarConfigSchema,
+  CosmeticCatalogItemSchema,
+  DEFAULT_AVATAR_CONFIG
+} from "./cosmetics.js";
 
 export const DisplayNameSchema = z.string().trim().min(1).max(24);
 export type DisplayName = z.infer<typeof DisplayNameSchema>;
@@ -31,9 +36,19 @@ export const ProfileCosmeticsSchema = z.object({
   feltId: z.string().min(1).max(64),
   cardBackId: z.string().min(1).max(64),
   cardFaceId: z.string().min(1).max(64),
-  avatarBadge: z.string().min(1).max(32).nullable().optional()
+  avatarBadge: z.string().min(1).max(32).nullable().optional(),
+  avatar: AvatarConfigSchema.default({ ...DEFAULT_AVATAR_CONFIG })
 });
 export type ProfileCosmetics = z.infer<typeof ProfileCosmeticsSchema>;
+
+export const ProfileCosmeticsPatchSchema = z.object({
+  feltId: z.string().min(1).max(64).optional(),
+  cardBackId: z.string().min(1).max(64).optional(),
+  cardFaceId: z.string().min(1).max(64).optional(),
+  avatarBadge: z.string().min(1).max(32).nullable().optional(),
+  avatar: AvatarConfigPatchSchema.optional()
+});
+export type ProfileCosmeticsPatch = z.infer<typeof ProfileCosmeticsPatchSchema>;
 
 export const UserProfileStatsSchema = z.object({
   matchesPlayed: z.number().int().nonnegative(),
@@ -99,7 +114,7 @@ export type LoginAccountRequest = z.infer<typeof LoginAccountRequestSchema>;
 
 export const UpdateProfileRequestSchema = z.object({
   displayName: DisplayNameSchema.optional(),
-  equippedCosmetics: ProfileCosmeticsSchema.partial().optional(),
+  equippedCosmetics: ProfileCosmeticsPatchSchema.optional(),
   favoritePresetIds: z.string().min(1).max(64).array().max(100).optional(),
   isPublicProfile: z.boolean().optional()
 });

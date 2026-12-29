@@ -561,6 +561,7 @@ export function TableInfoDrawer({
                         <ShortcutRow keys="S" action="Stand" />
                         <ShortcutRow keys="D" action="Double Down" />
                         <ShortcutRow keys="X" action="Split Pair" />
+                        <ShortcutRow keys="K" action="Chip Trick Fidget (3D)" />
                       </>
                     ) : mode === "betting_showdown" ? (
                       <>
@@ -568,6 +569,8 @@ export function TableInfoDrawer({
                         <ShortcutRow keys="C" action="Check / Call" />
                         <ShortcutRow keys="R" action="Bet / Raise" />
                         <ShortcutRow keys="A" action="Set Bet to All-In" />
+                        <ShortcutRow keys="V" action="Peek / Lower Hole Cards (3D)" />
+                        <ShortcutRow keys="K" action="Chip Trick Fidget (3D)" />
                         <ShortcutRow keys="Enter / Space" action="Next Hand (at Showdown)" />
                       </>
                     ) : (
@@ -580,6 +583,8 @@ export function TableInfoDrawer({
                         <ShortcutRow keys="D" action="Draw Card" />
                         <ShortcutRow keys="S" action="Cycle Hand Sort Mode" />
                         <ShortcutRow keys="Drag" action="Swipe Across Hand to Multi-Select" />
+                        <ShortcutRow keys="Shift + Click" action="Select Range of Cards" />
+                        <ShortcutRow keys="Double-Click" action="Select All Matching Rank" />
                       </>
                     )}
                   </section>

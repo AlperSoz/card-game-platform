@@ -1,5 +1,10 @@
 import type { MatchResult } from "@talo/engine";
-import type { AdminUserSummary, MatchResultRecord, PresetSummary } from "@talo/protocol";
+import {
+  DEFAULT_AVATAR_CONFIG,
+  type AdminUserSummary,
+  type MatchResultRecord,
+  type PresetSummary
+} from "@talo/protocol";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountAuthModal } from "../src/components/layout/AccountAuthModal.js";
@@ -340,7 +345,8 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             disconnectedAt: null,
             isBot: false,
             isBotTakeover: false,
-            botDifficulty: null
+            botDifficulty: null,
+            avatar: { ...DEFAULT_AVATAR_CONFIG }
           },
           {
             playerId: "p2",
@@ -354,7 +360,8 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             disconnectedAt: null,
             isBot: true,
             isBotTakeover: false,
-            botDifficulty: "standard"
+            botDifficulty: "standard",
+            avatar: { ...DEFAULT_AVATAR_CONFIG }
           },
           {
             playerId: "p3",
@@ -368,7 +375,8 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             disconnectedAt: null,
             isBot: true,
             isBotTakeover: false,
-            botDifficulty: "standard"
+            botDifficulty: "standard",
+            avatar: { ...DEFAULT_AVATAR_CONFIG }
           },
           {
             playerId: "p4",
@@ -382,7 +390,8 @@ describe("Phase 12 — Privacy, Auth Errors, Admin Console & Team Play UI (@talo
             disconnectedAt: null,
             isBot: true,
             isBotTakeover: false,
-            botDifficulty: "standard"
+            botDifficulty: "standard",
+            avatar: { ...DEFAULT_AVATAR_CONFIG }
           }
         ]
       }

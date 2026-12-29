@@ -26,6 +26,7 @@ interface CenterPileProps {
   recentEvents: readonly EngineEvent[];
   isViewerTurn: boolean;
   lastActorSlot?: SeatSlot | "viewer" | null | undefined;
+  compact3dMode?: boolean | undefined;
   onDrawCard: () => void;
 }
 
@@ -55,6 +56,7 @@ export function CenterPile({
   recentEvents,
   isViewerTurn,
   lastActorSlot = null,
+  compact3dMode = false,
   onDrawCard
 }: CenterPileProps) {
   const [tableCallout, setTableCallout] = useState<{
@@ -191,6 +193,174 @@ export function CenterPile({
       latestActivity = msg;
       break;
     }
+  }
+
+  if (compact3dMode) {
+    const isMatchTop = definition?.playRules.mode === "match_top";
+    const srTrickSummary = latestPlay
+      ? `Latest play by ${lastPlayerName}: ${latestPlay.cards.map((c) => `${c.rank}${c.suit ? ` of ${c.suit}` : ""}`).join(", ")} (${formatComboLabel(latestPlay.combo)})`
+      : state.topPlayCard
+        ? `Top card: ${state.topPlayCard.rank}${state.topPlayCard.suit ? ` of ${state.topPlayCard.suit}` : ""}${state.activeColor ? `, active color ${state.activeColor}` : ""}${state.pendingDrawPenalty > 0 ? `, plus ${state.pendingDrawPenalty} penalty` : ""}`
+        : isViewerTurn
+          ? viewerHoldsOpening && requiredOpeningId
+            ? `Your lead, play ${formatCardTemplateHint(requiredOpeningId)}`
+            : "Your lead, play any valid combo"
+          : `Waiting for ${currentLeaderName}`;
+
+    // Minimalist Color Rush / match_top 3D view: ZERO clutter normally; subtle Wild color dot only when Wild overrides color!
+    if (isMatchTop) {
+      const topCard = state.topPlayCard;
+      const isWildOverride = Boolean(
+        state.activeColor &&
+          topCard &&
+          (topCard.effects.some((e) => e.type === "wild") ||
+            state.activeColor !== topCard.color)
+      );
+      const activeColorPalette = state.activeColor
+        ? CARD_COLOR_PALETTE[state.activeColor]
+        : undefined;
+      return (
+        <div className="pointer-events-none relative mx-auto flex w-full max-w-4xl flex-col items-center justify-end gap-1.5 pb-1">
+          <div className="sr-only" aria-live="polite">
+            {srTrickSummary}
+          </div>
+          <AnimatePresence>
+            {tableCallout && (
+              <motion.div
+                key={tableCallout.id}
+                initial={{ opacity: 0, scale: 0.72, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: -10 }}
+                exit={{ opacity: 0, scale: 0.9, y: -22 }}
+                transition={{ type: "spring", stiffness: 420, damping: 24 }}
+                className={`pointer-events-none absolute -top-9 z-40 whitespace-nowrap rounded-full border px-4 py-1 text-xs font-black uppercase tracking-wider shadow-2xl ${
+                  tableCallout.tone === "crimson"
+                    ? "border-[var(--status-danger)]/70 bg-[var(--status-danger)]/90 text-white"
+                    : tableCallout.tone === "sky"
+                      ? "border-sky-400/70 bg-sky-600/90 text-white"
+                      : "border-[var(--accent-hover)] bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                }`}
+                role="status"
+                aria-live="assertive"
+              >
+                {tableCallout.label}
+              </motion.div>
+            )}
+          </AnimatePresence>
+          {isWildOverride && state.activeColor && (
+            <span
+              aria-label={`Active Wild color: ${state.activeColor}`}
+              data-testid="wild-active-color-dot"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-[#101218]/88 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-primary)] shadow-lg backdrop-blur-sm"
+            >
+              <span
+                className={`h-2.5 w-2.5 rounded-full ring-1 ring-white/40 ${activeColorPalette?.dotClass ?? "bg-[var(--accent-primary)]"}`}
+              />
+              {state.activeColor}
+            </span>
+          )}
+          {state.pendingDrawPenalty > 0 && (
+            <span className="rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)]/90 px-3 py-0.5 font-mono text-xs font-black text-white shadow-lg">
+              +{state.pendingDrawPenalty} Penalty
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="pointer-events-auto relative mx-auto mb-4 flex w-full max-w-4xl -translate-y-4 flex-col items-center justify-end gap-1.5 pb-1">
+        <div className="sr-only" aria-live="polite">
+          {srTrickSummary}
+        </div>
+        <AnimatePresence>
+          {tableCallout && (
+            <motion.div
+              key={tableCallout.id}
+              initial={{ opacity: 0, scale: 0.72, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: -10 }}
+              exit={{ opacity: 0, scale: 0.9, y: -22 }}
+              transition={{ type: "spring", stiffness: 420, damping: 24 }}
+              className={`pointer-events-none absolute -top-9 z-40 whitespace-nowrap rounded-full border px-4 py-1 text-xs font-black uppercase tracking-wider shadow-2xl ${
+                tableCallout.tone === "crimson"
+                  ? "border-[var(--status-danger)]/70 bg-[var(--status-danger)]/90 text-white"
+                  : tableCallout.tone === "sky"
+                    ? "border-sky-400/70 bg-sky-600/90 text-white"
+                    : "border-[var(--accent-hover)] bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+              }`}
+              role="status"
+              aria-live="assertive"
+            >
+              {tableCallout.label}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
+          {latestPlay && isBombCombo(latestPlay.combo) && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow backdrop-blur-sm">
+              <Flame className="h-3 w-3" />
+              Bomb
+            </span>
+          )}
+          {latestPlay ? (
+            <span className="rounded-full border border-[var(--accent-primary)]/35 bg-[#12141a]/88 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+              {formatComboLabel(latestPlay.combo)} ·{" "}
+              <span className="text-[var(--accent-primary)]">{lastPlayerName}</span>
+            </span>
+          ) : state.topPlayCard ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[#12141a]/88 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+              {state.activeColor && (
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${CARD_COLOR_PALETTE[state.activeColor]?.dotClass ?? "bg-[var(--accent-primary)]"}`}
+                />
+              )}
+              <span>
+                {state.activeSuit ? formatSuitSymbol(state.activeSuit) : ""}{" "}
+                {state.activeColor ?? ""}
+                {state.pendingDrawPenalty > 0
+                  ? ` · +${state.pendingDrawPenalty} penalty`
+                  : ""}
+              </span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-primary)]/35 bg-[#12141a]/86 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+              <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+              <span>
+                {isViewerTurn
+                  ? viewerHoldsOpening && requiredOpeningId
+                    ? `Your lead — play ${formatCardTemplateHint(requiredOpeningId)}`
+                    : "Your lead — play any valid combo"
+                  : `Waiting for ${currentLeaderName}`}
+              </span>
+            </span>
+          )}
+
+          {partnerWonTrick && (
+            <span className="rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--status-success)] backdrop-blur-sm">
+              Partner leads
+            </span>
+          )}
+
+          {drawPileActive && (
+            <button
+              type="button"
+              disabled={!canClickDrawPile}
+              onClick={onDrawCard}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/45 bg-[#12141a]/90 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] shadow transition hover:bg-[var(--accent-primary)]/18 disabled:opacity-50"
+            >
+              <Layers className="h-3 w-3" />
+              <span>Draw ({state.drawPileCount})</span>
+            </button>
+          )}
+        </div>
+
+        {latestActivity && !latestPlay && (
+          <p className="rounded-full bg-black/62 px-3 py-0.5 text-[11px] text-[var(--text-muted)] backdrop-blur-sm">
+            {latestActivity}
+          </p>
+        )}
+      </div>
+    );
   }
 
   return (

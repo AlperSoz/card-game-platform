@@ -1,9 +1,11 @@
 import type { MatchResult } from "@talo/engine";
+import type { AvatarConfig } from "@talo/protocol";
 import { Play, RotateCcw, Sparkles, Trophy, Users } from "lucide-react";
 import { motion } from "motion/react";
 import { useRef } from "react";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { getTeamMeta } from "../../lib/team-utils.js";
+import { AvatarPortrait } from "../avatar/AvatarPortrait.js";
 import { formatChips } from "../casino/ChipBadge.js";
 
 interface MatchResultsOverlayProps {
@@ -21,6 +23,7 @@ interface MatchResultsOverlayProps {
   rematchReadyPlayerIds?: string[] | undefined;
   isGuest?: boolean | undefined;
   playerUsernames?: Record<string, string | null> | undefined;
+  playerAvatars?: Record<string, AvatarConfig> | undefined;
   onClickProfile?: ((username: string) => void) | undefined;
   onToggleRematchReady?: (() => void) | undefined;
   onOpenUpgradeModal?: (() => void) | undefined;
@@ -38,6 +41,7 @@ export function MatchResultsOverlay({
   rematchReadyPlayerIds = [],
   isGuest = false,
   playerUsernames = {},
+  playerAvatars = {},
   onClickProfile,
   onToggleRematchReady,
   onOpenUpgradeModal,
@@ -196,6 +200,13 @@ export function MatchResultsOverlay({
                   >
                     #{entry.placement}
                   </span>
+                  <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+                    <AvatarPortrait
+                      avatar={playerAvatars[entry.playerId] ?? null}
+                      variant="compact"
+                      className="h-full w-full"
+                    />
+                  </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {playerUsernames[entry.playerId] && onClickProfile ? (

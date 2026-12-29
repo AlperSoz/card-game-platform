@@ -1,7 +1,8 @@
 import type { PublicPlayerView } from "@talo/engine";
-import type { TableReaction, TurnDeadline } from "@talo/protocol";
+import type { AvatarConfig, TableReaction, TurnDeadline } from "@talo/protocol";
 import { Award, Ban, Bot, WifiOff } from "lucide-react";
 import { getTeamMeta } from "../../lib/team-utils.js";
+import { AvatarPortrait } from "../avatar/AvatarPortrait.js";
 import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
 import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 
@@ -18,6 +19,7 @@ interface OpponentSeatProps {
   isSkipped?: boolean | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   reaction?: TableReaction | null | undefined;
+  avatar?: AvatarConfig | null | undefined;
   onClickProfile?: ((username: string) => void) | undefined;
 }
 
@@ -45,9 +47,9 @@ export function OpponentSeat({
   isSkipped = false,
   turnDeadline = null,
   reaction = null,
+  avatar = null,
   onClickProfile
 }: OpponentSeatProps) {
-  const initials = getDisplayInitials(player.displayName);
   const teamMeta = getTeamMeta(player.teamId);
   const activeDeadline =
     turnDeadline && turnDeadline.playerId === player.playerId
@@ -70,17 +72,22 @@ export function OpponentSeat({
           Skipped!
         </span>
       )}
-      {/* Avatar with active turn ring */}
+      {/* Compact AvatarPortrait with active turn ring */}
       <div
-        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold ${
+        className={`relative h-10 w-10 shrink-0 rounded-full border transition ${
           isCurrentTurn
-            ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]"
+            ? "border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]/35"
             : teamMeta
-              ? `${teamMeta.ringClass} bg-[var(--bg-elevated)] ${teamMeta.textClass}`
-              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+              ? `${teamMeta.ringClass}`
+              : "border-[var(--border-subtle)]"
         }`}
       >
-        {initials}
+        <AvatarPortrait
+          avatar={avatar}
+          variant="compact"
+          isActiveTurn={isCurrentTurn}
+          className="h-full w-full rounded-full"
+        />
         {(isBot || isBotTakeover) && (
           <span
             className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--accent-primary)]/60 bg-[var(--bg-canvas)] text-[var(--accent-primary)]"

@@ -5,9 +5,11 @@ import type {
   MatchResult,
   PlayerViewState
 } from "@talo/engine";
-import type {
-  AdminUserSummary,
-  BotDifficulty,
+import {
+  DEFAULT_AVATAR_CONFIG,
+  type AdminUserSummary,
+  type AvatarConfig,
+  type BotDifficulty,
   ChatChannel,
   ChatMessage,
   ClientGameIntent,
@@ -82,6 +84,7 @@ import {
   emitLobbyRemoveBot,
   emitLobbyRespondJoinRequest,
   emitLobbySetReady,
+  emitProfileUpdateAvatar,
   emitLobbySetTeamsEnabled,
   emitLobbySetTurnTimer,
   emitLobbyStartMatch,
@@ -89,6 +92,7 @@ import {
   emitLobbyUpdateHouseRules,
   emitMatchIntent,
   emitRoomChatSend,
+  emitRoomPeekSend,
   emitRoomReactionSend,
   emitSocialInviteFriend,
   extractErrorMessage,
@@ -99,16 +103,20 @@ import {
   clearPresetCodeFromUrl,
   clearStoredSession,
   loadRememberedDisplayName,
+  loadStoredAvatarConfig,
   loadStoredFavoritePresetIds,
   loadStoredSession,
   loadStoredSoundPreferences,
+  loadStoredTableViewPreference,
   loadStoredThemePreferences,
   readInviteCodeFromUrl,
   readPresetCodeFromUrl,
   saveRememberedDisplayName,
+  saveStoredAvatarConfig,
   saveStoredFavoritePresetIds,
   saveStoredSession,
   saveStoredSoundPreferences,
+  saveStoredTableViewPreference,
   saveStoredThemePreferences
 } from "../lib/storage.js";
 import {
@@ -126,8 +134,11 @@ import {
   type CardBackId,
   type CardFaceId,
   type TableFeltId,
+  type TableViewMode,
+  type TableViewPreference,
   type ThemePreferences
 } from "../config/themes.js";
+import { normalizeAvatarConfig, type AvatarSlot } from "../config/avatars.js";
 
 export type ConnectionStatus =
   | "disconnected"
@@ -207,6 +218,8 @@ interface AppState {
   toasts: ToastItem[];
 
   theme: ThemePreferences;
+  avatar: AvatarConfig;
+  tableViewPreference: TableViewPreference;
   isThemeDrawerOpen: boolean;
 
   profile: UserProfile | null;
@@ -240,6 +253,7 @@ interface AppState {
   latestFloatingChat: ChatMessage | null;
   incomingRoomInvite: SocialInviteReceivedEvent | null;
   activeReactions: Record<string, TableReaction>;
+  peekingPlayerIds: Record<string, boolean>;
   activeTurnDeadline: TurnDeadline | null;
 
   setChatOpen: (open: boolean) => void;
@@ -258,10 +272,15 @@ interface AppState {
   rematch: () => Promise<boolean>;
   sendChatMessage: (text: string, channel?: ChatChannel) => Promise<boolean>;
   sendReaction: (reactionId: QuickReactionId) => Promise<boolean>;
+  sendPeekState: (isPeeking: boolean, onRateLimited?: () => void) => void;
 
   setTableFelt: (feltId: TableFeltId) => void;
   setCardBack: (cardBackId: CardBackId) => void;
   setCardFace: (cardFaceId: CardFaceId) => void;
+  setAvatarSlot: (slot: AvatarSlot, itemId: string) => void;
+  resetAvatarToDefault: () => void;
+  setTableViewPreference: (pref: TableViewPreference) => void;
+  toggleTableView: (currentEffective: TableViewMode) => void;
   resetThemeToDefault: () => void;
   openThemeDrawer: () => void;
   closeThemeDrawer: () => void;
@@ -450,6 +469,27 @@ function resolveThemeFromProfile(
   return synced;
 }
 
+function resolveAvatarFromProfile(
+  eq: ProfileCosmetics,
+  unlockedIds: readonly string[]
+): AvatarConfig {
+  const unlockedSet = new Set(unlockedIds);
+  const raw = normalizeAvatarConfig(eq.avatar);
+  const pick = (slot: AvatarSlot): string => {
+    const id = raw[slot];
+    return unlockedSet.has(id) ? id : DEFAULT_AVATAR_CONFIG[slot];
+  };
+  const synced: AvatarConfig = {
+    base: pick("base"),
+    outfit: pick("outfit"),
+    hair: pick("hair"),
+    eyewear: pick("eyewear"),
+    jewelry: pick("jewelry")
+  };
+  saveStoredAvatarConfig(synced);
+  return synced;
+}
+
 export const useAppStore = create<AppState>((set, get) => {
   const pushToast = (toast: Omit<ToastItem, "id">) => {
     const id = nextToastId();
@@ -503,6 +543,7 @@ export const useAppStore = create<AppState>((set, get) => {
           postMatchResult: null,
           selectedCardIds: [],
           disconnectedPlayers: {},
+          peekingPlayerIds: {},
           connectionStatus: "disconnected",
           isBootstrapping: false
         });
@@ -537,6 +578,7 @@ export const useAppStore = create<AppState>((set, get) => {
         chatMessages: payload.chatMessages ?? [],
         unreadChatCount: 0,
         disconnectedPlayers: nextDisconnected,
+        peekingPlayerIds: {},
         connectionStatus: "connected",
         isBootstrapping: false
       });
@@ -545,6 +587,20 @@ export const useAppStore = create<AppState>((set, get) => {
         void get().ensurePresetDefinition(payload.room.presetId);
       }
       void get().refreshProfile({ syncTheme: true });
+      if (payload.session.accountKind === "guest" && activeSocket) {
+        const localAvatar = get().avatar;
+        const isDefaultAvatar =
+          localAvatar.base === DEFAULT_AVATAR_CONFIG.base &&
+          localAvatar.outfit === DEFAULT_AVATAR_CONFIG.outfit &&
+          localAvatar.hair === DEFAULT_AVATAR_CONFIG.hair &&
+          localAvatar.eyewear === DEFAULT_AVATAR_CONFIG.eyewear &&
+          localAvatar.jewelry === DEFAULT_AVATAR_CONFIG.jewelry;
+        if (!isDefaultAvatar) {
+          void emitProfileUpdateAvatar(activeSocket, { avatar: localAvatar }).catch(
+            () => {}
+          );
+        }
+      }
       if (payload.session.accountKind === "registered") {
         void get().refreshFriends();
       }
@@ -627,6 +683,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadChatCount: 0,
         isChatOpen: false,
         activeReactions: {},
+        peekingPlayerIds: {},
         activeTurnDeadline: null
       });
       pushToast({
@@ -657,6 +714,7 @@ export const useAppStore = create<AppState>((set, get) => {
           chatMessages: chatMessages ?? [],
           unreadChatCount: 0,
           activeReactions: {},
+          peekingPlayerIds: {},
           postMatchResult: null,
           disconnectedPlayers: {},
           hostModalPresetId: null,
@@ -770,6 +828,21 @@ export const useAppStore = create<AppState>((set, get) => {
       reactionTimers.set(senderId, timer);
     });
 
+    socket.on("room:peek_state", ({ playerId, isPeeking }) => {
+      set((state) => {
+        if (Boolean(state.peekingPlayerIds[playerId]) === isPeeking) {
+          return state;
+        }
+        const next = { ...state.peekingPlayerIds };
+        if (isPeeking) {
+          next[playerId] = true;
+        } else {
+          delete next[playerId];
+        }
+        return { peekingPlayerIds: next };
+      });
+    });
+
     socket.on("match:turn_timer", ({ deadline }) => {
       set({ activeTurnDeadline: deadline });
     });
@@ -788,6 +861,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: matchId,
         postMatchResult: null,
         selectedCardIds: [],
+        peekingPlayerIds: {},
         recentEvents: events.slice(-80)
       });
       const didBecomeTurn =
@@ -810,6 +884,10 @@ export const useAppStore = create<AppState>((set, get) => {
         matchState: state,
         activeMatchId: matchId,
         selectedCardIds: prev.selectedCardIds.filter((id) => handIdSet.has(id)),
+        peekingPlayerIds:
+          prev.matchState && prev.matchState.roundNumber !== state.roundNumber
+            ? {}
+            : prev.peekingPlayerIds,
         recentEvents: [...prev.recentEvents, ...events].slice(-80)
       }));
       const viewerEntry = state.casino?.settlement?.entries.find(
@@ -854,6 +932,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: null,
         activeTurnDeadline: null,
         activeReactions: {},
+        peekingPlayerIds: {},
         selectedCardIds: [],
         isSubmittingIntent: false
       });
@@ -868,6 +947,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: null,
         activeTurnDeadline: null,
         activeReactions: {},
+        peekingPlayerIds: {},
         postMatchResult: null,
         selectedCardIds: [],
         isSubmittingIntent: false
@@ -998,6 +1078,8 @@ export const useAppStore = create<AppState>((set, get) => {
     toasts: [],
 
     theme: loadStoredThemePreferences(),
+    avatar: loadStoredAvatarConfig(),
+    tableViewPreference: loadStoredTableViewPreference(),
     isThemeDrawerOpen: false,
 
     profile: null,
@@ -1031,6 +1113,7 @@ export const useAppStore = create<AppState>((set, get) => {
     latestFloatingChat: null,
     incomingRoomInvite: null,
     activeReactions: {},
+    peekingPlayerIds: {},
     activeTurnDeadline: null,
 
     setChatOpen(open) {
@@ -1224,6 +1307,15 @@ export const useAppStore = create<AppState>((set, get) => {
       return true;
     },
 
+    sendPeekState(isPeeking, onRateLimited) {
+      if (!activeSocket) return;
+      emitRoomPeekSend(activeSocket, { isPeeking }, (res) => {
+        if (!res.ok && res.error.code === "RATE_LIMITED") {
+          onRateLimited?.();
+        }
+      });
+    },
+
     async sendReaction(reactionId) {
       if (!activeSocket) return false;
       const res = await emitRoomReactionSend(activeSocket, { reactionId });
@@ -1289,6 +1381,121 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setCardFace(cardFaceId) {
       equipCosmetic("cardFaceId", cardFaceId, "card face");
+    },
+
+    setAvatarSlot(slot, itemId) {
+      const catalog = get().cosmeticCatalog;
+      const item = catalog.find((c) => c.id === itemId);
+      if (catalog.length > 0 && item && item.isUnlocked === false) {
+        if (item.unlockRule.type === "registered_account") {
+          const isGuest = get().session?.accountKind !== "registered";
+          pushToast({
+            tone: "info",
+            title: `${item.name} is free with an account`,
+            message: "Create a free account to unlock it permanently."
+          });
+          set({ authModalMode: isGuest ? "upgrade" : "register" });
+        } else if (item.unlockRule.type === "milestone") {
+          pushToast({
+            tone: "info",
+            title: `${item.name} is locked`,
+            message: `Unlock requirement: ${item.unlockRule.label}.`
+          });
+        }
+        return;
+      }
+
+      const prevAvatar = get().avatar;
+      const next: AvatarConfig = { ...prevAvatar, [slot]: itemId };
+      saveStoredAvatarConfig(next);
+      set({ avatar: next });
+
+      // Prefer live socket event when connected so tablemates update immediately
+      if (activeSocket?.connected) {
+        void emitProfileUpdateAvatar(activeSocket, {
+          avatar: { [slot]: itemId }
+        }).then((ack) => {
+          if (!ack.ok) {
+            saveStoredAvatarConfig(prevAvatar);
+            set({ avatar: prevAvatar });
+            pushToast({
+              tone: "warning",
+              title: "Could not equip avatar item",
+              message: extractErrorMessage(ack.error, "Unable to save avatar.")
+            });
+          } else {
+            saveStoredAvatarConfig(ack.avatar);
+            set({ avatar: ack.avatar });
+          }
+        });
+        return;
+      }
+
+      const token = get().session?.token;
+      if (token && catalog.length > 0) {
+        void updateProfileMeApi(
+          { equippedCosmetics: { avatar: { [slot]: itemId } } },
+          token
+        )
+          .then((res) => {
+            set({
+              profile: res.profile,
+              cosmeticCatalog: res.catalog ?? get().cosmeticCatalog
+            });
+          })
+          .catch((error) => {
+            saveStoredAvatarConfig(prevAvatar);
+            set({ avatar: prevAvatar });
+            pushToast({
+              tone: "warning",
+              title: "Could not equip avatar item",
+              message:
+                error instanceof ApiClientError
+                  ? error.message
+                  : "Unable to save avatar."
+            });
+          });
+      }
+    },
+
+    resetAvatarToDefault() {
+      const next: AvatarConfig = { ...DEFAULT_AVATAR_CONFIG };
+      saveStoredAvatarConfig(next);
+      set({ avatar: next });
+
+      if (activeSocket?.connected) {
+        void emitProfileUpdateAvatar(activeSocket, { avatar: next }).catch(
+          () => {}
+        );
+        return;
+      }
+
+      const token = get().session?.token;
+      if (token && get().cosmeticCatalog.length > 0) {
+        void updateProfileMeApi(
+          { equippedCosmetics: { avatar: next } },
+          token
+        )
+          .then((res) => {
+            set({
+              profile: res.profile,
+              cosmeticCatalog: res.catalog ?? get().cosmeticCatalog
+            });
+          })
+          .catch(() => {});
+      }
+    },
+
+    setTableViewPreference(pref) {
+      saveStoredTableViewPreference(pref);
+      set({ tableViewPreference: pref });
+    },
+
+    toggleTableView(currentEffective) {
+      const next: TableViewMode =
+        currentEffective === "lounge-3d" ? "classic" : "lounge-3d";
+      saveStoredTableViewPreference(next);
+      set({ tableViewPreference: next });
     },
 
     resetThemeToDefault() {
@@ -1496,6 +1703,10 @@ export const useAppStore = create<AppState>((set, get) => {
           res.profile.equippedCosmetics,
           res.profile.unlockedCosmeticIds
         );
+        const syncedAvatar = resolveAvatarFromProfile(
+          res.profile.equippedCosmetics,
+          res.profile.unlockedCosmeticIds
+        );
         const accountFavs = res.profile.favoritePresetIds ?? [];
         saveStoredFavoritePresetIds(accountFavs);
 
@@ -1505,6 +1716,7 @@ export const useAppStore = create<AppState>((set, get) => {
           cosmeticCatalog: res.catalog ?? get().cosmeticCatalog,
           favoritePresetIds: accountFavs,
           theme: syncedTheme,
+          avatar: syncedAvatar,
           rememberedDisplayName: res.session.displayName,
           isAuthenticating: false,
           authModalMode: null,
@@ -1618,7 +1830,11 @@ export const useAppStore = create<AppState>((set, get) => {
             res.profile.equippedCosmetics,
             res.profile.unlockedCosmeticIds
           );
-          set({ theme: synced });
+          const syncedAvatar = resolveAvatarFromProfile(
+            res.profile.equippedCosmetics,
+            res.profile.unlockedCosmeticIds
+          );
+          set({ theme: synced, avatar: syncedAvatar });
         }
 
         if (options?.notifyNewUnlocks) {
@@ -1669,6 +1885,10 @@ export const useAppStore = create<AppState>((set, get) => {
           res.profile.equippedCosmetics,
           res.profile.unlockedCosmeticIds
         );
+        const syncedAvatar = resolveAvatarFromProfile(
+          res.profile.equippedCosmetics,
+          res.profile.unlockedCosmeticIds
+        );
 
         const nextFavs =
           res.profile.favoritePresetIds.length > 0
@@ -1692,6 +1912,7 @@ export const useAppStore = create<AppState>((set, get) => {
           cosmeticCatalog: nextCatalog,
           favoritePresetIds: nextFavs,
           theme: syncedTheme,
+          avatar: syncedAvatar,
           rememberedDisplayName: res.session.displayName,
           isAuthenticating: false,
           authModalMode: recoveryCode ? "register" : null,
@@ -1742,6 +1963,10 @@ export const useAppStore = create<AppState>((set, get) => {
           res.profile.equippedCosmetics,
           res.profile.unlockedCosmeticIds
         );
+        const syncedAvatar = resolveAvatarFromProfile(
+          res.profile.equippedCosmetics,
+          res.profile.unlockedCosmeticIds
+        );
 
         const accountFavs = res.profile.favoritePresetIds ?? [];
         saveStoredFavoritePresetIds(accountFavs);
@@ -1752,6 +1977,7 @@ export const useAppStore = create<AppState>((set, get) => {
           cosmeticCatalog: res.catalog ?? get().cosmeticCatalog,
           favoritePresetIds: accountFavs,
           theme: syncedTheme,
+          avatar: syncedAvatar,
           rememberedDisplayName: res.session.displayName,
           isAuthenticating: false,
           authModalMode: null,
@@ -1917,6 +2143,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadChatCount: 0,
         isChatOpen: false,
         activeReactions: {},
+        peekingPlayerIds: {},
         activeTurnDeadline: null
       });
     },
@@ -2660,6 +2887,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadChatCount: 0,
         isChatOpen: false,
         activeReactions: {},
+        peekingPlayerIds: {},
         activeTurnDeadline: null
       });
       void get().refreshLobbies();
@@ -2693,6 +2921,7 @@ export const useAppStore = create<AppState>((set, get) => {
         unreadChatCount: 0,
         isChatOpen: false,
         activeReactions: {},
+        peekingPlayerIds: {},
         activeTurnDeadline: null
       });
       void get().refreshLobbies();

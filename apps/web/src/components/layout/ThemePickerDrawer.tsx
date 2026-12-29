@@ -1,8 +1,13 @@
 import type { CardInstance } from "@talo/engine";
-import type { CosmeticCatalogItem } from "@talo/protocol";
-import { Check, Lock, Palette, RotateCcw, X } from "lucide-react";
+import { DEFAULT_AVATAR_CONFIG, type CosmeticCatalogItem } from "@talo/protocol";
+import { Armchair, Check, LayoutGrid, Lock, Palette, RotateCcw, Sparkles, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
+import {
+  AVATAR_ITEMS_BY_SLOT,
+  AVATAR_SLOT_META,
+  type AvatarSlot
+} from "../../config/avatars.js";
 import {
   CARD_BACKS,
   CARD_FACES,
@@ -10,10 +15,14 @@ import {
   TABLE_FELTS,
   type TableFeltTheme
 } from "../../config/themes.js";
+import { useEffectiveTableView } from "../../hooks/useEffectiveTableView.js";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
+import { AvatarPortrait } from "../avatar/AvatarPortrait.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
+
+const LazyAvatar3DPreview = lazy(() => import("../lounge3d/Avatar3DPreview.js"));
 
 const PREVIEW_KING_SPADES: CardInstance = {
   instanceId: "theme-preview-ks",
@@ -106,13 +115,22 @@ function formatLockBadge(item: CosmeticCatalogItem | undefined): string | null {
 
 export function ThemePickerDrawer() {
   const isOpen = useAppStore((s) => s.isThemeDrawerOpen);
+  const session = useAppStore((s) => s.session);
   const theme = useAppStore((s) => s.theme);
+  const avatar = useAppStore((s) => s.avatar);
   const cosmeticCatalog = useAppStore((s) => s.cosmeticCatalog);
   const closeThemeDrawer = useAppStore((s) => s.closeThemeDrawer);
   const setTableFelt = useAppStore((s) => s.setTableFelt);
   const setCardBack = useAppStore((s) => s.setCardBack);
   const setCardFace = useAppStore((s) => s.setCardFace);
+  const setAvatarSlot = useAppStore((s) => s.setAvatarSlot);
+  const resetAvatarToDefault = useAppStore((s) => s.resetAvatarToDefault);
+  const setTableViewPreference = useAppStore((s) => s.setTableViewPreference);
   const resetThemeToDefault = useAppStore((s) => s.resetThemeToDefault);
+
+  const [activeAvatarSlot, setActiveAvatarSlot] = useState<AvatarSlot>("outfit");
+  const [previewMode, setPreviewMode] = useState<"3d" | "2d">("3d");
+  const { effectiveView, isNarrowMobile } = useEffectiveTableView();
 
   const catalogById = new Map<string, CosmeticCatalogItem>(
     cosmeticCatalog.map((item) => [item.id, item])
@@ -121,10 +139,18 @@ export function ThemePickerDrawer() {
   const drawerRef = useRef<HTMLElement>(null);
   useFocusTrap(drawerRef, isOpen, closeThemeDrawer);
 
+  const isDefaultAvatar =
+    avatar.base === DEFAULT_AVATAR_CONFIG.base &&
+    avatar.outfit === DEFAULT_AVATAR_CONFIG.outfit &&
+    avatar.hair === DEFAULT_AVATAR_CONFIG.hair &&
+    avatar.eyewear === DEFAULT_AVATAR_CONFIG.eyewear &&
+    avatar.jewelry === DEFAULT_AVATAR_CONFIG.jewelry;
+
   const isDefault =
     theme.feltId === DEFAULT_THEME_PREFERENCES.feltId &&
     theme.cardBackId === DEFAULT_THEME_PREFERENCES.cardBackId &&
-    theme.cardFaceId === DEFAULT_THEME_PREFERENCES.cardFaceId;
+    theme.cardFaceId === DEFAULT_THEME_PREFERENCES.cardFaceId &&
+    isDefaultAvatar;
 
   return (
     <AnimatePresence>
@@ -167,7 +193,7 @@ export function ThemePickerDrawer() {
                     Table Appearance
                   </h2>
                   <p className="text-xs text-[var(--text-muted)]">
-                    Mix &amp; match felts, backs, and decks live
+                    Customize your avatar, felt, and deck live
                   </p>
                 </div>
               </div>
@@ -181,30 +207,298 @@ export function ThemePickerDrawer() {
               </button>
             </div>
 
-            {/* Sticky Mini Live Preview Strip */}
+            {/* Sticky Mini Live Preview Strip: Felt + Cards (2D avatar only when 3D turntable isn't shown!) */}
             <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 px-5 py-3">
-              <div className="table-felt-preview flex items-center justify-center gap-2 rounded-2xl px-3 py-3">
-                <CardBack size="sm" className="-rotate-6 shrink-0" />
-                <PlayingCard
-                  card={PREVIEW_KING_SPADES}
-                  size="sm"
-                  className="-rotate-2 shrink-0"
-                />
-                <PlayingCard
-                  card={PREVIEW_ACE_DIAMONDS}
-                  size="sm"
-                  className="rotate-2 shrink-0"
-                />
-                <PlayingCard
-                  card={PREVIEW_GREEN_SEVEN}
-                  size="sm"
-                  className="rotate-6 shrink-0"
-                />
+              <div className="table-felt-preview relative flex items-end justify-center gap-3 overflow-hidden rounded-2xl px-3 pt-2 pb-2.5">
+                {!(previewMode === "3d" && !isNarrowMobile) && (
+                  <div className="relative h-24 w-20 shrink-0 rounded-xl border border-[var(--accent-primary)]/35 bg-[var(--bg-canvas)]/45 shadow-lg">
+                    <AvatarPortrait
+                      avatar={avatar}
+                      variant="bust"
+                      isActiveTurn
+                      label="Your lounge avatar preview"
+                      className="h-full w-full"
+                    />
+                  </div>
+                )}
+                <div className="flex items-center justify-center gap-1.5 pb-1">
+                  <CardBack size="sm" className="-rotate-6 shrink-0" />
+                  <PlayingCard
+                    card={PREVIEW_KING_SPADES}
+                    size="sm"
+                    className="-rotate-2 shrink-0"
+                  />
+                  <PlayingCard
+                    card={PREVIEW_ACE_DIAMONDS}
+                    size="sm"
+                    className="rotate-2 shrink-0"
+                  />
+                  <PlayingCard
+                    card={PREVIEW_GREEN_SEVEN}
+                    size="sm"
+                    className="hidden rotate-6 shrink-0 sm:block"
+                  />
+                </div>
               </div>
             </div>
 
             {/* Scrollable Options */}
             <div className="flex-1 space-y-6 overflow-y-auto overflow-x-hidden px-5 py-4">
+              {/* Table View Switcher */}
+              <section aria-labelledby="theme-section-view" className="min-w-0">
+                <h3
+                  id="theme-section-view"
+                  className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]"
+                >
+                  Table View
+                </h3>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isNarrowMobile}
+                    aria-pressed={effectiveView === "lounge-3d"}
+                    onClick={() => setTableViewPreference("lounge-3d")}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      effectiveView === "lounge-3d"
+                        ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 text-[var(--text-muted)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+                    } disabled:cursor-not-allowed disabled:opacity-65`}
+                  >
+                    <Armchair className="h-3.5 w-3.5" />
+                    <span>3D Lounge</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={effectiveView === "classic"}
+                    onClick={() => setTableViewPreference("classic")}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      effectiveView === "classic"
+                        ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 text-[var(--text-muted)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span>Classic Top-Down</span>
+                  </button>
+                </div>
+                {isNarrowMobile && (
+                  <p className="mt-1.5 text-[10px] text-[var(--text-muted)]">
+                    Classic Top-Down stays active on narrow mobile screens for clear 27-card hands.
+                  </p>
+                )}
+              </section>
+
+              {/* Avatar & Wardrobe */}
+              <section aria-labelledby="theme-section-avatar" className="min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3
+                      id="theme-section-avatar"
+                      className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)]"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>Avatar &amp; Wardrobe</span>
+                    </h3>
+                    {session?.role === "admin" && (
+                      <span className="rounded-full border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/14 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--accent-hover)]">
+                        Admin · All Unlocked
+                      </span>
+                    )}
+                  </div>
+                  <div className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-0.5 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("3d")}
+                      aria-pressed={previewMode === "3d"}
+                      className={`rounded px-2 py-0.5 font-semibold transition ${
+                        previewMode === "3d"
+                          ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      3D
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode("2d")}
+                      aria-pressed={previewMode === "2d"}
+                      className={`rounded px-2 py-0.5 font-semibold transition ${
+                        previewMode === "2d"
+                          ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      2D
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Interactive 3D Avatar Turntable (or 2D Portrait toggle) */}
+                <div className="mt-2.5">
+                  {previewMode === "3d" && !isNarrowMobile ? (
+                    <Suspense
+                      fallback={
+                        <div className="flex h-[200px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70">
+                          <AvatarPortrait avatar={avatar} variant="bust" className="h-40 w-36" />
+                        </div>
+                      }
+                    >
+                      <LazyAvatar3DPreview
+                        avatar={avatar}
+                        className="h-[210px] w-full"
+                      />
+                    </Suspense>
+                  ) : (
+                    <div className="flex h-[160px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70">
+                      <AvatarPortrait
+                        avatar={avatar}
+                        variant="bust"
+                        isActiveTurn
+                        label="Your lounge avatar preview"
+                        className="h-36 w-32"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* 5 Slot Tabs */}
+                <div
+                  className="mt-2.5 grid grid-cols-5 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-1"
+                  role="tablist"
+                  aria-label="Avatar wardrobe slots"
+                >
+                  {AVATAR_SLOT_META.map((meta) => {
+                    const active = activeAvatarSlot === meta.slot;
+                    return (
+                      <button
+                        key={meta.slot}
+                        id={`avatar-slot-tab-${meta.slot}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        aria-controls={`avatar-slot-panel-${meta.slot}`}
+                        onClick={() => setActiveAvatarSlot(meta.slot)}
+                        className={`rounded-lg px-1.5 py-1.5 text-[10px] font-semibold transition ${
+                          active
+                            ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {meta.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Items for selected slot */}
+                <div
+                  id={`avatar-slot-panel-${activeAvatarSlot}`}
+                  role="tabpanel"
+                  aria-labelledby={`avatar-slot-tab-${activeAvatarSlot}`}
+                  className="mt-2.5 grid min-w-0 grid-cols-2 gap-2"
+                >
+                  {AVATAR_ITEMS_BY_SLOT[activeAvatarSlot].map((item) => {
+                    const equipped = avatar[activeAvatarSlot] === item.id;
+                    const catalogItem = catalogById.get(item.id);
+                    const lockLabel = formatLockBadge(catalogItem);
+                    const locked = lockLabel !== null;
+                    const previewAvatar = {
+                      ...avatar,
+                      [activeAvatarSlot]: item.id
+                    };
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setAvatarSlot(activeAvatarSlot, item.id)}
+                        aria-pressed={equipped}
+                        data-locked={locked ? "true" : "false"}
+                        data-avatar-option={item.id}
+                        className={`relative flex min-w-0 items-center gap-2 rounded-xl border p-2 text-left transition ${
+                          equipped
+                            ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/12 ring-1 ring-[var(--accent-primary)]/40"
+                            : locked
+                              ? "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 opacity-85 hover:border-[var(--accent-primary)]/45"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 hover:border-[var(--accent-primary)]/45"
+                        }`}
+                      >
+                        <div
+                          className={`relative h-12 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] ${
+                            activeAvatarSlot === "jewelry"
+                              ? "bg-[radial-gradient(circle_at_50%_40%,#2e3446,#171a24)]"
+                              : "bg-[var(--bg-canvas)]/70"
+                          }`}
+                        >
+                          <div
+                            className={`h-full w-full ${
+                              activeAvatarSlot === "jewelry"
+                                ? "scale-[1.75] translate-y-[6%]"
+                                : ""
+                            }`}
+                          >
+                            <AvatarPortrait
+                              avatar={previewAvatar}
+                              variant={activeAvatarSlot === "outfit" || activeAvatarSlot === "jewelry" ? "bust" : "compact"}
+                              className="h-full w-full"
+                            />
+                          </div>
+                          {activeAvatarSlot === "jewelry" && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute bottom-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-md border border-white/15 bg-[#0e1017]/90 shadow-md"
+                            >
+                              {item.id === "jewelry-gold-lapel" ? (
+                                <span className="text-[11px] leading-none text-[#E5B869]">♠</span>
+                              ) : item.id === "jewelry-pearl-studs" ? (
+                                <span className="flex items-center gap-0.5">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#FAF6EC] shadow-[0_0_3px_rgba(255,255,255,0.6)]" />
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#FAF6EC] shadow-[0_0_3px_rgba(255,255,255,0.6)]" />
+                                </span>
+                              ) : item.id === "jewelry-signet-chain" ? (
+                                <span className="h-2.5 w-3 rounded-b-full border-b-2 border-l border-r border-[#E5B869]" />
+                              ) : item.id === "jewelry-ruby-cravat" ? (
+                                <span className="h-2 w-2 rotate-45 rounded-[1px] bg-[#E03A4A] ring-1 ring-[#E5B869]" />
+                              ) : item.id === "jewelry-deco-brooch" ? (
+                                <span className="text-[10px] leading-none text-[#E6F2FF]">✦</span>
+                              ) : (
+                                <span className="h-0.5 w-2 rounded-full bg-white/35" />
+                              )}
+                            </span>
+                          )}
+                          {locked && (
+                            <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/80 text-[var(--accent-primary)]">
+                              <Lock className="h-2.5 w-2.5" />
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-1">
+                            <p className="line-clamp-2 text-[11px] font-semibold leading-tight text-[var(--text-primary)]">
+                              {item.name}
+                            </p>
+                            {equipped && !locked && (
+                              <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[var(--accent-contrast)]">
+                                <Check className="h-2.5 w-2.5 stroke-[3]" />
+                              </span>
+                            )}
+                          </div>
+                          {lockLabel ? (
+                            <p className="mt-0.5 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-tight text-[var(--accent-primary)]">
+                              <Lock className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate">{lockLabel}</span>
+                            </p>
+                          ) : (
+                            <p className="line-clamp-1 text-[9px] text-[var(--text-muted)]">
+                              {item.subtitle}
+                            </p>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
               {/* Table Felt */}
               <section aria-labelledby="theme-section-felt" className="min-w-0">
                 <h3
@@ -395,8 +689,11 @@ export function ThemePickerDrawer() {
               <button
                 type="button"
                 disabled={isDefault}
-                onClick={resetThemeToDefault}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+                onClick={() => {
+                  resetThemeToDefault();
+                  resetAvatarToDefault();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-65"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reset to Talo Default</span>

@@ -16,8 +16,10 @@ import {
   type PlayerIntent,
   type PlayerViewState
 } from "@talo/engine";
-import type {
-  BotDifficulty,
+import {
+  DEFAULT_AVATAR_CONFIG,
+  type AvatarConfig,
+  type BotDifficulty,
   ChatChannel,
   ChatMessage,
   ClientGameIntent,
@@ -49,6 +51,63 @@ const BOT_NAMES = [
   "Bot Echo",
   "Bot Lyra"
 ] as const;
+
+const BOT_AVATAR_PRESETS: Readonly<Record<string, AvatarConfig>> = {
+  "Bot Nova": {
+    base: "base-noir-fox",
+    outfit: "outfit-emerald-jacket",
+    hair: "hair-wavy-bob",
+    eyewear: "eyewear-gold-rounds",
+    jewelry: "jewelry-pearl-studs"
+  },
+  "Bot Orion": {
+    base: "base-noir-hound",
+    outfit: "outfit-crimson-tux",
+    hair: "hair-swept-quiff",
+    eyewear: "eyewear-brass-monocle",
+    jewelry: "jewelry-gold-lapel"
+  },
+  "Bot Atlas": {
+    base: "base-noir-panther",
+    outfit: "outfit-noir-turtleneck",
+    hair: "hair-cropped-fade",
+    eyewear: "eyewear-amber-aviators",
+    jewelry: "jewelry-signet-chain"
+  },
+  "Bot Vega": {
+    base: "base-cool-porcelain",
+    outfit: "outfit-gilded-coat",
+    hair: "hair-deco-waves",
+    eyewear: "eyewear-masquerade-mask",
+    jewelry: "jewelry-deco-brooch"
+  },
+  "Bot Echo": {
+    base: "base-warm-ivory",
+    outfit: "outfit-ivory-vest",
+    hair: "hair-silver-pompadour",
+    eyewear: "eyewear-tortoise-browline",
+    jewelry: "jewelry-ruby-cravat"
+  },
+  "Bot Lyra": {
+    base: "base-amber-bronze",
+    outfit: "outfit-charcoal-blazer",
+    hair: "hair-shoulder-waves",
+    eyewear: "eyewear-gold-rounds",
+    jewelry: "jewelry-deco-brooch"
+  }
+};
+
+function getBotAvatar(botName: string): AvatarConfig {
+  const preset = BOT_AVATAR_PRESETS[botName];
+  if (preset) return { ...preset };
+  const presets = Object.values(BOT_AVATAR_PRESETS);
+  let hash = 0;
+  for (let i = 0; i < botName.length; i++) {
+    hash = (hash * 31 + botName.charCodeAt(i)) >>> 0;
+  }
+  const picked = presets[hash % presets.length] ?? DEFAULT_AVATAR_CONFIG;
+  return { ...picked };
+}
 const MAX_CONSECUTIVE_BOT_ACTIONS = 200;
 const MAX_CHAT_HISTORY = 50;
 const CHAT_RATE_WINDOW_MS = 5_000;
@@ -194,6 +253,7 @@ interface InternalPlayer {
   isBotTakeover: boolean;
   botDifficulty: BotDifficulty | null;
   teamId: TeamId | null;
+  avatar: AvatarConfig;
 }
 
 interface InternalSpectator {
@@ -205,6 +265,7 @@ interface InternalSpectator {
   joinedAt: string;
   queuedForSeat: boolean;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
+  avatar: AvatarConfig;
 }
 
 interface InternalPendingJoinRequest {
@@ -538,7 +599,8 @@ export class RoomManager {
       isBot: false,
       isBotTakeover: false,
       botDifficulty: null,
-      teamId: null
+      teamId: null,
+      avatar: this.resolveHumanAvatar(player.playerId)
     };
 
     const requestedBots = Math.max(0, input.botCount ?? 0);
@@ -795,7 +857,8 @@ export class RoomManager {
         socketId,
         joinedAt: new Date().toISOString(),
         queuedForSeat: false,
-        disconnectTimer: null
+        disconnectTimer: null,
+        avatar: this.resolveHumanAvatar(player.playerId)
       };
       room.spectators.push(spectator);
       this.playerRoomIndex.set(player.playerId, room.roomId);
@@ -834,7 +897,8 @@ export class RoomManager {
       isBot: false,
       isBotTakeover: false,
       botDifficulty: null,
-      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
+      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null,
+      avatar: this.resolveHumanAvatar(player.playerId)
     };
 
     room.players.push(newPlayer);
@@ -895,7 +959,8 @@ export class RoomManager {
       isBot: false,
       isBotTakeover: false,
       botDifficulty: null,
-      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
+      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null,
+      avatar: { ...spec.avatar }
     });
     this.reindexLobbySeats(room);
 
@@ -1597,7 +1662,8 @@ export class RoomManager {
           socketId: pending.socketId,
           joinedAt: new Date().toISOString(),
           queuedForSeat: shouldQueueForBotSeat,
-          disconnectTimer: null
+          disconnectTimer: null,
+          avatar: this.resolveHumanAvatar(pending.playerId)
         });
       } else {
         room.players.push({
@@ -1614,7 +1680,8 @@ export class RoomManager {
           isBot: false,
           isBotTakeover: false,
           botDifficulty: null,
-          teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
+          teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null,
+          avatar: this.resolveHumanAvatar(pending.playerId)
         });
         this.reindexLobbySeats(room);
       }
@@ -2265,8 +2332,36 @@ export class RoomManager {
       isBot: true,
       isBotTakeover: false,
       botDifficulty: difficulty,
-      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null
+      teamId: room.teamsEnabled ? this.pickLeastPopulatedTeam(room) : null,
+      avatar: getBotAvatar(displayName)
     };
+  }
+
+  private resolveHumanAvatar(playerId: string): AvatarConfig {
+    const user = this.storage.getUserById(playerId);
+    const avatar = user?.equippedCosmetics.avatar;
+    if (!avatar) return { ...DEFAULT_AVATAR_CONFIG };
+    return { ...avatar };
+  }
+
+  updatePlayerAvatar(playerId: string, avatar: AvatarConfig): boolean {
+    const room = this.getPlayerRoom(playerId);
+    if (!room) return false;
+    let changed = false;
+    const player = room.players.find((p) => p.playerId === playerId);
+    if (player) {
+      player.avatar = { ...avatar };
+      changed = true;
+    }
+    const spectator = room.spectators.find((s) => s.playerId === playerId);
+    if (spectator) {
+      spectator.avatar = { ...avatar };
+      changed = true;
+    }
+    if (changed) {
+      this.callbacks.onRoomUpdated?.(this.toRoomSnapshot(room));
+    }
+    return changed;
   }
 
   private clearBotTimer(room: InternalRoom): void {
@@ -3237,7 +3332,8 @@ export class RoomManager {
         isBot: false,
         isBotTakeover: false,
         botDifficulty: null,
-        teamId: bot.teamId
+        teamId: bot.teamId,
+        avatar: { ...spec.avatar }
       };
 
       swappedAny = true;
@@ -3296,7 +3392,8 @@ export class RoomManager {
             ? room.players[botIndex]!.teamId
             : room.teamsEnabled
               ? this.pickLeastPopulatedTeam(room)
-              : null
+              : null,
+        avatar: { ...spec.avatar }
       };
 
       if (botIndex >= 0) {
@@ -3356,7 +3453,8 @@ export class RoomManager {
       isBot: p.isBot,
       isBotTakeover: p.isBotTakeover,
       botDifficulty: p.botDifficulty,
-      teamId: p.teamId
+      teamId: p.teamId,
+      avatar: { ...p.avatar }
     }));
 
     const spectators: Spectator[] = room.spectators.map((s) => ({
@@ -3365,7 +3463,8 @@ export class RoomManager {
       username: s.username,
       isConnected: s.isConnected,
       joinedAt: s.joinedAt,
-      queuedForSeat: s.queuedForSeat
+      queuedForSeat: s.queuedForSeat,
+      avatar: { ...s.avatar }
     }));
 
     const pendingJoinRequests: PendingJoinRequest[] = isHostViewer

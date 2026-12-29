@@ -1,0 +1,293 @@
+import type { AvatarConfig, TableReaction, TurnDeadline } from "@talo/protocol";
+import { Award, Ban, Bot, WifiOff } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { getTeamMeta } from "../../lib/team-utils.js";
+import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
+import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
+
+export interface LoungeSeatViewModel {
+  id: string;
+  displayName: string;
+  avatar: AvatarConfig;
+  isDealer?: boolean | undefined;
+  isCurrentTurn: boolean;
+  isConnected?: boolean | undefined;
+  isBot?: boolean | undefined;
+  isBotTakeover?: boolean | undefined;
+  isPartner?: boolean | undefined;
+  teamId?: string | null | undefined;
+  username?: string | null | undefined;
+  /** Compact metric shown inside the slim pill (e.g. "14" cards or "980" chips) */
+  primaryMetric: string;
+  /** Optional inline chip badge (e.g. "D", "SB", "BB", "ALL-IN", "#1") */
+  inlineTag?: string | undefined;
+  isFoldedOrPassed?: boolean | undefined;
+  isLowCardAlert?: boolean | undefined;
+  isSkipped?: boolean | undefined;
+  handCount: number;
+  chipBet?: number | undefined;
+  chipStack?: number | undefined;
+  isPeeking?: boolean | undefined;
+  restingHands?: boolean | undefined;
+  lastActionNonce?: number | undefined;
+  /** Hover/click popover detail fields (never cluttering the 3D chest area) */
+  secondarySummary?: string | undefined;
+  rankTitle?: string | null | undefined;
+  finishedPlacement?: number | null | undefined;
+  turnDeadline?: TurnDeadline | null | undefined;
+  reaction?: TableReaction | null | undefined;
+  /** Optional revealed showdown cards strip displayed compactly below the pill */
+  revealedContent?: ReactNode | undefined;
+  onClickProfile?: ((username: string) => void) | undefined;
+}
+
+export interface LoungeSeatOverlayProps {
+  seats: readonly LoungeSeatViewModel[];
+  registerPillRef: (id: string, el: HTMLDivElement | null) => void;
+  fallbackMode?: boolean | undefined;
+}
+
+/**
+ * Slim Liar's Bar-style floating overhead nameplates projected live above each
+ * seated 3D character's head. Hovering/clicking reveals full score/rank details
+ * without ever placing bulky boxes over the characters' outfits.
+ */
+export function LoungeSeatOverlay({
+  seats,
+  registerPillRef,
+  fallbackMode = false
+}: LoungeSeatOverlayProps) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!expandedId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setExpandedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [expandedId]);
+
+  return (
+    <div
+      className={
+        fallbackMode
+          ? "relative z-20 flex flex-wrap items-center justify-center gap-2 px-3 pt-4"
+          : "pointer-events-none absolute inset-0 z-[22] overflow-hidden"
+      }
+      data-testid="lounge-seat-overlay"
+    >
+      {seats.map((seat) => {
+        const isExpanded = expandedId === seat.id;
+        const teamMeta = getTeamMeta(seat.teamId ?? null);
+        const activeDeadline =
+          seat.turnDeadline && seat.turnDeadline.playerId === seat.id
+            ? seat.turnDeadline
+            : null;
+        const isConnected = seat.isConnected ?? true;
+
+        return (
+          <div
+            key={seat.id}
+            ref={(el) => registerPillRef(seat.id, el)}
+            data-seat-pill={seat.id}
+            data-dealer-bust={seat.isDealer ? "true" : undefined}
+            className={
+              fallbackMode
+                ? "pointer-events-auto relative flex flex-col items-center"
+                : "pointer-events-auto absolute left-0 top-0 flex flex-col items-center will-change-transform"
+            }
+            style={
+              fallbackMode
+                ? undefined
+                : {
+                    left: "0",
+                    top: "0",
+                    opacity: 0,
+                    visibility: "hidden",
+                    transform: "translate(-50%, -100%)"
+                  }
+            }
+            onMouseEnter={() => setExpandedId(seat.id)}
+            onMouseLeave={() => setExpandedId((cur) => (cur === seat.id ? null : cur))}
+          >
+            <SeatReactionBubble reaction={seat.reaction} />
+
+            {seat.isSkipped && (
+              <span className="pointer-events-none mb-1 animate-bounce whitespace-nowrap rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-lg">
+                Skipped!
+              </span>
+            )}
+
+            {/* Slim single-line overhead pill (non-interactive div for House Dealer!) */}
+            {seat.isDealer ? (
+              <div
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--accent-primary)]/60 bg-[#12141a]/88 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-primary)] shadow-lg backdrop-blur-md"
+              >
+                {seat.inlineTag && (
+                  <span className="rounded bg-[var(--accent-primary)] px-1 py-0.5 text-[8px] font-black uppercase leading-none text-[var(--accent-contrast)]">
+                    {seat.inlineTag}
+                  </span>
+                )}
+                <span className="max-w-[116px] truncate">{seat.displayName}</span>
+                {seat.primaryMetric && (
+                  <>
+                    <span className="opacity-35" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-[var(--text-primary)]">
+                      {seat.primaryMetric}
+                    </span>
+                  </>
+                )}
+              </div>
+            ) : (
+            <button
+              type="button"
+              tabIndex={fallbackMode ? 0 : -1}
+              onClick={() => setExpandedId((cur) => (cur === seat.id ? null : seat.id))}
+              aria-expanded={isExpanded}
+              aria-controls={isExpanded ? `seat-dialog-${seat.id}` : undefined}
+              className={`group inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-lg backdrop-blur-md transition ${
+                seat.isCurrentTurn
+                  ? "border-[var(--accent-primary)] bg-[#14171f]/95 text-[var(--text-primary)] shadow-[0_0_20px_rgba(229,184,105,0.4)]"
+                  : seat.isFoldedOrPassed
+                    ? "border-[var(--border-subtle)]/75 bg-[#101218]/88 text-[var(--text-muted)]"
+                    : teamMeta
+                      ? `${teamMeta.ringClass} bg-[#12141a]/85 text-[var(--text-primary)]`
+                      : "border-[var(--accent-primary)]/35 bg-[#12141a]/84 text-[var(--text-primary)] hover:border-[var(--accent-primary)]/75"
+              }`}
+            >
+              {seat.isCurrentTurn && (
+                <span
+                  className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--accent-primary)]"
+                  aria-hidden="true"
+                />
+              )}
+
+              {seat.inlineTag && (
+                <span
+                  className={
+                    seat.inlineTag === "FOLD"
+                      ? "rounded border border-[var(--status-danger)]/45 bg-[#2a1d22] px-1 py-0.5 text-[8px] font-black uppercase leading-none text-[#FCA5A5]"
+                      : "rounded bg-[var(--accent-primary)] px-1 py-0.5 text-[8px] font-black uppercase leading-none text-[var(--accent-contrast)]"
+                  }
+                >
+                  {seat.inlineTag}
+                </span>
+              )}
+
+              <span className="max-w-[116px] truncate">{seat.displayName}</span>
+
+              <span className="opacity-35" aria-hidden="true">
+                ·
+              </span>
+              <span
+                className={`font-mono text-[10px] font-bold ${
+                  seat.isLowCardAlert
+                    ? "animate-pulse text-[#FCA5A5]"
+                    : "text-[var(--accent-primary)]"
+                }`}
+              >
+                {seat.primaryMetric}
+              </span>
+
+              {seat.finishedPlacement !== null && seat.finishedPlacement !== undefined && (
+                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-[var(--status-success)]">
+                  <Award className="h-2.5 w-2.5" />#{seat.finishedPlacement}
+                </span>
+              )}
+
+              {seat.isFoldedOrPassed && (
+                <Ban className="h-2.5 w-2.5 text-[var(--text-muted)]" aria-label="Passed or Folded" />
+              )}
+
+              {!isConnected && !seat.isBotTakeover && (
+                <WifiOff className="h-2.5 w-2.5 text-[var(--status-danger)]" aria-label="Disconnected" />
+              )}
+
+              {activeDeadline && (
+                <TurnTimerBadge deadline={activeDeadline} compact />
+              )}
+            </button>
+            )}
+
+            {/* Tiny status micro-pill only when acting */}
+            {!seat.isDealer && seat.isCurrentTurn && (seat.isBot || seat.isBotTakeover) && (
+              <span className="mt-0.5 animate-pulse rounded-full bg-black/70 px-1.5 py-0.5 text-[8px] font-semibold text-[var(--accent-hover)]">
+                Thinking…
+              </span>
+            )}
+
+            {/* Revealed cards strip (e.g. Poker Showdown / Blackjack tablemate hand) */}
+            {seat.revealedContent && (
+              <div className="mt-1">{seat.revealedContent}</div>
+            )}
+
+            {/* Hover / Click compact detail popover */}
+            {isExpanded && !seat.isDealer && (
+              <div
+                id={`seat-dialog-${seat.id}`}
+                role="dialog"
+                aria-label={`${seat.displayName} details`}
+                className="mt-1 flex min-w-[152px] flex-col gap-1 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)]/95 p-2 text-left text-[10px] shadow-2xl backdrop-blur-md"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  {seat.username && seat.onClickProfile && !seat.isBot ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        seat.onClickProfile!(seat.username!);
+                      }}
+                      className="font-bold text-[var(--accent-primary)] hover:underline"
+                    >
+                      @{seat.username}
+                    </button>
+                  ) : (
+                    <span className="font-bold text-[var(--text-primary)]">
+                      {seat.displayName}
+                    </span>
+                  )}
+                  {(seat.isBot || seat.isBotTakeover) && (
+                    <span className="inline-flex items-center gap-0.5 rounded border border-[var(--accent-primary)]/35 bg-[var(--accent-primary)]/12 px-1 py-0.5 text-[8px] font-bold uppercase text-[var(--accent-primary)]">
+                      <Bot className="h-2.5 w-2.5" />
+                      {seat.isBotTakeover ? "Sub" : "Bot"}
+                    </span>
+                  )}
+                </div>
+
+                {seat.secondarySummary && (
+                  <span className="font-mono text-[var(--text-muted)]">
+                    {seat.secondarySummary}
+                  </span>
+                )}
+
+                <div className="flex flex-wrap gap-1">
+                  {seat.rankTitle && (
+                    <span className="rounded border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 px-1.5 py-0.5 text-[8px] font-bold uppercase text-[var(--accent-hover)]">
+                      {seat.rankTitle}
+                    </span>
+                  )}
+                  {teamMeta && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[8px] font-semibold ${teamMeta.badgeClass}`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${teamMeta.dotClass}`} />
+                      {seat.isPartner ? "Partner" : teamMeta.shortLabel}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

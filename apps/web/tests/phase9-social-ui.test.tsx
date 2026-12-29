@@ -5,13 +5,14 @@ import {
   MURLAN_PRESET,
   TEXAS_HOLDEM_PRESET
 } from "@talo/engine";
-import type {
-  ChatMessage,
-  GuestSession,
-  PublicLobbySummary,
-  RoomSnapshot,
-  TableReaction,
-  TurnDeadline
+import {
+  DEFAULT_AVATAR_CONFIG,
+  type ChatMessage,
+  type GuestSession,
+  type PublicLobbySummary,
+  type RoomSnapshot,
+  type TableReaction,
+  type TurnDeadline
 } from "@talo/protocol";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,7 +78,8 @@ const BASE_ROOM: RoomSnapshot = {
       disconnectedAt: null,
       isBot: false,
       isBotTakeover: false,
-      botDifficulty: null
+      botDifficulty: null,
+      avatar: { ...DEFAULT_AVATAR_CONFIG }
     }
   ],
   spectators: [
@@ -87,7 +89,8 @@ const BASE_ROOM: RoomSnapshot = {
       username: null,
       isConnected: true,
       queuedForSeat: false,
-      joinedAt: "2026-12-19T12:00:00.000Z"
+      joinedAt: "2026-12-19T12:00:00.000Z",
+      avatar: { ...DEFAULT_AVATAR_CONFIG }
     }
   ],
   pendingJoinRequests: [],

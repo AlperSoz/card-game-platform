@@ -39,6 +39,18 @@ export default defineConfig({
           ) {
             return "talo-engine";
           }
+          if (id.includes("node_modules/three/")) {
+            if (id.includes("three.core")) {
+              return "vendor-three-core";
+            }
+            return "vendor-three";
+          }
+          if (
+            id.includes("/src/config/avatars") ||
+            id.includes("/src/components/avatar/")
+          ) {
+            return "avatar-art";
+          }
           return undefined;
         }
       }

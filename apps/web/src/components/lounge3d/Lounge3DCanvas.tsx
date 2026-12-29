@@ -1,0 +1,1352 @@
+import type { CardInstance } from "@talo/engine";
+import type { AvatarConfig } from "@talo/protocol";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import {
+  ACESFilmicToneMapping,
+  Color,
+  FogExp2,
+  Group,
+  PCFSoftShadowMap,
+  PerspectiveCamera,
+  PMREMGenerator,
+  PointLight,
+  Scene,
+  Vector3,
+  WebGLRenderer
+} from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import {
+  getCardBack,
+  getLoungeBackdropForContext,
+  getTableFelt,
+  type CardBackId,
+  type CardFaceId,
+  type TableFeltId
+} from "../../config/themes.js";
+import {
+  buildProceduralSeatActor,
+  updateSeatActorAnimation,
+  type SeatActorRig
+} from "./character-builder.js";
+import {
+  createFirstPersonHandsRig,
+  type FirstPersonHandsMode,
+  type FirstPersonHandsRig
+} from "./fp-hands.js";
+import {
+  getCachedLoungeGlbAssets,
+  loadLoungeGlbAssets,
+  type LoungeGlbAssets
+} from "./glb-assets.js";
+import { createProceduralTextureSet } from "./procedural-textures.js";
+import {
+  get3DSeatPlacements,
+  getAutoTableScaleForSeatCount,
+  getCameraConfigForSeatCount,
+  getDealer3DPlacement,
+  getScaledFeltAnchors,
+  getTableDimensions,
+  getViewer3DPlacement,
+  LOUNGE_SELF_VIEW_CAMERA_CONFIG,
+  resolveExplicitTableScaleFromUrl,
+  type FeltAnchor,
+  type Seat3DPlacement,
+  type TableScalePresetId
+} from "./scene-layout.js";
+import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion.js";
+import {
+  createLoungeTableCardsController,
+  type LoungeTableCardsController,
+  type LoungeTableCardsSpec
+} from "./table-cards.js";
+import {
+  createLoungeTableChipsController,
+  type LoungeChipAnimation,
+  type LoungeTableChipsController
+} from "./table-chips.js";
+import {
+  createLoungeRoom,
+  createLoungeTable,
+  createSharedLoungeChairFactory,
+  type FeltSlotMode,
+  type LoungeRoomHandle,
+  type LoungeTableHandle,
+  type SharedChairFactory
+} from "./table-and-room.js";
+
+export interface Lounge3DSeatSpec {
+  id: string;
+  avatar: AvatarConfig;
+  isDealer?: boolean | undefined;
+  isCurrentTurn: boolean;
+  isFoldedOrPassed: boolean;
+  isPeeking?: boolean | undefined;
+  restingHands?: boolean | undefined;
+  handCount: number;
+  chipBet?: number | undefined;
+  chipStack?: number | undefined;
+  lastActionNonce?: number | undefined;
+}
+
+export type ChipAnchorRef =
+  | "viewer"
+  | "viewer_stack"
+  | "viewer_bet"
+  | "dealer"
+  | "pot"
+  | { seatId: string; spot?: "bet" | "stack" | undefined };
+
+export interface LoungeChipFlightRequest {
+  id: string;
+  amount: number;
+  from: ChipAnchorRef;
+  to: ChipAnchorRef;
+  kind: "wager" | "payout" | "collect";
+}
+
+export interface Lounge3DCanvasProps {
+  feltId: TableFeltId;
+  cardBackId: CardBackId;
+  cardFaceId: CardFaceId;
+  isCasino: boolean;
+  tableLayoutMode?: "standard" | "blackjack" | undefined;
+  reserveTopCenterForDealer?: boolean | undefined;
+  showPokerBoardSlots?: boolean | undefined;
+  feltSlotMode?: FeltSlotMode | undefined;
+  showDealerTray?: boolean | undefined;
+  showBlackjackBetInlay?: boolean | undefined;
+  isBlackjackBetDragOver?: boolean | undefined;
+  wildColorHex?: number | null | undefined;
+  tableScaleOverride?: TableScalePresetId | undefined;
+  viewerAvatar?: AvatarConfig | undefined;
+  fpHandsMode?: FirstPersonHandsMode | undefined;
+  fanCardCount?: number | undefined;
+  heldCards3d?: readonly CardInstance[] | undefined;
+  isPeekingHand?: boolean | undefined;
+  viewerActionNonce?: number | undefined;
+  chipTrickNonce?: number | undefined;
+  dealerSeatId?: string | null | undefined;
+  isSelfView?: boolean | undefined;
+  seats: readonly Lounge3DSeatSpec[];
+  tableCards?: LoungeTableCardsSpec | null | undefined;
+  viewerBetChips?: number | undefined;
+  viewerStackChips?: number | undefined;
+  potChips?: number | undefined;
+  chipAnimations?: readonly LoungeChipFlightRequest[] | undefined;
+  /** Zero-allocation primitive callback for 60fps overhead nameplate tracking */
+  onUpdateAnchorElement?: (
+    id: string,
+    xPct: number,
+    yPct: number,
+    visible: boolean
+  ) => void;
+  /** Zero-allocation primitive callback for projected clickable 3D Draw Pile button */
+  onUpdateDrawPileAnchor?: (
+    xPct: number,
+    yPct: number,
+    visible: boolean
+  ) => void;
+  /** Zero-allocation primitive callback for projected Poker HUD strip above community cards */
+  onUpdatePokerHudAnchor?: (
+    xPct: number,
+    yPct: number,
+    visible: boolean
+  ) => void;
+  onWebGLUnavailable?: () => void;
+}
+
+interface MountedSeatEntry {
+  spec: Lounge3DSeatSpec;
+  placement: Seat3DPlacement;
+  avatarKey: string;
+  rig: SeatActorRig;
+  chair: Group;
+}
+
+const EMPTY_CHIP_ANIMS: readonly LoungeChipFlightRequest[] = [];
+
+function avatarSignature(avatar: AvatarConfig, isDealer?: boolean): string {
+  return `${isDealer ? "dealer" : "p"}:${avatar.base}|${avatar.outfit}|${avatar.hair}|${avatar.eyewear}|${avatar.jewelry}`;
+}
+
+function getFpLightProfile(
+  base: string | undefined,
+  isBlackjack = false
+): { fill: number; rim: number } {
+  const mult = isBlackjack ? 0.72 : 1.0;
+  switch (base) {
+    case "base-warm-ivory":
+    case "base-cool-porcelain":
+      return { fill: 0.24 * mult, rim: 0.14 * mult };
+    case "base-golden-olive":
+    case "base-amber-bronze":
+      return { fill: 0.38 * mult, rim: 0.22 * mult };
+    default:
+      return { fill: 0.64 * mult, rim: 0.40 * mult };
+  }
+}
+
+export default function Lounge3DCanvas({
+  feltId,
+  cardBackId,
+  cardFaceId,
+  isCasino,
+  tableLayoutMode = "standard",
+  reserveTopCenterForDealer = false,
+  showPokerBoardSlots = false,
+  feltSlotMode,
+  showDealerTray = false,
+  showBlackjackBetInlay = false,
+  isBlackjackBetDragOver = false,
+  wildColorHex = null,
+  tableScaleOverride,
+  viewerAvatar,
+  fpHandsMode = "hidden",
+  fanCardCount = 13,
+  heldCards3d,
+  isPeekingHand = false,
+  viewerActionNonce = 0,
+  chipTrickNonce = 0,
+  dealerSeatId = null,
+  isSelfView = false,
+  seats,
+  tableCards = null,
+  viewerBetChips = 0,
+  viewerStackChips = 0,
+  potChips = 0,
+  chipAnimations = EMPTY_CHIP_ANIMS,
+  onUpdateAnchorElement,
+  onUpdateDrawPileAnchor,
+  onUpdatePokerHudAnchor,
+  onWebGLUnavailable
+}: Lounge3DCanvasProps) {
+  const nonDealerSeatCount = seats.filter((s) => !s.isDealer).length;
+  const effectiveScaleId: TableScalePresetId =
+    tableScaleOverride ??
+    resolveExplicitTableScaleFromUrl() ??
+    getAutoTableScaleForSeatCount(nonDealerSeatCount);
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const seatsRef = useRef(seats);
+  const feltRef = useRef(feltId);
+  const cardBackRef = useRef(cardBackId);
+  const cardFaceRef = useRef(cardFaceId);
+  const isCasinoRef = useRef(isCasino);
+  const layoutModeRef = useRef(tableLayoutMode);
+  const tableCardsRef = useRef(tableCards);
+  const viewerBetRef = useRef(viewerBetChips);
+  const viewerStackRef = useRef(viewerStackChips);
+  const dealerSeatIdRef = useRef(dealerSeatId);
+  const potChipsRef = useRef(potChips);
+  const chipAnimsRef = useRef(chipAnimations);
+  const showPokerSlotsRef = useRef(showPokerBoardSlots);
+  const effectiveSlotMode: FeltSlotMode =
+    feltSlotMode ?? (showPokerBoardSlots ? "poker" : "none");
+  const feltSlotModeRef = useRef<FeltSlotMode>(effectiveSlotMode);
+  const showDealerTrayRef = useRef(showDealerTray);
+  const showBjInlayRef = useRef(showBlackjackBetInlay);
+  const bjDragOverRef = useRef(isBlackjackBetDragOver);
+  const wildColorHexRef = useRef<number | null>(wildColorHex);
+  const viewerAvatarRef = useRef(viewerAvatar);
+  const fpHandsModeRef = useRef<FirstPersonHandsMode>(fpHandsMode);
+  const fanCardCountRef = useRef<number>(fanCardCount);
+  const heldCards3dRef = useRef<readonly CardInstance[] | undefined>(heldCards3d);
+  const isPeekingRef = useRef(isPeekingHand);
+  const isSelfViewRef = useRef(isSelfView);
+  const reducedMotionRef = useRef(prefersReducedMotion);
+  const anchorCbRef = useRef(onUpdateAnchorElement);
+  const drawPileCbRef = useRef(onUpdateDrawPileAnchor);
+  const pokerHudCbRef = useRef(onUpdatePokerHudAnchor);
+  const unavailableCbRef = useRef(onWebGLUnavailable);
+
+  useLayoutEffect(() => {
+    seatsRef.current = seats;
+    feltRef.current = feltId;
+    cardBackRef.current = cardBackId;
+    cardFaceRef.current = cardFaceId;
+    isCasinoRef.current = isCasino;
+    layoutModeRef.current = tableLayoutMode;
+    tableCardsRef.current = tableCards;
+    viewerBetRef.current = viewerBetChips;
+    viewerStackRef.current = viewerStackChips;
+    dealerSeatIdRef.current = dealerSeatId;
+    potChipsRef.current = potChips;
+    chipAnimsRef.current = chipAnimations;
+    showPokerSlotsRef.current = showPokerBoardSlots;
+    feltSlotModeRef.current = effectiveSlotMode;
+    showDealerTrayRef.current = showDealerTray;
+    showBjInlayRef.current = showBlackjackBetInlay;
+    bjDragOverRef.current = isBlackjackBetDragOver;
+    wildColorHexRef.current = wildColorHex;
+    viewerAvatarRef.current = viewerAvatar;
+    fpHandsModeRef.current = fpHandsMode;
+    fanCardCountRef.current = fanCardCount;
+    heldCards3dRef.current = heldCards3d;
+    isPeekingRef.current = isPeekingHand;
+    isSelfViewRef.current = isSelfView;
+    reducedMotionRef.current = prefersReducedMotion;
+    anchorCbRef.current = onUpdateAnchorElement;
+    drawPileCbRef.current = onUpdateDrawPileAnchor;
+    pokerHudCbRef.current = onUpdatePokerHudAnchor;
+    unavailableCbRef.current = onWebGLUnavailable;
+  });
+
+  const sceneApiRef = useRef<{
+    room: LoungeRoomHandle;
+    table: LoungeTableHandle;
+    cardsCtrl: LoungeTableCardsController;
+    chipsCtrl: LoungeTableChipsController;
+    fpHands: FirstPersonHandsRig | null;
+    maxAnisotropy: number;
+    syncSeats: (forceRebuild?: boolean) => void;
+    syncViewerSelfRig: () => void;
+    syncCardsAndChips: () => void;
+    syncHeldCards: () => void;
+    updateCardBacks: (url: string) => void;
+    updateCameraTarget: () => void;
+    requestRender: () => void;
+  } | null>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let renderer: WebGLRenderer;
+    try {
+      renderer = new WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance",
+        alpha: false
+      });
+    } catch {
+      unavailableCbRef.current?.();
+      return;
+    }
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      unavailableCbRef.current?.();
+    };
+    renderer.domElement.addEventListener("webglcontextlost", handleContextLost);
+
+    let scheduleRenderFn: (() => void) | null = null;
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = PCFSoftShadowMap;
+    renderer.toneMapping = ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.94;
+    renderer.domElement.className = "block h-full w-full";
+    renderer.domElement.setAttribute("aria-hidden", "true");
+    container.appendChild(renderer.domElement);
+
+    const scene = new Scene();
+    scene.background = new Color("#0c0b0e");
+    // Soft warm speakeasy depth fog blending back bar & screens organically
+    scene.fog = new FogExp2(0x0d0b0e, 0.044);
+
+    const pmrem = new PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.16;
+    roomEnv.dispose();
+
+    const width = Math.max(container.clientWidth, 320);
+    const height = Math.max(container.clientHeight, 260);
+    renderer.setSize(width, height);
+
+    const dims = getTableDimensions(effectiveScaleId);
+    const anchors = getScaledFeltAnchors(dims);
+
+    const initialNonDealerCount = seatsRef.current.filter((s) => !s.isDealer).length;
+    const initMode =
+      layoutModeRef.current === "blackjack" || reserveTopCenterForDealer
+        ? "blackjack"
+        : "standard";
+    const initCam = isSelfViewRef.current
+      ? LOUNGE_SELF_VIEW_CAMERA_CONFIG
+      : getCameraConfigForSeatCount(initialNonDealerCount, initMode);
+
+    const initAspect = width / height;
+    const initAspectBoost = isSelfViewRef.current
+      ? 0
+      : Math.min(8, Math.max(0, (1.35 - initAspect) * 20));
+    const camera = new PerspectiveCamera(
+      initCam.fov + initAspectBoost,
+      initAspect,
+      initCam.near,
+      initCam.far
+    );
+    camera.position.set(...initCam.position);
+    camera.lookAt(...initCam.lookAt);
+    scene.add(camera);
+
+    // Skin-luminance-adaptive warm fill + rim lights (natural ivory hands + crisp dark fur!)
+    const initFpLights = getFpLightProfile(
+      viewerAvatarRef.current?.base,
+      initMode === "blackjack"
+    );
+    const fpHandLight = new PointLight(
+      0xffdfb0,
+      isSelfViewRef.current || fpHandsModeRef.current === "hidden" ? 0 : initFpLights.fill,
+      1.6,
+      1.7
+    );
+    fpHandLight.position.set(0, 0.34, -0.28);
+    camera.add(fpHandLight);
+
+    const fpRimLight = new PointLight(
+      0xffc985,
+      isSelfViewRef.current || fpHandsModeRef.current === "hidden" ? 0 : initFpLights.rim,
+      1.4,
+      1.6
+    );
+    fpRimLight.position.set(0, -0.02, -0.82);
+    camera.add(fpRimLight);
+
+    const textures = createProceduralTextureSet();
+    const initialMood = getLoungeBackdropForContext(
+      feltRef.current,
+      isCasinoRef.current
+    ).id;
+    const felt = getTableFelt(feltRef.current);
+    const cardBackUrl = getCardBack(cardBackRef.current).imageUrl;
+    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy?.() ?? 4;
+
+    let activeGlbAssets: LoungeGlbAssets | null = getCachedLoungeGlbAssets();
+    let room: LoungeRoomHandle = createLoungeRoom(
+      initialMood,
+      textures,
+      activeGlbAssets
+    );
+    scene.add(room.group);
+
+    const table = createLoungeTable(felt.imageUrl, textures, dims, {
+      onTextureLoaded: () => scheduleRenderFn?.()
+    });
+    table.setTableProps({
+      feltSlotMode: feltSlotModeRef.current,
+      showDealerTray: showDealerTrayRef.current,
+      showBlackjackBetInlay: showBjInlayRef.current
+    });
+    table.setBlackjackBetHighlight(bjDragOverRef.current);
+    table.setWildColorHex(wildColorHexRef.current);
+    scene.add(table.group);
+
+    const cardsCtrl = createLoungeTableCardsController(
+      cardFaceRef.current,
+      cardBackUrl,
+      textures,
+      {
+        dimensions: dims,
+        maxAnisotropy,
+        onEmblemsUpdated: () => {
+          fpHands?.setHeldCards(
+            heldCards3dRef.current ?? [],
+            cardFaceRef.current,
+            maxAnisotropy,
+            cardsCtrl.getEmblemImages()
+          );
+          scheduleRenderFn?.();
+        },
+        onTextureLoaded: () => scheduleRenderFn?.()
+      }
+    );
+    scene.add(cardsCtrl.group);
+
+    const chipsCtrl = createLoungeTableChipsController(textures, maxAnisotropy);
+    scene.add(chipsCtrl.group);
+
+    let fpHands: FirstPersonHandsRig | null = viewerAvatarRef.current
+      ? createFirstPersonHandsRig(viewerAvatarRef.current, activeGlbAssets, textures)
+      : null;
+    if (fpHands) {
+      fpHands.setMode(isSelfViewRef.current ? "hidden" : fpHandsModeRef.current);
+      fpHands.setPeeking(isPeekingRef.current);
+      fpHands.setWideCamera(initialNonDealerCount >= 4);
+      fpHands.setFanCardCount(fanCardCountRef.current);
+      fpHands.setHeldCards(
+        heldCards3dRef.current ?? [],
+        cardFaceRef.current,
+        maxAnisotropy,
+        cardsCtrl.getEmblemImages()
+      );
+      camera.add(fpHands.group);
+    }
+    room.setSelfViewLight(isSelfViewRef.current);
+
+    let chairFactory: SharedChairFactory = createSharedLoungeChairFactory(
+      textures,
+      activeGlbAssets
+    );
+
+    const seatsLayer = new Group();
+    scene.add(seatsLayer);
+
+    const viewerSelfLayer = new Group();
+    scene.add(viewerSelfLayer);
+    let viewerSelfRig: { rig: SeatActorRig; chair: Group; avatarKey: string } | null = null;
+
+    const mounted = new Map<string, MountedSeatEntry>();
+    const placementById = new Map<string, Seat3DPlacement>();
+    const scratchWorld = new Vector3();
+    const drawPileWorld = new Vector3(
+      anchors.drawPile.x,
+      0.1,
+      anchors.drawPile.z
+    );
+    const pokerHudWorld = new Vector3(
+      anchors.pokerHud.x,
+      0.05,
+      anchors.pokerHud.z
+    );
+
+    const currentCamTarget = {
+      px: initCam.position[0],
+      py: initCam.position[1],
+      pz: initCam.position[2],
+      lx: initCam.lookAt[0],
+      ly: initCam.lookAt[1],
+      lz: initCam.lookAt[2],
+      fov: initCam.fov + initAspectBoost
+    };
+
+    const resolveChipAnchor = (ref: ChipAnchorRef): FeltAnchor => {
+      const isPoker = feltSlotModeRef.current === "poker";
+      if (ref === "viewer") return anchors.viewerOrigin;
+      if (ref === "viewer_stack") return anchors.viewerStack;
+      if (ref === "viewer_bet")
+        return isPoker ? anchors.pokerViewerBet : anchors.viewerBet;
+      if (ref === "dealer") return anchors.dealerTray;
+      if (ref === "pot") return anchors.pokerPot;
+      const p = placementById.get(ref.seatId);
+      if (p) {
+        return ref.spot === "stack"
+          ? { x: p.chipX, z: p.chipZ }
+          : { x: p.betX, z: p.betZ };
+      }
+      return anchors.pokerPot;
+    };
+
+    const updateCameraTarget = () => {
+      const nonDealerCount = seatsRef.current.filter((s) => !s.isDealer).length;
+      const effectiveMode =
+        layoutModeRef.current === "blackjack" || reserveTopCenterForDealer
+          ? "blackjack"
+          : "standard";
+      const targetCam = isSelfViewRef.current
+        ? LOUNGE_SELF_VIEW_CAMERA_CONFIG
+        : getCameraConfigForSeatCount(nonDealerCount, effectiveMode);
+      const aspect = camera.aspect || 1.6;
+      const aspectBoost =
+        isSelfViewRef.current ? 0 : Math.min(8, Math.max(0, (1.35 - aspect) * 20));
+      currentCamTarget.px = targetCam.position[0];
+      currentCamTarget.py = targetCam.position[1];
+      currentCamTarget.pz = targetCam.position[2];
+      currentCamTarget.lx = targetCam.lookAt[0];
+      currentCamTarget.ly = targetCam.lookAt[1];
+      currentCamTarget.lz = targetCam.lookAt[2];
+      currentCamTarget.fov = targetCam.fov + aspectBoost;
+      const fpProfile = getFpLightProfile(
+        viewerAvatarRef.current?.base,
+        effectiveMode === "blackjack"
+      );
+      const fpVisible = !isSelfViewRef.current && fpHandsModeRef.current !== "hidden";
+      fpHandLight.intensity = fpVisible ? fpProfile.fill : 0;
+      fpRimLight.intensity = fpVisible ? fpProfile.rim : 0;
+      room.setSelfViewLight(isSelfViewRef.current);
+    };
+
+    const syncHeldCards = () => {
+      fpHands?.setHeldCards(
+        heldCards3dRef.current ?? [],
+        cardFaceRef.current,
+        maxAnisotropy,
+        cardsCtrl.getEmblemImages()
+      );
+    };
+
+    const syncCardsAndChips = () => {
+      const cardAnchorBySeatId = new Map<string, FeltAnchor>();
+      const seatOriginBySeatId = new Map<string, FeltAnchor>();
+      const seatYawBySeatId = new Map<string, number>();
+      for (const [id, p] of placementById.entries()) {
+        cardAnchorBySeatId.set(id, { x: p.cardX, z: p.cardZ });
+        seatOriginBySeatId.set(id, { x: p.x, z: p.z });
+        seatYawBySeatId.set(id, p.cardYawRad);
+      }
+      cardsCtrl.updateSpec(
+        tableCardsRef.current,
+        { cardAnchorBySeatId, seatOriginBySeatId, seatYawBySeatId },
+        reducedMotionRef.current
+      );
+
+      const isPoker = feltSlotModeRef.current === "poker";
+      const stacks: Array<{
+        id: string;
+        anchor: FeltAnchor;
+        amount: number;
+        kind?: "bet" | "bankroll" | undefined;
+        yaw?: number | undefined;
+      }> = [];
+      for (const spec of seatsRef.current) {
+        if (spec.isDealer) continue;
+        const p = placementById.get(spec.id);
+        if (!p) continue;
+        if ((spec.chipStack ?? 0) > 0) {
+          stacks.push({
+            id: `stack:${spec.id}`,
+            anchor: { x: p.chipX, z: p.chipZ },
+            amount: spec.chipStack ?? 0,
+            kind: "bankroll",
+            yaw: p.cardYawRad
+          });
+        }
+        if ((spec.chipBet ?? 0) > 0) {
+          stacks.push({
+            id: `bet:${spec.id}`,
+            anchor: { x: p.betX, z: p.betZ },
+            amount: spec.chipBet ?? 0,
+            kind: "bet"
+          });
+        }
+      }
+      if (viewerStackRef.current > 0) {
+        stacks.push({
+          id: "stack:viewer",
+          anchor: anchors.viewerStack,
+          amount: viewerStackRef.current,
+          kind: "bankroll"
+        });
+      }
+      if (viewerBetRef.current > 0) {
+        stacks.push({
+          id: "bet:viewer",
+          anchor: isPoker ? anchors.pokerViewerBet : anchors.viewerBet,
+          amount: viewerBetRef.current,
+          kind: "bet"
+        });
+      }
+      if (potChipsRef.current > 0) {
+        stacks.push({
+          id: "pot:center",
+          anchor: anchors.pokerPot,
+          amount: potChipsRef.current,
+          kind: "bet"
+        });
+      }
+      chipsCtrl.setStaticStacks(stacks);
+
+      // Update 3D brushed-gold Dealer Puck (`D`) position
+      const dId = dealerSeatIdRef.current;
+      if (isPoker && dId) {
+        const dp = placementById.get(dId);
+        if (dp) {
+          table.setDealerPuckAnchor({
+            x: dp.cardX * 0.85 - Math.cos(dp.cardYawRad) * 0.28,
+            z: dp.cardZ * 0.85 + Math.sin(dp.cardYawRad) * 0.28
+          });
+        } else {
+          table.setDealerPuckAnchor(anchors.viewerDealerPuck);
+        }
+      } else {
+        table.setDealerPuckAnchor(null);
+      }
+
+      const resolvedAnims: LoungeChipAnimation[] = chipAnimsRef.current.map((a) => ({
+        id: a.id,
+        amount: a.amount,
+        from: resolveChipAnchor(a.from),
+        to: resolveChipAnchor(a.to),
+        kind: a.kind
+      }));
+      chipsCtrl.queueAnimations(resolvedAnims, reducedMotionRef.current);
+    };
+
+    const syncSeats = (forceRebuild = false) => {
+      const list = seatsRef.current;
+      const nonDealer = list.filter((s) => !s.isDealer);
+      fpHands?.setWideCamera(nonDealer.length >= 4);
+      const effectiveMode =
+        layoutModeRef.current === "blackjack" || reserveTopCenterForDealer
+          ? "blackjack"
+          : "standard";
+      const placements = get3DSeatPlacements(nonDealer.length, {
+        reserveTopCenter: reserveTopCenterForDealer,
+        mode: effectiveMode,
+        dimensions: dims
+      });
+
+      updateCameraTarget();
+
+      placementById.clear();
+      let nonDealerIdx = 0;
+      for (const spec of list) {
+        if (spec.isDealer) {
+          placementById.set(spec.id, getDealer3DPlacement(dims));
+        } else {
+          const p = placements[nonDealerIdx++];
+          if (p) {
+            placementById.set(spec.id, p);
+          }
+        }
+      }
+
+      const activeIds = new Set(list.map((s) => s.id));
+      for (const [id, entry] of mounted.entries()) {
+        if (!activeIds.has(id)) {
+          seatsLayer.remove(entry.rig.root);
+          seatsLayer.remove(entry.chair);
+          entry.rig.dispose();
+          mounted.delete(id);
+        }
+      }
+
+      const currentBackUrl = getCardBack(cardBackRef.current).imageUrl;
+
+      list.forEach((spec, idx) => {
+        const placement = placementById.get(spec.id);
+        if (!placement) return;
+        const sig = avatarSignature(spec.avatar, spec.isDealer);
+        const existing = mounted.get(spec.id);
+
+        if (!forceRebuild && existing && existing.avatarKey === sig) {
+          const nextNonce = spec.lastActionNonce ?? 0;
+          if (nextNonce > existing.rig.lastActionNonce) {
+            existing.rig.lastActionNonce = nextNonce;
+            if (spec.isFoldedOrPassed) {
+              existing.rig.passProgress = 1;
+            } else {
+              existing.rig.flickProgress = 1;
+            }
+          }
+          existing.spec = spec;
+          existing.placement = placement;
+          existing.rig.root.position.set(placement.x, -0.04, placement.z);
+          existing.rig.root.rotation.y = placement.yawRad;
+          existing.rig.setHandCount(spec.isDealer ? 0 : spec.handCount);
+          existing.rig.setRestingPose(Boolean(spec.restingHands));
+          const chairBackX =
+            placement.x - Math.sin(placement.yawRad) * placement.chairOffset;
+          const chairBackZ =
+            placement.z - Math.cos(placement.yawRad) * placement.chairOffset;
+          existing.chair.position.set(chairBackX, -0.06, chairBackZ);
+          existing.chair.rotation.y = placement.yawRad;
+          return;
+        }
+
+        if (existing) {
+          seatsLayer.remove(existing.rig.root);
+          seatsLayer.remove(existing.chair);
+          existing.rig.dispose();
+          mounted.delete(spec.id);
+        }
+
+        const rig = buildProceduralSeatActor(spec.avatar, {
+          cardBackUrl: currentBackUrl,
+          isDealer: Boolean(spec.isDealer),
+          handCount: spec.handCount,
+          seed: idx * 2.31 + 0.7,
+          onTextureLoaded: () => scheduleRenderFn?.(),
+          textures,
+          glbAssets: activeGlbAssets
+        });
+        rig.lastActionNonce = spec.lastActionNonce ?? 0;
+        rig.setRestingPose(Boolean(spec.restingHands));
+        rig.root.position.set(placement.x, -0.04, placement.z);
+        rig.root.rotation.y = placement.yawRad;
+
+        const chair = chairFactory.createChair();
+        const chairBackX =
+          placement.x - Math.sin(placement.yawRad) * placement.chairOffset;
+        const chairBackZ =
+          placement.z - Math.cos(placement.yawRad) * placement.chairOffset;
+        chair.position.set(chairBackX, -0.06, chairBackZ);
+        chair.rotation.y = placement.yawRad;
+
+        seatsLayer.add(chair);
+        seatsLayer.add(rig.root);
+
+        mounted.set(spec.id, {
+          spec,
+          placement,
+          avatarKey: sig,
+          rig,
+          chair
+        });
+      });
+    };
+
+    const syncViewerSelfRig = (forceRebuild = false) => {
+      const av = viewerAvatarRef.current;
+      const shouldShow = Boolean(isSelfViewRef.current && av);
+      if (!shouldShow) {
+        if (viewerSelfRig) {
+          viewerSelfLayer.remove(viewerSelfRig.rig.root);
+          viewerSelfLayer.remove(viewerSelfRig.chair);
+          viewerSelfRig.rig.dispose();
+          viewerSelfRig = null;
+        }
+        return;
+      }
+      const sig = avatarSignature(av!, false);
+      if (!forceRebuild && viewerSelfRig && viewerSelfRig.avatarKey === sig) {
+        return;
+      }
+      if (viewerSelfRig) {
+        viewerSelfLayer.remove(viewerSelfRig.rig.root);
+        viewerSelfLayer.remove(viewerSelfRig.chair);
+        viewerSelfRig.rig.dispose();
+        viewerSelfRig = null;
+      }
+      const vp = getViewer3DPlacement(dims);
+      const rig = buildProceduralSeatActor(av!, {
+        cardBackUrl: getCardBack(cardBackRef.current).imageUrl,
+        isDealer: false,
+        handCount: fpHandsModeRef.current === "hold_cards" ? 3 : 0,
+        seed: 7.7,
+        onTextureLoaded: () => scheduleRenderFn?.(),
+        textures,
+        glbAssets: activeGlbAssets
+      });
+      rig.root.position.set(vp.x, -0.04, vp.z);
+      rig.root.rotation.y = vp.yawRad;
+
+      const chair = chairFactory.createChair();
+      chair.position.set(
+        vp.x - Math.sin(vp.yawRad) * vp.chairOffset,
+        -0.06,
+        vp.z - Math.cos(vp.yawRad) * vp.chairOffset
+      );
+      chair.rotation.y = vp.yawRad;
+      viewerSelfLayer.add(chair);
+      viewerSelfLayer.add(rig.root);
+      viewerSelfRig = { rig, chair, avatarKey: sig };
+    };
+
+    const updateCardBacks = (url: string) => {
+      cardsCtrl.setCardBackUrl(url);
+      for (const entry of mounted.values()) {
+        entry.rig.setCardBackUrl(url);
+      }
+      viewerSelfRig?.rig.setCardBackUrl(url);
+    };
+
+    syncSeats();
+    syncViewerSelfRig();
+    sceneApiRef.current = {
+      room,
+      table,
+      cardsCtrl,
+      chipsCtrl,
+      fpHands,
+      maxAnisotropy,
+      syncSeats,
+      syncViewerSelfRig,
+      syncCardsAndChips,
+      syncHeldCards,
+      updateCardBacks,
+      updateCameraTarget,
+      requestRender: () => scheduleRenderFn?.()
+    };
+
+    // Upgrade room, chairs, FP hands, and actors seamlessly once Blender `.glb` prototypes resolve
+    let disposed = false;
+    if (!activeGlbAssets) {
+      void loadLoungeGlbAssets().then((loaded) => {
+        if (disposed || !loaded) return;
+        activeGlbAssets = loaded;
+
+        // Swap room architecture
+        const oldRoom = room;
+        room = createLoungeRoom(
+          getLoungeBackdropForContext(feltRef.current, isCasinoRef.current).id,
+          textures,
+          activeGlbAssets
+        );
+        room.setSelfViewLight(isSelfViewRef.current);
+        scene.remove(oldRoom.group);
+        scene.add(room.group);
+        oldRoom.dispose();
+
+        // Upgrade first-person hands rig to sculpted GLB meshes
+        if (fpHands) {
+          camera.remove(fpHands.group);
+          fpHands.dispose();
+          fpHands = null;
+        }
+        if (viewerAvatarRef.current) {
+          fpHands = createFirstPersonHandsRig(
+            viewerAvatarRef.current,
+            activeGlbAssets,
+            textures
+          );
+          fpHands.setMode(isSelfViewRef.current ? "hidden" : fpHandsModeRef.current);
+          fpHands.setPeeking(isPeekingRef.current);
+          fpHands.setWideCamera(
+            seatsRef.current.filter((s) => !s.isDealer).length >= 4
+          );
+          fpHands.setFanCardCount(fanCardCountRef.current);
+          fpHands.setHeldCards(
+            heldCards3dRef.current ?? [],
+            cardFaceRef.current,
+            maxAnisotropy,
+            cardsCtrl.getEmblemImages()
+          );
+          camera.add(fpHands.group);
+        }
+
+        // Swap shared chair factory & rebuild actors with sculpted GLB meshes
+        const oldChairFactory = chairFactory;
+        chairFactory = createSharedLoungeChairFactory(textures, activeGlbAssets);
+        if (sceneApiRef.current) {
+          sceneApiRef.current.room = room;
+          sceneApiRef.current.fpHands = fpHands;
+        }
+        syncSeats(true);
+        syncViewerSelfRig(true);
+        oldChairFactory.dispose();
+        scheduleRenderFn?.();
+      });
+    }
+
+    const pointer = { targetX: 0, targetY: 0, currentX: 0, currentY: 0 };
+    const dragLook = {
+      active: false,
+      startX: 0,
+      startY: 0,
+      targetYaw: 0,
+      targetPitch: 0,
+      yaw: 0,
+      pitch: 0
+    };
+    const handlePointerMove = (e: PointerEvent) => {
+      if (reducedMotionRef.current) return;
+      if (dragLook.active) {
+        const dx = (e.clientX - dragLook.startX) / 260;
+        const dy = (e.clientY - dragLook.startY) / 260;
+        dragLook.targetYaw = Math.max(-0.45, Math.min(0.45, dx));
+        dragLook.targetPitch = Math.max(-0.16, Math.min(0.16, dy));
+        return;
+      }
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+      pointer.targetX = Math.max(-1, Math.min(1, nx));
+      pointer.targetY = Math.max(-1, Math.min(1, ny));
+    };
+    const handlePointerDown = (e: PointerEvent) => {
+      if (reducedMotionRef.current) return;
+      if (e.button !== 0 && e.button !== 2) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        t.closest(
+          "button, input, a, [role='dialog'], [role='button'], [draggable='true'], [data-testid='bj-betting-circle']"
+        )
+      ) {
+        return;
+      }
+      dragLook.active = true;
+      dragLook.startX = e.clientX;
+      dragLook.startY = e.clientY;
+      container.style.cursor = "grabbing";
+    };
+    const handlePointerUp = () => {
+      dragLook.active = false;
+      dragLook.targetYaw = 0;
+      dragLook.targetPitch = 0;
+      container.style.cursor = "";
+    };
+    const handleContextMenu = (e: MouseEvent) => {
+      if (dragLook.active) e.preventDefault();
+    };
+    container.addEventListener("pointerdown", handlePointerDown);
+    container.addEventListener("contextmenu", handleContextMenu);
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    window.addEventListener("blur", handlePointerUp);
+
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      camera.aspect = rect.width / rect.height;
+      updateCameraTarget();
+      camera.updateProjectionMatrix();
+      renderer.setSize(rect.width, rect.height);
+      scheduleRenderFn?.();
+    });
+    ro.observe(container);
+
+    const smoothCam = { ...currentCamTarget };
+    let rafId = 0;
+    let isHidden = typeof document !== "undefined" ? document.hidden : false;
+    let lastTime = performance.now();
+    const startTime = lastTime;
+
+    const animate = (now: number) => {
+      if (disposed || isHidden) {
+        rafId = 0;
+        return;
+      }
+      if (reducedMotionRef.current) {
+        rafId = 0;
+      } else {
+        rafId = window.requestAnimationFrame(animate);
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      const elapsed = (now - startTime) / 1000;
+      const reducedMotion = reducedMotionRef.current;
+
+      let activeEntry: MountedSeatEntry | null = null;
+      for (const entry of mounted.values()) {
+        if (entry.spec.isCurrentTurn) {
+          activeEntry = entry;
+          break;
+        }
+      }
+
+      if (activeEntry) {
+        room.setActiveSeatLight(
+          activeEntry.placement.spotX,
+          activeEntry.placement.spotZ,
+          true
+        );
+      } else {
+        room.setActiveSeatLight(0, -1.5, false);
+      }
+      room.updateLampGlow(elapsed, reducedMotion);
+
+      const camLerp = reducedMotion ? 1 : Math.min(1, dt * 4);
+      smoothCam.px += (currentCamTarget.px - smoothCam.px) * camLerp;
+      smoothCam.py += (currentCamTarget.py - smoothCam.py) * camLerp;
+      smoothCam.pz += (currentCamTarget.pz - smoothCam.pz) * camLerp;
+      smoothCam.lx += (currentCamTarget.lx - smoothCam.lx) * camLerp;
+      smoothCam.ly += (currentCamTarget.ly - smoothCam.ly) * camLerp;
+      smoothCam.lz += (currentCamTarget.lz - smoothCam.lz) * camLerp;
+      if (Math.abs(smoothCam.fov - currentCamTarget.fov) > 0.02) {
+        smoothCam.fov += (currentCamTarget.fov - smoothCam.fov) * camLerp;
+        camera.fov = smoothCam.fov;
+        camera.updateProjectionMatrix();
+      }
+
+      pointer.currentX +=
+        (pointer.targetX - pointer.currentX) * Math.min(1, dt * 3.5);
+      pointer.currentY +=
+        (pointer.targetY - pointer.currentY) * Math.min(1, dt * 3.5);
+      dragLook.yaw += (dragLook.targetYaw - dragLook.yaw) * Math.min(1, dt * 5.5);
+      dragLook.pitch +=
+        (dragLook.targetPitch - dragLook.pitch) * Math.min(1, dt * 5.5);
+      const turnBiasX =
+        !reducedMotion && !isSelfViewRef.current && activeEntry
+          ? activeEntry.placement.x * 0.05
+          : 0;
+
+      camera.position.set(
+        smoothCam.px +
+          (reducedMotion || isSelfViewRef.current
+            ? 0
+            : pointer.currentX * 0.30 - dragLook.yaw * 0.65 + turnBiasX * 0.4),
+        smoothCam.py -
+          (reducedMotion || isSelfViewRef.current
+            ? 0
+            : pointer.currentY * 0.09 - dragLook.pitch * 0.38),
+        smoothCam.pz
+      );
+      camera.lookAt(
+        smoothCam.lx +
+          (reducedMotion || isSelfViewRef.current
+            ? 0
+            : pointer.currentX * 0.36 - dragLook.yaw * 0.95 + turnBiasX),
+        smoothCam.ly -
+          (reducedMotion || isSelfViewRef.current
+            ? 0
+            : pointer.currentY * 0.15 - dragLook.pitch * 0.55),
+        smoothCam.lz
+      );
+
+      cardsCtrl.tick(dt, reducedMotion);
+      chipsCtrl.tick(dt, reducedMotion);
+      fpHands?.update(dt, elapsed, reducedMotion);
+
+      if (viewerSelfRig) {
+        updateSeatActorAnimation(
+          viewerSelfRig.rig,
+          {
+            isCurrentTurn: false,
+            isFoldedOrPassed: false,
+            lookYawTarget: Math.sin(elapsed * 0.45) * 0.18,
+            lookPitchTarget: 0.04,
+            reducedMotion
+          },
+          dt,
+          elapsed
+        );
+      }
+
+      const cb = anchorCbRef.current;
+      for (const entry of mounted.values()) {
+        let lookYaw = 0;
+        let lookPitch = 0;
+        if (entry.spec.isCurrentTurn) {
+          lookPitch = 0.12;
+          lookYaw = -0.1;
+        } else if (activeEntry && activeEntry !== entry) {
+          const dx = activeEntry.placement.x - entry.placement.x;
+          const dz = activeEntry.placement.z - entry.placement.z;
+          const worldAngle = Math.atan2(dx, dz);
+          let delta = worldAngle - entry.placement.yawRad;
+          while (delta > Math.PI) delta -= Math.PI * 2;
+          while (delta < -Math.PI) delta += Math.PI * 2;
+          lookYaw = delta * 0.55;
+        }
+
+        updateSeatActorAnimation(
+          entry.rig,
+          {
+            isCurrentTurn: entry.spec.isCurrentTurn,
+            isFoldedOrPassed: entry.spec.isFoldedOrPassed,
+            isPeeking: entry.spec.isPeeking,
+            lookYawTarget: lookYaw,
+            lookPitchTarget: lookPitch,
+            reducedMotion
+          },
+          dt,
+          elapsed
+        );
+
+        if (cb) {
+          entry.rig.nameplateAnchor.getWorldPosition(scratchWorld);
+          scratchWorld.project(camera);
+          const xPct = (scratchWorld.x * 0.5 + 0.5) * 100;
+          const yPct = (-scratchWorld.y * 0.5 + 0.5) * 100;
+          cb(
+            entry.spec.id,
+            xPct,
+            yPct,
+            scratchWorld.z >= -1 && scratchWorld.z <= 1
+          );
+        }
+      }
+
+      // Project clickable Draw Pile overlay anchor when active
+      const drawCb = drawPileCbRef.current;
+      if (drawCb) {
+        const showDraw =
+          tableCardsRef.current?.mode === "trick_pile" &&
+          (tableCardsRef.current.drawPileCount ?? 0) > 0;
+        if (showDraw) {
+          scratchWorld.copy(drawPileWorld).project(camera);
+          drawCb(
+            (scratchWorld.x * 0.5 + 0.5) * 100,
+            (-scratchWorld.y * 0.5 + 0.5) * 100,
+            scratchWorld.z >= -1 && scratchWorld.z <= 1
+          );
+        } else {
+          drawCb(0, 0, false);
+        }
+      }
+
+      // Project Poker HUD strip cleanly in open felt ABOVE the 5 community cards
+      const pokerHudCb = pokerHudCbRef.current;
+      if (pokerHudCb) {
+        const showPokerHud =
+          feltSlotModeRef.current === "poker" && !isSelfViewRef.current;
+        if (showPokerHud) {
+          scratchWorld.copy(pokerHudWorld).project(camera);
+          pokerHudCb(
+            (scratchWorld.x * 0.5 + 0.5) * 100,
+            (-scratchWorld.y * 0.5 + 0.5) * 100,
+            scratchWorld.z >= -1 && scratchWorld.z <= 1
+          );
+        } else {
+          pokerHudCb(0, 0, false);
+        }
+      }
+
+      renderer.render(scene, camera);
+    };
+
+    const requestSingleFrame = () => {
+      if (disposed || isHidden || rafId !== 0) return;
+      lastTime = performance.now();
+      rafId = window.requestAnimationFrame(animate);
+    };
+    scheduleRenderFn = requestSingleFrame;
+
+    const handleVisibilityChange = () => {
+      isHidden = document.hidden;
+      if (!isHidden && !disposed && rafId === 0) {
+        lastTime = performance.now();
+        rafId = window.requestAnimationFrame(animate);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    if (!isHidden) {
+      rafId = window.requestAnimationFrame(animate);
+    }
+
+    return () => {
+      disposed = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      renderer.domElement.removeEventListener("webglcontextlost", handleContextLost);
+      container.removeEventListener("pointerdown", handlePointerDown);
+      container.removeEventListener("contextmenu", handleContextMenu);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("blur", handlePointerUp);
+      container.style.cursor = "";
+      ro.disconnect();
+      sceneApiRef.current = null;
+      if (fpHands) {
+        camera.remove(fpHands.group);
+        fpHands.dispose();
+        fpHands = null;
+      }
+      camera.remove(fpHandLight);
+      fpHandLight.dispose();
+      camera.remove(fpRimLight);
+      fpRimLight.dispose();
+      if (viewerSelfRig) {
+        viewerSelfLayer.remove(viewerSelfRig.rig.root);
+        viewerSelfLayer.remove(viewerSelfRig.chair);
+        viewerSelfRig.rig.dispose();
+        viewerSelfRig = null;
+      }
+      for (const entry of mounted.values()) {
+        seatsLayer.remove(entry.rig.root);
+        seatsLayer.remove(entry.chair);
+        entry.rig.dispose();
+      }
+      mounted.clear();
+      chairFactory.dispose();
+      cardsCtrl.dispose();
+      chipsCtrl.dispose();
+      room.dispose();
+      table.dispose();
+      textures.dispose();
+      envRT.dispose();
+      pmrem.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+    };
+  }, [reserveTopCenterForDealer, tableLayoutMode, effectiveScaleId]);
+
+  // Live hot-swap felt texture, room mood & table props
+  useEffect(() => {
+    const api = sceneApiRef.current;
+    if (!api) return;
+    api.room.setBackdropMood(getLoungeBackdropForContext(feltId, isCasino).id);
+    api.table.setFeltUrl(getTableFelt(feltId).imageUrl);
+    api.table.setTableProps({
+      showPokerBoardSlots,
+      feltSlotMode: feltSlotMode ?? (showPokerBoardSlots ? "poker" : "none"),
+      showDealerTray,
+      showBlackjackBetInlay
+    });
+    api.table.setBlackjackBetHighlight(isBlackjackBetDragOver);
+    api.table.setWildColorHex(wildColorHex);
+    api.requestRender();
+  }, [
+    feltId,
+    isCasino,
+    showPokerBoardSlots,
+    feltSlotMode,
+    showDealerTray,
+    showBlackjackBetInlay,
+    isBlackjackBetDragOver,
+    wildColorHex
+  ]);
+
+  // Live update viewer avatar cosmetics on FP hands + Self-View rig
+  useEffect(() => {
+    const api = sceneApiRef.current;
+    if (!api) return;
+    if (viewerAvatar && api.fpHands) {
+      api.fpHands.setAvatar(viewerAvatar);
+    }
+    api.updateCameraTarget();
+    api.syncViewerSelfRig();
+    api.requestRender();
+  }, [viewerAvatar]);
+
+  // Live toggle Self-View camera & FP hand pose/peek
+  useEffect(() => {
+    const api = sceneApiRef.current;
+    if (!api) return;
+    api.fpHands?.setMode(isSelfView ? "hidden" : fpHandsMode);
+    api.fpHands?.setPeeking(isPeekingHand);
+    api.fpHands?.setFanCardCount(fanCardCount);
+    api.syncViewerSelfRig();
+    api.updateCameraTarget();
+    api.requestRender();
+  }, [isSelfView, fpHandsMode, isPeekingHand, fanCardCount]);
+
+  // Trigger right-hand forward reach animation on viewer play/hit/bet
+  useEffect(() => {
+    if (viewerActionNonce > 0) {
+      sceneApiRef.current?.fpHands?.triggerActionReach();
+      sceneApiRef.current?.requestRender();
+    }
+  }, [viewerActionNonce]);
+
+  // Trigger right-hand knuckle-roll chip trick fidget
+  useEffect(() => {
+    if (chipTrickNonce > 0) {
+      sceneApiRef.current?.fpHands?.triggerChipTrick();
+      sceneApiRef.current?.requestRender();
+    }
+  }, [chipTrickNonce]);
+
+  // Live update 3D held cards inside First-Person Left Hand
+  useEffect(() => {
+    sceneApiRef.current?.syncHeldCards();
+    sceneApiRef.current?.requestRender();
+  }, [heldCards3d, cardFaceId]);
+
+  // Live hot-swap card face theme
+  useEffect(() => {
+    sceneApiRef.current?.cardsCtrl.setCardFaceId(cardFaceId);
+    sceneApiRef.current?.requestRender();
+  }, [cardFaceId]);
+
+  // Live hot-swap card back theme IN-PLACE (zero rig/chair rebuilds!)
+  useEffect(() => {
+    sceneApiRef.current?.updateCardBacks(getCardBack(cardBackId).imageUrl);
+    sceneApiRef.current?.requestRender();
+  }, [cardBackId]);
+
+  // Live hot-swap seats & equipped cosmetics
+  useEffect(() => {
+    sceneApiRef.current?.syncSeats();
+    sceneApiRef.current?.requestRender();
+  }, [seats]);
+
+  // Keep WebGL animation loop synced with reactive prefers-reduced-motion preference
+  useEffect(() => {
+    reducedMotionRef.current = prefersReducedMotion;
+    sceneApiRef.current?.requestRender();
+  }, [prefersReducedMotion]);
+
+  // Live update 3D cards & chip stacks/animations
+  useEffect(() => {
+    sceneApiRef.current?.syncCardsAndChips();
+    sceneApiRef.current?.requestRender();
+  }, [tableCards, viewerBetChips, viewerStackChips, dealerSeatId, potChips, chipAnimations]);
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="lounge-3d-canvas"
+      className={prefersReducedMotion ? "h-full w-full" : "h-full w-full cursor-grab"}
+    />
+  );
+}

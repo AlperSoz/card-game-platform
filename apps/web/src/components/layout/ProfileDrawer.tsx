@@ -19,11 +19,13 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
+import { AvatarPortrait } from "../avatar/AvatarPortrait.js";
 
 export function ProfileDrawer() {
   const isOpen = useAppStore((s) => s.isProfileDrawerOpen);
   const session = useAppStore((s) => s.session);
   const profile = useAppStore((s) => s.profile);
+  const avatar = useAppStore((s) => s.avatar);
   const cosmeticCatalog = useAppStore((s) => s.cosmeticCatalog);
   const closeProfileDrawer = useAppStore((s) => s.closeProfileDrawer);
   const openAuthModal = useAppStore((s) => s.openAuthModal);
@@ -115,8 +117,12 @@ export function ProfileDrawer() {
             {/* Header */}
             <div className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-4">
               <div className="flex min-w-0 items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary)]/12 font-['Space_Grotesk'] text-sm font-bold text-[var(--accent-primary)]">
-                  {activeDisplayName.slice(0, 2).toUpperCase()}
+                <div className="h-12 w-11 shrink-0 overflow-hidden rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--bg-canvas)]/60">
+                  <AvatarPortrait
+                    avatar={avatar}
+                    variant="portrait"
+                    className="h-full w-full"
+                  />
                 </div>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">

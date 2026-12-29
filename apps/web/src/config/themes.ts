@@ -17,6 +17,52 @@ export type CardFaceId =
   | "noir-slate"
   | "tournament-4color";
 
+export type TableViewMode = "classic" | "lounge-3d";
+export type TableViewPreference = "auto" | TableViewMode;
+
+export type LoungeBackdropId = "amber-speakeasy" | "velvet-salon";
+
+export interface LoungeBackdropTheme {
+  id: LoungeBackdropId;
+  name: string;
+  imageUrl: string;
+  vignetteTint: string;
+  spotlightColor: string;
+}
+
+export const LOUNGE_BACKDROPS: Readonly<
+  Record<LoungeBackdropId, LoungeBackdropTheme>
+> = {
+  "amber-speakeasy": {
+    id: "amber-speakeasy",
+    name: "Amber Speakeasy",
+    imageUrl: "/themes/lounge/amber-speakeasy.webp",
+    vignetteTint: "rgba(10, 9, 8, 0.56)",
+    spotlightColor: "rgba(229, 184, 105, 0.22)"
+  },
+  "velvet-salon": {
+    id: "velvet-salon",
+    name: "Velvet Salon",
+    imageUrl: "/themes/lounge/velvet-salon.webp",
+    vignetteTint: "rgba(14, 9, 13, 0.54)",
+    spotlightColor: "rgba(232, 198, 132, 0.22)"
+  }
+};
+
+export function getLoungeBackdropForContext(
+  feltId: TableFeltId,
+  isCasino: boolean
+): LoungeBackdropTheme {
+  if (
+    isCasino ||
+    feltId === "royal-velvet-burgundy" ||
+    feltId === "midnight-sapphire"
+  ) {
+    return LOUNGE_BACKDROPS["velvet-salon"];
+  }
+  return LOUNGE_BACKDROPS["amber-speakeasy"];
+}
+
 export interface ThemePreferences {
   feltId: TableFeltId;
   cardBackId: CardBackId;
@@ -303,6 +349,28 @@ export const CARD_COLOR_PALETTE: Readonly<
   }
 };
 
+const CARD_COLOR_HEX: Readonly<Record<string, number>> = {
+  red: 0xd64550,
+  blue: 0x2563eb,
+  green: 0x059669,
+  gold: 0xe5b869,
+  yellow: 0xeab308,
+  black: 0x9ca3af,
+  purple: 0x7c3aed,
+  orange: 0xea580c,
+  teal: 0x0d9488,
+  pink: 0xdb2777
+};
+
+/** Returns numeric hex tint for a card color token (single source of truth). */
+export function getCardColorHex(
+  color: string | null | undefined
+): number | null {
+  if (!color) return null;
+  if (Object.hasOwn(CARD_COLOR_HEX, color)) return CARD_COLOR_HEX[color]!;
+  return 0xe5b869;
+}
+
 const FELT_ID_SET = new Set<string>(TABLE_FELTS.map((f) => f.id));
 const BACK_ID_SET = new Set<string>(CARD_BACKS.map((b) => b.id));
 const FACE_ID_SET = new Set<string>(CARD_FACES.map((f) => f.id));
@@ -346,7 +414,9 @@ export function preloadThemeAssets(prefs: ThemePreferences): void {
   if (typeof Image === "undefined") return;
   const urls: string[] = [
     getTableFelt(prefs.feltId).imageUrl,
-    getCardBack(prefs.cardBackId).imageUrl
+    getCardBack(prefs.cardBackId).imageUrl,
+    getLoungeBackdropForContext(prefs.feltId, false).imageUrl,
+    getLoungeBackdropForContext(prefs.feltId, true).imageUrl
   ];
   if (prefs.cardFaceId === "royal-gilded") {
     urls.push(...Object.values(ROYAL_GILDED_EMBLEMS));

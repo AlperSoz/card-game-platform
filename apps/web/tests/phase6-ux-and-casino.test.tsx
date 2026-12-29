@@ -190,7 +190,7 @@ describe("Phase 6 Track A UX fixes & Track B Casino tables", () => {
     expect(getDisplayInitials("Bot Orion")).toBe("BO");
     expect(getDisplayInitials("Bot Atlas")).toBe("BA");
 
-    render(
+    const { container } = render(
       <OpponentSeat
         player={{
           playerId: "b1",
@@ -207,7 +207,9 @@ describe("Phase 6 Track A UX fixes & Track B Casino tables", () => {
         isBot={true}
       />
     );
-    expect(screen.getByText("BN")).toBeInTheDocument();
+    expect(
+      container.querySelector('[data-avatar-variant="compact"]')
+    ).not.toBeNull();
     expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 

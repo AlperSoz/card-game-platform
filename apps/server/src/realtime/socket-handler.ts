@@ -14,12 +14,16 @@ import {
   LobbyStartMatchPayloadSchema,
   LobbyUpdateHouseRulesPayloadSchema,
   MatchIntentPayloadSchema,
+  ProfileUpdateAvatarPayloadSchema,
   RoomChatSendPayloadSchema,
+  RoomPeekSendPayloadSchema,
   RoomReactionSendPayloadSchema,
   SessionIdentifyPayloadSchema,
   SocialInviteFriendPayloadSchema,
   SocketAuthHandshakeSchema,
   type AckResult,
+  type AvatarConfig,
+  type AvatarConfigPatch,
   type BotDifficulty,
   type ChatChannel,
   type ClientToServerEvents,
@@ -35,6 +39,10 @@ import type { DefaultEventsMap, Server, Socket } from "socket.io";
 import { ZodError, type ZodTypeAny } from "zod";
 import { createGuestSession, verifySessionToken } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
+import {
+  CosmeticsService,
+  CosmeticsServiceError
+} from "../cosmetics/cosmetics-service.js";
 import type { RoomManager } from "../rooms/room-manager.js";
 import type { StorageRepository } from "../storage/repository.js";
 
@@ -114,10 +122,28 @@ export function registerSocketHandlers(
   io: TaloServer,
   roomManager: RoomManager,
   config: ServerConfig,
-  storage?: StorageRepository
+  storage?: StorageRepository,
+  cosmeticsServiceArg?: CosmeticsService
 ): void {
+  const cosmeticsService =
+    cosmeticsServiceArg ?? (storage ? new CosmeticsService(storage) : undefined);
   const lobbyDebounceMs = config.nodeEnv === "test" ? 0 : 1000;
   let lobbiesChangedTimer: ReturnType<typeof setTimeout> | null = null;
+  const peekingByRoom = new Map<string, Set<string>>();
+  const lastRoundByRoom = new Map<string, number>();
+  const lastPeekAtByPlayer = new Map<string, number>();
+  const PEEK_RATE_LIMIT_MS = 180;
+  const clearPeekingForPlayer = (roomId: string, playerId: string): boolean => {
+    const roomSet = peekingByRoom.get(roomId);
+    if (!roomSet || !roomSet.delete(playerId)) return false;
+    if (roomSet.size === 0) {
+      peekingByRoom.delete(roomId);
+    }
+    return true;
+  };
+  const clearAllPeekingForRoom = (roomId: string): void => {
+    peekingByRoom.delete(roomId);
+  };
   const emitLobbiesChanged = () => {
     io.to(LOBBY_BROWSER_CHANNEL).emit("lobbies:changed");
   };
@@ -152,7 +178,15 @@ export function registerSocketHandlers(
         sock.emit("lobby:state", { room: safeRoom });
       }
     },
-    onPlayerKicked(roomId, _targetPlayerId, targetSocketId, reason) {
+    onPlayerKicked(roomId, targetPlayerId, targetSocketId, reason) {
+      lastPeekAtByPlayer.delete(targetPlayerId);
+      if (clearPeekingForPlayer(roomId, targetPlayerId)) {
+        io.to(roomChannel(roomId)).emit("room:peek_state", {
+          roomId,
+          playerId: targetPlayerId,
+          isPeeking: false
+        });
+      }
       if (targetSocketId) {
         const targetSocket = io.sockets.sockets.get(targetSocketId);
         if (targetSocket) {
@@ -223,6 +257,13 @@ export function registerSocketHandlers(
       });
     },
     onMatchStarted(roomId, matchId, perPlayerStates, events) {
+      clearAllPeekingForRoom(roomId);
+      const startRound = perPlayerStates[0]?.state.roundNumber;
+      if (typeof startRound === "number") {
+        lastRoundByRoom.set(roomId, startRound);
+      } else {
+        lastRoundByRoom.delete(roomId);
+      }
       // Never broadcast raw MatchState: send filtered state individually per player socket.
       for (const entry of perPlayerStates) {
         if (entry.socketId) {
@@ -236,6 +277,28 @@ export function registerSocketHandlers(
       }
     },
     onMatchStateUpdated(roomId, matchId, perPlayerStates, events) {
+      const sampleState = perPlayerStates[0]?.state;
+      if (sampleState) {
+        const prevRound = lastRoundByRoom.get(roomId);
+        if (prevRound !== undefined && prevRound !== sampleState.roundNumber) {
+          clearAllPeekingForRoom(roomId);
+        }
+        lastRoundByRoom.set(roomId, sampleState.roundNumber);
+
+        const foldedIds = sampleState.casino?.poker?.foldedPlayerIds;
+        const activePeekers = peekingByRoom.get(roomId);
+        if (foldedIds && activePeekers && activePeekers.size > 0) {
+          for (const foldedId of foldedIds) {
+            if (clearPeekingForPlayer(roomId, foldedId)) {
+              io.to(roomChannel(roomId)).emit("room:peek_state", {
+                roomId,
+                playerId: foldedId,
+                isPeeking: false
+              });
+            }
+          }
+        }
+      }
       // Never broadcast raw MatchState: send filtered state individually per player socket.
       for (const entry of perPlayerStates) {
         if (entry.socketId) {
@@ -249,6 +312,8 @@ export function registerSocketHandlers(
       }
     },
     onMatchEnded(roomId, matchId, matchResult, perPlayerFinalStates) {
+      clearAllPeekingForRoom(roomId);
+      lastRoundByRoom.delete(roomId);
       // Never broadcast raw MatchState: send filtered final state individually per player socket.
       for (const entry of perPlayerFinalStates) {
         if (entry.socketId) {
@@ -268,6 +333,8 @@ export function registerSocketHandlers(
       disconnectedPlayerId,
       recipientSocketIds
     ) {
+      clearAllPeekingForRoom(roomId);
+      lastRoundByRoom.delete(roomId);
       for (const socketId of recipientSocketIds) {
         io.to(socketId).emit("match:aborted", {
           roomId,
@@ -407,6 +474,16 @@ export function registerSocketHandlers(
     if (previousSession && previousSession.playerId !== session.playerId) {
       const priorRoomId = roomManager.getRoomIdForPlayer(previousSession.playerId);
       if (priorRoomId) {
+        if (roomManager.isActiveSocketForPlayer(previousSession.playerId, socket.id)) {
+          lastPeekAtByPlayer.delete(previousSession.playerId);
+          if (clearPeekingForPlayer(priorRoomId, previousSession.playerId)) {
+            io.to(roomChannel(priorRoomId)).emit("room:peek_state", {
+              roomId: priorRoomId,
+              playerId: previousSession.playerId,
+              isPeeking: false
+            });
+          }
+        }
         void socket.leave(roomChannel(priorRoomId));
       }
       roomManager.handleSocketDisconnect(previousSession.playerId, socket.id);
@@ -473,6 +550,7 @@ export function registerSocketHandlers(
       const payload = parsePayload<{
         token?: string | undefined;
         displayName?: string | undefined;
+        avatar?: AvatarConfig | undefined;
       }>(SessionIdentifyPayloadSchema, rawPayload, socket, ack);
       if (!payload) return;
 
@@ -502,10 +580,85 @@ export function registerSocketHandlers(
         });
       }
 
+      if (payload.avatar && storage && cosmeticsService) {
+        const userRecord = storage.getUserById(session.playerId);
+        if (userRecord && userRecord.accountKind === "guest") {
+          const sanitized = cosmeticsService.sanitizeAvatarForPlayer(
+            session.playerId,
+            payload.avatar,
+            userRecord.equippedCosmetics.avatar
+          );
+          storage.updateUserProfile(session.playerId, {
+            equippedCosmetics: {
+              ...userRecord.equippedCosmetics,
+              avatar: sanitized
+            }
+          });
+          roomManager.updatePlayerAvatar(session.playerId, sanitized);
+        }
+      }
+
       clearTimeout(authIdleTimer);
       const readyPayload = bindSessionAndSync(socket, session);
       if (typeof ack === "function") {
         ack({ ok: true, ...readyPayload });
+      }
+    });
+
+    socket.on("profile:update_avatar", (rawPayload, ack) => {
+      const session = requireActiveSocketSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ avatar: AvatarConfigPatch }>(
+        ProfileUpdateAvatarPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      if (!storage || !cosmeticsService) {
+        respondError(socket, ack, {
+          code: "UNAVAILABLE",
+          message: "Avatar storage is unavailable"
+        });
+        return;
+      }
+
+      const user = storage.getUserById(session.playerId);
+      if (!user) {
+        respondError(socket, ack, {
+          code: "USER_NOT_FOUND",
+          message: "User profile not found"
+        });
+        return;
+      }
+
+      try {
+        const nextCosmetics = cosmeticsService.validateEquippedCosmetics(
+          session.playerId,
+          user.equippedCosmetics,
+          { avatar: payload.avatar }
+        );
+        storage.updateUserProfile(session.playerId, {
+          equippedCosmetics: nextCosmetics
+        });
+        roomManager.updatePlayerAvatar(session.playerId, nextCosmetics.avatar);
+        if (typeof ack === "function") {
+          ack({ ok: true, avatar: nextCosmetics.avatar });
+        }
+      } catch (error) {
+        if (error instanceof CosmeticsServiceError) {
+          respondError(socket, ack, {
+            code: error.code,
+            message: error.message
+          });
+          return;
+        }
+        respondError(socket, ack, {
+          code: "AVATAR_UPDATE_FAILED",
+          message: "Unable to update avatar"
+        });
       }
     });
 
@@ -657,6 +810,14 @@ export function registerSocketHandlers(
       }
 
       void socket.leave(roomChannel(res.leftRoomId));
+      lastPeekAtByPlayer.delete(session.playerId);
+      if (clearPeekingForPlayer(res.leftRoomId, session.playerId)) {
+        io.to(roomChannel(res.leftRoomId)).emit("room:peek_state", {
+          roomId: res.leftRoomId,
+          playerId: session.playerId,
+          isPeeking: false
+        });
+      }
       if (typeof ack === "function") {
         ack({ ok: true });
       }
@@ -751,6 +912,98 @@ export function registerSocketHandlers(
 
       if (typeof ack === "function") {
         ack({ ok: true, reaction: res.reaction });
+      }
+    });
+
+    socket.on("room:peek_send", (rawPayload, ack) => {
+      const session = requireActiveSocketSession(socket, ack);
+      if (!session) return;
+
+      const payload = parsePayload<{ isPeeking: boolean }>(
+        RoomPeekSendPayloadSchema,
+        rawPayload,
+        socket,
+        ack
+      );
+      if (!payload) return;
+
+      const roomId = roomManager.getRoomIdForPlayer(session.playerId);
+      if (!roomId) {
+        respondError(socket, ack, {
+          code: "NOT_IN_ROOM",
+          message: "You are not seated at a table"
+        });
+        return;
+      }
+
+      const viewState = roomManager.getPlayerViewState(session.playerId);
+      const viewerInMatch = viewState?.players.find(
+        (p) => p.playerId === session.playerId
+      );
+      if (!viewerInMatch) {
+        respondError(socket, ack, {
+          code: "NOT_SEATED_PLAYER",
+          message: "Spectators cannot peek cards"
+        });
+        return;
+      }
+
+      if (payload.isPeeking) {
+        const pokerState = viewState?.casino?.poker;
+        const canPeek = Boolean(
+          viewState?.phase === "playing" &&
+            pokerState &&
+            viewerInMatch.handCount > 0 &&
+            !pokerState.foldedPlayerIds.includes(session.playerId)
+        );
+        if (!canPeek) {
+          if (typeof ack === "function") {
+            ack({ ok: true });
+          }
+          return;
+        }
+      }
+
+      const wasPeeking = Boolean(peekingByRoom.get(roomId)?.has(session.playerId));
+      if (wasPeeking === payload.isPeeking) {
+        if (typeof ack === "function") {
+          ack({ ok: true });
+        }
+        return;
+      }
+
+      const now = Date.now();
+      if (payload.isPeeking) {
+        // Only rate-limit transitions to peeking=true; lowering (false) is ALWAYS allowed immediately!
+        const prevAt = lastPeekAtByPlayer.get(session.playerId) ?? 0;
+        if (now - prevAt < PEEK_RATE_LIMIT_MS) {
+          respondError(socket, ack, {
+            code: "RATE_LIMITED",
+            message: "Slow down before peeking again"
+          });
+          return;
+        }
+        lastPeekAtByPlayer.set(session.playerId, now);
+      }
+
+      if (payload.isPeeking) {
+        let roomSet = peekingByRoom.get(roomId);
+        if (!roomSet) {
+          roomSet = new Set<string>();
+          peekingByRoom.set(roomId, roomSet);
+        }
+        roomSet.add(session.playerId);
+      } else {
+        clearPeekingForPlayer(roomId, session.playerId);
+      }
+
+      io.to(roomChannel(roomId)).emit("room:peek_state", {
+        roomId,
+        playerId: session.playerId,
+        isPeeking: payload.isPeeking
+      });
+      if (typeof ack === "function") {
+        ack({ ok: true });
       }
     });
 
@@ -1145,6 +1398,17 @@ export function registerSocketHandlers(
       clearTimeout(authIdleTimer);
       const session = socket.data.session;
       if (session) {
+        if (roomManager.isActiveSocketForPlayer(session.playerId, socket.id)) {
+          lastPeekAtByPlayer.delete(session.playerId);
+          const roomId = roomManager.getRoomIdForPlayer(session.playerId);
+          if (roomId && clearPeekingForPlayer(roomId, session.playerId)) {
+            io.to(roomChannel(roomId)).emit("room:peek_state", {
+              roomId,
+              playerId: session.playerId,
+              isPeeking: false
+            });
+          }
+        }
         roomManager.handleSocketDisconnect(session.playerId, socket.id);
       }
     });

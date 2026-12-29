@@ -3,9 +3,40 @@ import { z } from "zod";
 export const CosmeticCategorySchema = z.enum([
   "table_felt",
   "card_back",
-  "card_face"
+  "card_face",
+  "avatar_base",
+  "avatar_outfit",
+  "avatar_hair",
+  "avatar_eyewear",
+  "avatar_jewelry"
 ]);
 export type CosmeticCategory = z.infer<typeof CosmeticCategorySchema>;
+
+export const DEFAULT_AVATAR_CONFIG = {
+  base: "base-warm-ivory",
+  outfit: "outfit-charcoal-blazer",
+  hair: "hair-slicked-back",
+  eyewear: "eyewear-none",
+  jewelry: "jewelry-none"
+} as const;
+
+export const AvatarConfigSchema = z.object({
+  base: z.string().min(1).max(64).default(DEFAULT_AVATAR_CONFIG.base),
+  outfit: z.string().min(1).max(64).default(DEFAULT_AVATAR_CONFIG.outfit),
+  hair: z.string().min(1).max(64).default(DEFAULT_AVATAR_CONFIG.hair),
+  eyewear: z.string().min(1).max(64).default(DEFAULT_AVATAR_CONFIG.eyewear),
+  jewelry: z.string().min(1).max(64).default(DEFAULT_AVATAR_CONFIG.jewelry)
+});
+export type AvatarConfig = z.infer<typeof AvatarConfigSchema>;
+
+export const AvatarConfigPatchSchema = z.object({
+  base: z.string().min(1).max(64).optional(),
+  outfit: z.string().min(1).max(64).optional(),
+  hair: z.string().min(1).max(64).optional(),
+  eyewear: z.string().min(1).max(64).optional(),
+  jewelry: z.string().min(1).max(64).optional()
+});
+export type AvatarConfigPatch = z.infer<typeof AvatarConfigPatchSchema>;
 
 export const CosmeticMilestoneMetricSchema = z.enum([
   "matches_played",

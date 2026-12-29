@@ -302,7 +302,7 @@ export async function createServer(
   });
   ioRef = io;
 
-  registerSocketHandlers(io, roomManager, config, storage);
+  registerSocketHandlers(io, roomManager, config, storage, cosmeticsService);
 
   let closed = false;
 

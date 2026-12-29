@@ -18,8 +18,10 @@ import type {
   LobbyStartMatchPayload,
   LobbyUpdateHouseRulesPayload,
   MatchIntentPayload,
+  ProfileUpdateAvatarPayload,
   ProtocolError,
   RoomChatSendPayload,
+  RoomPeekSendPayload,
   RoomReactionSendPayload,
   ServerToClientEvents,
   SocialInviteFriendPayload,
@@ -157,6 +159,17 @@ export function emitRoomReactionSend(
   });
 }
 
+export function emitRoomPeekSend(
+  socket: TaloClientSocket,
+  payload: RoomPeekSendPayload,
+  onResult?: (res: import("@talo/protocol").AckResult) => void
+) {
+  // Pass silent ack so background peek sync never surfaces disruptive error:protocol toasts
+  socket.emit("room:peek_send", payload, (res) => {
+    onResult?.(res);
+  });
+}
+
 export function emitLobbySetReady(
   socket: TaloClientSocket,
   payload: LobbySetReadyPayload
@@ -164,6 +177,17 @@ export function emitLobbySetReady(
   return withAckTimeout<{ room: import("@talo/protocol").RoomSnapshot }>(
     (done) => {
       socket.emit("lobby:set_ready", payload, done);
+    }
+  );
+}
+
+export function emitProfileUpdateAvatar(
+  socket: TaloClientSocket,
+  payload: ProfileUpdateAvatarPayload
+) {
+  return withAckTimeout<{ avatar: import("@talo/protocol").AvatarConfig }>(
+    (done) => {
+      socket.emit("profile:update_avatar", payload, done);
     }
   );
 }

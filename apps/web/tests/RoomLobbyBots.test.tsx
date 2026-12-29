@@ -1,5 +1,5 @@
 import { MURLAN_PRESET } from "@talo/engine";
-import type { GuestSession, RoomSnapshot } from "@talo/protocol";
+import { DEFAULT_AVATAR_CONFIG, type GuestSession, type RoomSnapshot } from "@talo/protocol";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../src/store/useAppStore.js";
@@ -44,7 +44,8 @@ const BASE_ROOM: RoomSnapshot = {
       disconnectedAt: null,
       isBot: false,
       isBotTakeover: false,
-      botDifficulty: null
+      botDifficulty: null,
+      avatar: { ...DEFAULT_AVATAR_CONFIG }
     },
     {
       playerId: "bot_1",
@@ -58,7 +59,8 @@ const BASE_ROOM: RoomSnapshot = {
       disconnectedAt: null,
       isBot: true,
       isBotTakeover: false,
-      botDifficulty: "standard"
+      botDifficulty: "standard",
+      avatar: { ...DEFAULT_AVATAR_CONFIG }
     }
   ],
   activeMatchId: null,
@@ -140,7 +142,8 @@ describe("RoomLobbyView AI Bot Controls", () => {
             disconnectedAt: null,
             isBot: false,
             isBotTakeover: false,
-            botDifficulty: null
+            botDifficulty: null,
+            avatar: { ...DEFAULT_AVATAR_CONFIG }
           }
         ]
       }

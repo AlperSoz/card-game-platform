@@ -21,6 +21,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { HouseRuleValue } from "@talo/engine";
 import { TURN_TIMER_OPTIONS, type BotDifficulty } from "@talo/protocol";
+import { AvatarPortrait } from "../components/avatar/AvatarPortrait.js";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
 import { PendingJoinRequestsBanner } from "../components/lobby/PendingJoinRequestsBanner.js";
 import { RoomChatPanel } from "../components/social/RoomChatPanel.js";
@@ -418,11 +419,25 @@ export function RoomLobbyView() {
                     >
                       <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--accent-primary)]">
-                          {player.isBot ? (
-                            <Bot className="h-4 w-4" aria-hidden="true" />
-                          ) : (
-                            player.displayName.slice(0, 2).toUpperCase()
+                        <div
+                          className={`relative h-11 w-10 shrink-0 overflow-hidden rounded-xl border bg-[var(--bg-surface)] ${
+                            player.isHost
+                              ? "border-[var(--accent-primary)]/60"
+                              : "border-[var(--border-subtle)]"
+                          }`}
+                        >
+                          <AvatarPortrait
+                            avatar={player.avatar}
+                            variant="portrait"
+                            className="h-full w-full"
+                          />
+                          {player.isBot && (
+                            <span
+                              className="absolute bottom-0 right-0 flex h-4 w-4 items-center justify-center rounded-tl-md bg-[var(--bg-canvas)]/90 text-[var(--accent-primary)]"
+                              aria-hidden="true"
+                            >
+                              <Bot className="h-2.5 w-2.5" />
+                            </span>
                           )}
                         </div>
                         <div className="min-w-0">

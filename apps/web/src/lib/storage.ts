@@ -1,10 +1,17 @@
-import { GuestSessionSchema, type GuestSession } from "@talo/protocol";
+import {
+  AvatarConfigSchema,
+  DEFAULT_AVATAR_CONFIG,
+  GuestSessionSchema,
+  type AvatarConfig,
+  type GuestSession
+} from "@talo/protocol";
 import { BRAND } from "../config/brand.js";
 import {
   DEFAULT_THEME_PREFERENCES,
   isCardBackId,
   isCardFaceId,
   isTableFeltId,
+  type TableViewPreference,
   type ThemePreferences
 } from "../config/themes.js";
 
@@ -17,6 +24,8 @@ const SESSION_KEY = `${BRAND.storagePrefix}:session`;
 const ACCOUNT_SESSION_KEY = `${BRAND.storagePrefix}:accountSession`;
 const DISPLAY_NAME_KEY = `${BRAND.storagePrefix}:displayName`;
 const THEME_KEY = `${BRAND.storagePrefix}:theme`;
+const TABLE_VIEW_KEY = `${BRAND.storagePrefix}:tableView`;
+const AVATAR_KEY = `${BRAND.storagePrefix}:avatar`;
 const SOUND_KEY = `${BRAND.storagePrefix}:sound`;
 const FAVORITES_KEY = `${BRAND.storagePrefix}:favorites`;
 
@@ -128,6 +137,51 @@ export function saveStoredThemePreferences(prefs: ThemePreferences): void {
     window.localStorage.setItem(THEME_KEY, JSON.stringify(prefs));
   } catch {
     // Ignore storage access errors in restricted webviews.
+  }
+}
+
+export function loadStoredTableViewPreference(): TableViewPreference {
+  try {
+    const raw = window.localStorage.getItem(TABLE_VIEW_KEY);
+    if (raw === "classic" || raw === "lounge-3d" || raw === "auto") {
+      return raw;
+    }
+    // Seamless migration from legacy CSS 2.5D prototype preference
+    if (raw === "lounge-25d") {
+      return "lounge-3d";
+    }
+    return "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveStoredTableViewPreference(pref: TableViewPreference): void {
+  try {
+    window.localStorage.setItem(TABLE_VIEW_KEY, pref);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export function loadStoredAvatarConfig(): AvatarConfig {
+  try {
+    const raw = window.localStorage.getItem(AVATAR_KEY);
+    if (!raw) return { ...DEFAULT_AVATAR_CONFIG };
+    const parsedJson: unknown = JSON.parse(raw);
+    const parsed = AvatarConfigSchema.safeParse(parsedJson);
+    if (!parsed.success) return { ...DEFAULT_AVATAR_CONFIG };
+    return parsed.data;
+  } catch {
+    return { ...DEFAULT_AVATAR_CONFIG };
+  }
+}
+
+export function saveStoredAvatarConfig(avatar: AvatarConfig): void {
+  try {
+    window.localStorage.setItem(AVATAR_KEY, JSON.stringify(avatar));
+  } catch {
+    // Ignore storage access errors.
   }
 }
 

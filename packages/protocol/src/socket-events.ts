@@ -6,6 +6,11 @@ import type {
 import { HouseRuleValueSchema } from "@talo/engine";
 import { z } from "zod";
 import { DisplayNameSchema, type GuestSession } from "./auth.js";
+import {
+  AvatarConfigPatchSchema,
+  AvatarConfigSchema,
+  type AvatarConfig
+} from "./cosmetics.js";
 import { ClientGameIntentSchema } from "./intents.js";
 import {
   BotDifficultySchema,
@@ -34,7 +39,8 @@ export type AckResult<T = void> =
 export const SessionIdentifyPayloadSchema = z
   .object({
     token: z.string().min(1).max(2048).optional(),
-    displayName: DisplayNameSchema.optional()
+    displayName: DisplayNameSchema.optional(),
+    avatar: AvatarConfigSchema.optional()
   })
   .refine(
     (data) => data.token !== undefined || data.displayName !== undefined,
@@ -44,6 +50,13 @@ export const SessionIdentifyPayloadSchema = z
   );
 export type SessionIdentifyPayload = z.infer<
   typeof SessionIdentifyPayloadSchema
+>;
+
+export const ProfileUpdateAvatarPayloadSchema = z.object({
+  avatar: AvatarConfigPatchSchema
+});
+export type ProfileUpdateAvatarPayload = z.infer<
+  typeof ProfileUpdateAvatarPayloadSchema
 >;
 
 export const LobbyCreatePayloadSchema = z.object({
@@ -172,6 +185,11 @@ export type RoomReactionSendPayload = z.infer<
   typeof RoomReactionSendPayloadSchema
 >;
 
+export const RoomPeekSendPayloadSchema = z.object({
+  isPeeking: z.boolean()
+});
+export type RoomPeekSendPayload = z.infer<typeof RoomPeekSendPayloadSchema>;
+
 export const LobbyStartMatchPayloadSchema = z.object({
   seed: z.union([z.string().min(1), z.number().int()]).optional()
 });
@@ -265,6 +283,12 @@ export interface RoomReactionEvent {
   reaction: TableReaction;
 }
 
+export interface RoomPeekStateEvent {
+  roomId: string;
+  playerId: string;
+  isPeeking: boolean;
+}
+
 export interface MatchTurnTimerEvent {
   roomId: string;
   matchId: string;
@@ -353,6 +377,10 @@ export interface ClientToServerEvents {
     payload: LobbySetReadyPayload,
     ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
   ) => void;
+  "profile:update_avatar": (
+    payload: ProfileUpdateAvatarPayload,
+    ack?: (res: AckResult<{ avatar: AvatarConfig }>) => void
+  ) => void;
   "lobby:set_turn_timer": (
     payload: LobbySetTurnTimerPayload,
     ack?: (res: AckResult<{ room: RoomSnapshot }>) => void
@@ -412,6 +440,10 @@ export interface ClientToServerEvents {
     payload: RoomReactionSendPayload,
     ack?: (res: AckResult<{ reaction: TableReaction }>) => void
   ) => void;
+  "room:peek_send": (
+    payload: RoomPeekSendPayload,
+    ack?: (res: AckResult) => void
+  ) => void;
   "match:intent": (
     payload: MatchIntentPayload,
     ack?: (
@@ -435,6 +467,7 @@ export interface ServerToClientEvents {
   "lobby:player_reconnected": (payload: LobbyPlayerReconnectedEvent) => void;
   "room:chat_message": (payload: RoomChatMessageEvent) => void;
   "room:reaction": (payload: RoomReactionEvent) => void;
+  "room:peek_state": (payload: RoomPeekStateEvent) => void;
   "match:started": (payload: MatchStartedEvent) => void;
   "match:state": (payload: MatchStateEvent) => void;
   "match:ended": (payload: MatchEndedEvent) => void;

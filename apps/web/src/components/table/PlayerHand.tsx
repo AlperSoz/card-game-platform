@@ -21,6 +21,8 @@ interface PlayerHandProps {
   selectedCardIds: readonly string[];
   sortMode: HandSortMode;
   colorOnly?: boolean;
+  firstPersonMode?: boolean;
+  onPeekChange?: (peeking: boolean) => void;
   openingRequiredCardId: string | null;
   highlightedCardIds?: readonly string[];
   highlightBadge?: string;
@@ -36,6 +38,8 @@ export function PlayerHand({
   selectedCardIds,
   sortMode,
   colorOnly = false,
+  firstPersonMode = false,
+  onPeekChange,
   openingRequiredCardId,
   highlightedCardIds = [],
   highlightBadge,
@@ -47,7 +51,11 @@ export function PlayerHand({
 }: PlayerHandProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const cardWrapperRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const [containerWidth, setContainerWidth] = useState(960);
+  const [containerWidth, setContainerWidth] = useState<number>(() =>
+    typeof window !== "undefined" && window.innerWidth > 0
+      ? Math.min(960, window.innerWidth)
+      : 960
+  );
   const [isDragging, setIsDragging] = useState(false);
   const sound = useAppStore((s) => s.sound);
 
@@ -221,7 +229,11 @@ export function PlayerHand({
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    setContainerWidth(el.clientWidth || 960);
+    const fallbackWidth =
+      typeof window !== "undefined" && window.innerWidth > 0
+        ? Math.min(960, window.innerWidth)
+        : 960;
+    setContainerWidth(el.clientWidth || fallbackWidth);
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width;
@@ -280,12 +292,33 @@ export function PlayerHand({
         : containerWidth < 520
           ? Math.min(4.5, count * 0.35)
           : Math.min(8, count * 0.55);
-  const arcAmplitude = count >= 18 ? 5 : count >= 13 ? 8 : 12;
+  const arcAmplitude = firstPersonMode
+    ? count >= 18
+      ? 4
+      : count >= 13
+        ? 6
+        : 9
+    : count >= 18
+      ? 5
+      : count >= 13
+        ? 8
+        : 12;
 
   return (
-    <div ref={containerRef} className="flex w-full min-w-0 flex-col items-center">
+    <div
+      ref={containerRef}
+      onPointerEnter={() => firstPersonMode && onPeekChange?.(true)}
+      onPointerLeave={() => firstPersonMode && onPeekChange?.(false)}
+      className={`flex w-full min-w-0 flex-col items-center ${
+        firstPersonMode ? "pointer-events-auto" : ""
+      }`}
+    >
       {/* Sort & Selection Utility Strip */}
-      <div className="mb-1 flex flex-wrap items-center justify-center gap-1.5">
+      <div
+        className={`flex flex-wrap items-center justify-center gap-1.5 ${
+          firstPersonMode ? "mb-0.5" : "mb-1"
+        }`}
+      >
         <div
           className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 p-1 text-[11px]"
           role="group"
@@ -377,7 +410,9 @@ export function PlayerHand({
           : "No cards selected"}
       </div>
       <div
-        className={`w-full max-w-full pb-5 pt-9 ${
+        className={`w-full max-w-full ${
+          firstPersonMode ? "overflow-y-visible pb-3 pt-2.5" : "pb-5 pt-9"
+        } ${
           useTwoRowMobile ? "overflow-x-visible" : "overflow-x-auto"
         } ${isDragging ? "cursor-grabbing select-none" : ""}`}
       >
@@ -482,8 +517,10 @@ export function PlayerHand({
                     cardWrapperRefs.current[idx] = el;
                   }}
                   layout
-                  className={`shrink-0 transition-opacity ${
-                    dimmed ? "opacity-50 hover:opacity-90" : "opacity-100"
+                  className={`shrink-0 transition-[opacity,filter] ${
+                    dimmed
+                      ? "opacity-80 brightness-[0.72] saturate-[0.75] hover:opacity-100 hover:brightness-100 hover:saturate-100"
+                      : "opacity-100"
                   }`}
                   onPointerDown={(e) => {
                     if (e.pointerType && e.pointerType !== "mouse") return;
@@ -577,9 +614,22 @@ export function PlayerHand({
             }
 
             return (
-              <div className="mx-auto flex w-fit items-end justify-center px-6">
+              <div
+                className={`mx-auto flex w-fit items-end justify-center px-6 ${
+                  firstPersonMode
+                    ? "origin-bottom [transform:perspective(900px)_rotateX(5deg)] brightness-[0.95] sepia-[0.06]"
+                    : ""
+                }`}
+              >
                 {cards.map((card, idx) =>
-                  renderCardItem(card, idx, idx, count, overlapPx, "lg")
+                  renderCardItem(
+                    card,
+                    idx,
+                    idx,
+                    count,
+                    overlapPx,
+                    firstPersonMode ? "md" : "lg"
+                  )
                 )}
               </div>
             );
