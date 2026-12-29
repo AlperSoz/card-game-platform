@@ -12,8 +12,11 @@ export const DEFAULT_SOUND_PREFERENCES: SoundPreferences = {
 
 export type SoundCue =
   | "card_play"
+  | "card_slam"
+  | "card_deal"
   | "card_draw"
   | "card_select"
+  | "score_tick"
   | "bomb"
   | "pass_check"
   | "chip"
@@ -158,6 +161,46 @@ export function playSoundEffect(cue: SoundCue, prefs: SoundPreferences): void {
           type: "triangle",
           duration: 0.075,
           gain: 0.14 * vol
+        });
+        break;
+      case "card_slam":
+        playTone(ctx, {
+          freq: 135,
+          endFreq: 38,
+          type: "triangle",
+          duration: 0.19,
+          gain: 0.36 * vol
+        });
+        playNoiseBurst(ctx, {
+          filterType: "bandpass",
+          freq: 820,
+          q: 0.9,
+          duration: 0.11,
+          gain: 0.28 * vol
+        });
+        playNoiseBurst(ctx, {
+          filterType: "highpass",
+          freq: 2100,
+          duration: 0.04,
+          gain: 0.14 * vol
+        });
+        break;
+      case "card_deal":
+        playNoiseBurst(ctx, {
+          filterType: "bandpass",
+          freq: 2400,
+          q: 1.9,
+          duration: 0.032,
+          gain: 0.11 * vol
+        });
+        break;
+      case "score_tick":
+        playTone(ctx, {
+          freq: 720,
+          endFreq: 960,
+          type: "sine",
+          duration: 0.045,
+          gain: 0.065 * vol
         });
         break;
       case "card_draw":
@@ -317,9 +360,14 @@ export function deriveSoundCuesFromEvents(
       case "cards_played":
         if (event.combo && event.combo.overrideTier > 0) {
           setPriority("bomb", true);
+        } else if ((event.slamIntensity ?? 0) >= 0.25) {
+          setPriority("card_slam", true);
         } else {
           setPriority("card_play");
         }
+        break;
+      case "deck_cut":
+        setPriority("card_draw");
         break;
       case "card_drawn":
       case "blackjack_cards_dealt":

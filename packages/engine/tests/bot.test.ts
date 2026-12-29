@@ -31,9 +31,21 @@ function simulateFullBotMatch(
   let turns = 0;
   let matchResult: MatchResult | undefined;
 
-  while (state.phase !== "finished" && turns < 2000) {
+  while (state.phase !== "finished" && turns < 2500) {
     let actingBotId: string | null = null;
-    if (state.phase === "playing") {
+    if (state.phase === "deck_cut" && state.deckCut) {
+      actingBotId = state.deckCut.cutterPlayerId;
+    } else if (state.phase === "hand_arrange" && state.handArrange) {
+      actingBotId =
+        state.players.find(
+          (p) => !state.handArrange!.readyPlayerIds.includes(p.playerId)
+        )?.playerId ?? null;
+    } else if (state.phase === "round_summary" && state.roundSummary) {
+      actingBotId =
+        state.players.find(
+          (p) => !state.roundSummary!.readyPlayerIds.includes(p.playerId)
+        )?.playerId ?? null;
+    } else if (state.phase === "playing") {
       actingBotId = state.players[state.currentTurnIndex]?.playerId ?? null;
     } else if (state.phase === "card_exchange") {
       for (const ex of state.pendingExchanges) {
@@ -73,7 +85,10 @@ function simulateFullBotMatch(
 
 describe("chooseBotIntent (100% data-driven AI bot engine)", () => {
   it("plays a complete 3-player, 3-round Murlan match including card exchange", () => {
-    const { definition } = applyHouseRules(MURLAN_PRESET, { rounds: 3 });
+    const { definition } = applyHouseRules(MURLAN_PRESET, {
+      matchEndMode: "fixed_rounds",
+      rounds: 3
+    });
     const result = simulateFullBotMatch(definition, 3, 42, "standard");
 
     expect(result.matchResult.roundsPlayed).toBe(3);

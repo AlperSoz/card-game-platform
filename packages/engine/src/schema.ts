@@ -73,6 +73,7 @@ export const ComboKindSchema = z.enum([
   "pair",
   "triple",
   "four_of_a_kind",
+  "flanked_triple",
   "straight",
   "straight_flush"
 ]);
@@ -86,7 +87,7 @@ export const ComboRuleSchema = z.object({
   minLength: z.number().int().min(1).optional(),
   mustMatchLength: z.boolean().default(true),
   overrideComparison: z
-    .enum(["strict_length_then_high", "length_then_high"])
+    .enum(["strict_length_then_high", "length_then_high", "step_by_one"])
     .default("strict_length_then_high")
 });
 
@@ -139,7 +140,8 @@ export type TeamScoringMode = z.infer<typeof TeamScoringModeSchema>;
 export const TeammateExchangeModeSchema = z.enum([
   "none",
   "losing_team_to_winning_team",
-  "individual"
+  "individual",
+  "placement_order"
 ]);
 export type TeammateExchangeMode = z.infer<typeof TeammateExchangeModeSchema>;
 
@@ -305,10 +307,43 @@ export const ExchangeTierSchema = z.object({
   count: z.number().int().min(1),
   minPlayers: z.number().int().min(2).default(2),
   lowGives: z.literal("highest_rank").default("highest_rank"),
-  highGives: z.literal("any").default("any")
+  highGives: z.literal("any").default("any"),
+  highGivesMaxRankValue: z.number().int().min(-1000).max(1000).optional()
 });
 
 export type ExchangeTier = z.infer<typeof ExchangeTierSchema>;
+
+export const ExchangeExemptionSchema = z.object({
+  enabled: z.boolean().default(false),
+  requiredTemplateIds: z.array(z.string().min(1)).min(1).max(10),
+  leaderOnExempt: z.enum(["high_player", "default"]).default("high_player"),
+  label: z.string().min(1).max(60).default("Special Immunity")
+});
+
+export type ExchangeExemption = z.infer<typeof ExchangeExemptionSchema>;
+
+export const DeckCutRulesSchema = z.object({
+  enabled: z.boolean().default(false),
+  cutter: z
+    .enum(["previous_loser_or_rotate", "rotate", "seat_zero"])
+    .default("previous_loser_or_rotate")
+});
+
+export type DeckCutRules = z.infer<typeof DeckCutRulesSchema>;
+
+export const HandArrangeRulesSchema = z.object({
+  enabled: z.boolean().default(false),
+  durationSeconds: z.number().int().min(1).max(30).default(7)
+});
+
+export type HandArrangeRules = z.infer<typeof HandArrangeRulesSchema>;
+
+export const RoundSummaryRulesSchema = z.object({
+  enabled: z.boolean().default(false),
+  durationSeconds: z.number().min(1).max(15).default(3.5)
+});
+
+export type RoundSummaryRules = z.infer<typeof RoundSummaryRulesSchema>;
 
 export const HouseRuleValueSchema = z.union([z.boolean(), z.number(), z.string()]);
 export type HouseRuleValue = z.infer<typeof HouseRuleValueSchema>;
@@ -422,7 +457,8 @@ export const GameDefinitionSchema = z
     deal: z.object({
       mode: z.enum(["deal_all_evenly", "fixed_count"]),
       cardsPerPlayer: z.number().int().min(1).optional(),
-      flipInitialPlayCard: z.boolean()
+      flipInitialPlayCard: z.boolean(),
+      deckCut: DeckCutRulesSchema.optional()
     }),
     turnOrder: z.object({
       initialDirection: z.union([z.literal(1), z.literal(-1)]),
@@ -439,8 +475,9 @@ export const GameDefinitionSchema = z
     roundRules: z.object({
       totalRounds: z.number().int().min(1).max(50),
       sessionEndMode: z
-        .enum(["fixed_rounds", "unlimited", "elimination"])
+        .enum(["fixed_rounds", "target_points", "unlimited", "elimination"])
         .default("fixed_rounds"),
+      targetPoints: z.number().int().min(1).max(500).optional(),
       endCondition: z.enum([
         "until_one_remains",
         "single_winner",
@@ -448,8 +485,12 @@ export const GameDefinitionSchema = z
       ]),
       betweenRoundsExchange: z.object({
         enabled: z.boolean(),
-        tiers: ExchangeTierSchema.array().max(10)
+        publicReveal: z.boolean().optional(),
+        tiers: ExchangeTierSchema.array().max(10),
+        exemption: ExchangeExemptionSchema.optional()
       }),
+      handArrange: HandArrangeRulesSchema.optional(),
+      roundSummary: RoundSummaryRulesSchema.optional(),
       scoring: z.object({
         mode: z.enum([
           "placement_points",
@@ -595,7 +636,10 @@ export const GameDefinitionSchema = z
         });
       }
       const needsStraightRules = def.playRules.combos.every(
-        (c) => c.kind === "straight" || c.kind === "straight_flush"
+        (c) =>
+          c.kind === "straight" ||
+          c.kind === "straight_flush" ||
+          c.kind === "flanked_triple"
       );
       if (needsStraightRules && !def.playRules.straightRules) {
         ctx.addIssue({

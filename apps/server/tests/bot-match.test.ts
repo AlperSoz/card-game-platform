@@ -46,7 +46,7 @@ describe("AI Bot seats, Socket.IO turn loop & room cleanup", () => {
       name: "Bot Test Room",
       presetId: "murlan",
       visibility: "private",
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -111,6 +111,36 @@ describe("AI Bot seats, Socket.IO turn loop & room cleanup", () => {
     // Even simpler: use engine's createMatch? No, latestView doesn't share rngState, so construct a minimal helper on latestView:
     const hostId = host.ready.session.playerId;
     const playTurnFromView = async (view: typeof latestView) => {
+      if (
+        view.phase === "deck_cut" &&
+        view.deckCut?.cutterPlayerId === hostId
+      ) {
+        await emitAck(host.socket, "match:intent", {
+          intent: {
+            type: "cut_deck",
+            cutIndex: Math.max(1, Math.floor((view.deckCut.deckSize ?? 54) / 2))
+          }
+        });
+        return;
+      }
+      if (
+        view.phase === "hand_arrange" &&
+        !(view.handArrange?.readyPlayerIds.includes(hostId) ?? true)
+      ) {
+        await emitAck(host.socket, "match:intent", {
+          intent: { type: "ready_hand" }
+        });
+        return;
+      }
+      if (
+        view.phase === "round_summary" &&
+        !(view.roundSummary?.readyPlayerIds.includes(hostId) ?? true)
+      ) {
+        await emitAck(host.socket, "match:intent", {
+          intent: { type: "continue_round" }
+        });
+        return;
+      }
       if (view.phase !== "playing" || view.currentTurnPlayerId !== hostId) return;
       // Construct a synthetic MatchState containing viewerHand to reuse chooseBotIntent legally on the client side
       const syntheticState: MatchState = {
@@ -171,14 +201,12 @@ describe("AI Bot seats, Socket.IO turn loop & room cleanup", () => {
     let finished = false;
     host.socket.on("match:state", (evt) => {
       latestView = evt.state;
-      if (!finished && evt.state.currentTurnPlayerId === hostId) {
+      if (!finished) {
         void playTurnFromView(evt.state);
       }
     });
 
-    if (latestView.currentTurnPlayerId === hostId) {
-      void playTurnFromView(latestView);
-    }
+    void playTurnFromView(latestView);
 
     const ended = await matchEndedPromise;
     finished = true;

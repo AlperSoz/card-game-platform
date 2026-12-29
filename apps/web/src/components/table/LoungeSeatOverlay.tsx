@@ -24,6 +24,8 @@ export interface LoungeSeatViewModel {
   isFoldedOrPassed?: boolean | undefined;
   isLowCardAlert?: boolean | undefined;
   isSkipped?: boolean | undefined;
+  isBombed?: boolean | undefined;
+  bombedNonce?: number | undefined;
   handCount: number;
   chipBet?: number | undefined;
   chipStack?: number | undefined;
@@ -118,7 +120,27 @@ export function LoungeSeatOverlay({
           >
             <SeatReactionBubble reaction={seat.reaction} />
 
-            {seat.isSkipped && (
+            {seat.isBombed && (
+              <div
+                data-testid="bombed-eyes-badge-3d"
+                aria-live="assertive"
+                className="pointer-events-none mb-1 flex animate-bounce items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#EF4444] bg-[#FAF8F4] px-2.5 py-0.5 shadow-2xl"
+              >
+                <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border-[1.5px] border-[#1B1E26] bg-white">
+                    <span className="h-1 w-1 rounded-full bg-[#1B1E26]" />
+                  </span>
+                  <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full border-[1.5px] border-[#1B1E26] bg-white">
+                    <span className="h-1 w-1 rounded-full bg-[#1B1E26]" />
+                  </span>
+                </span>
+                <span className="font-['Space_Grotesk'] text-[10px] font-black text-[#D64550]">
+                  !?
+                </span>
+              </div>
+            )}
+
+            {seat.isSkipped && !seat.isBombed && (
               <span className="pointer-events-none mb-1 animate-bounce whitespace-nowrap rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-lg">
                 Skipped!
               </span>

@@ -36,12 +36,24 @@ export function CreateRoomModal({
   const [requiresApproval, setRequiresApproval] = useState(false);
   const [teamsEnabled, setTeamsEnabled] = useState(false);
   const [startingChipsInput, setStartingChipsInput] = useState<string>("1000");
+  const [matchEndMode, setMatchEndMode] = useState<"target_points" | "fixed_rounds">("target_points");
+  const [targetPointsInput, setTargetPointsInput] = useState<string>("21");
+  const [fixedRoundsInput, setFixedRoundsInput] = useState<string>("3");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const presetDefinitions = useAppStore((s) => s.presetDefinitions);
   const selectedPreset = presets.find((p) => p.id === presetId);
   const selectedStartingChipsRule = selectedPreset?.houseRules.find(
     (r) => r.id === "startingChips" && r.controlType === "number"
+  );
+  const selectedMatchEndRule = selectedPreset?.houseRules.find(
+    (r) => r.id === "matchEndMode" && r.controlType === "select"
+  );
+  const selectedTargetPointsRule = selectedPreset?.houseRules.find(
+    (r) => r.id === "targetPoints" && r.controlType === "number"
+  );
+  const selectedRoundsRule = selectedPreset?.houseRules.find(
+    (r) => r.id === "rounds" && r.controlType === "select"
   );
   const selectedSupportsTeams =
     presetDefinitions[presetId]?.teamRules.supported ??
@@ -62,6 +74,9 @@ export function CreateRoomModal({
     setRequiresApproval(false);
     setTeamsEnabled(false);
     setStartingChipsInput("1000");
+    setMatchEndMode("target_points");
+    setTargetPointsInput("21");
+    setFixedRoundsInput("3");
     setBotCount(0);
     setBotDifficulty("standard");
     setTurnTimerSeconds(30);
@@ -107,13 +122,31 @@ export function CreateRoomModal({
       Number.isFinite(parsedChips) &&
       parsedChips >= (selectedStartingChipsRule?.min ?? 100) &&
       parsedChips <= (selectedStartingChipsRule?.max ?? 100000);
+    const overrides: Record<string, boolean | number | string> = {};
+    if (hasCustomChips) {
+      overrides.startingChips = parsedChips;
+    }
+    if (selectedMatchEndRule) {
+      overrides.matchEndMode = matchEndMode;
+      if (matchEndMode === "target_points" && selectedTargetPointsRule) {
+        const parsedGoal = Number.parseInt(targetPointsInput, 10);
+        if (Number.isFinite(parsedGoal)) {
+          overrides.targetPoints = Math.max(
+            selectedTargetPointsRule.min ?? 5,
+            Math.min(selectedTargetPointsRule.max ?? 100, parsedGoal)
+          );
+        }
+      } else if (matchEndMode === "fixed_rounds" && selectedRoundsRule) {
+        overrides.rounds = Number.parseInt(fixedRoundsInput, 10) || 3;
+      }
+    }
     const ok = await createRoom({
       name: trimmed,
       presetId,
       visibility,
       requiresApproval: visibility === "public" ? requiresApproval : false,
       teamsEnabled: selectedSupportsTeams ? teamsEnabled : false,
-      ...(hasCustomChips ? { houseRuleOverrides: { startingChips: parsedChips } } : {}),
+      ...(Object.keys(overrides).length > 0 ? { houseRuleOverrides: overrides } : {}),
       ...(botCount > 0 ? { botCount, botDifficulty } : {}),
       turnTimerSeconds
     });
@@ -289,6 +322,89 @@ export function CreateRoomModal({
                 className="h-4 w-4 accent-[var(--accent-primary)]"
               />
             </label>
+          )}
+
+          {selectedMatchEndRule && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)]">
+                  Win Condition
+                </span>
+                <div className="inline-flex gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={matchEndMode === "target_points"}
+                    onClick={() => setMatchEndMode("target_points")}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      matchEndMode === "target_points"
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    Target Points
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={matchEndMode === "fixed_rounds"}
+                    onClick={() => setMatchEndMode("fixed_rounds")}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      matchEndMode === "fixed_rounds"
+                        ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    Fixed Rounds
+                  </button>
+                </div>
+              </div>
+
+              {matchEndMode === "target_points" && selectedTargetPointsRule ? (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedTargetPointsRule.options ?? []).map((opt) => (
+                      <button
+                        key={String(opt.value)}
+                        type="button"
+                        onClick={() => setTargetPointsInput(String(opt.value))}
+                        className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          Number(targetPointsInput) === Number(opt.value)
+                            ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {opt.label} pts
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    aria-label="Target Points"
+                    min={selectedTargetPointsRule.min ?? 5}
+                    max={selectedTargetPointsRule.max ?? 100}
+                    value={targetPointsInput}
+                    onChange={(e) => setTargetPointsInput(e.target.value)}
+                    className="w-20 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-center font-mono text-xs font-bold text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                </div>
+              ) : selectedRoundsRule ? (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {(selectedRoundsRule.options ?? []).map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => setFixedRoundsInput(String(opt.value))}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        Number(fixedRoundsInput) === Number(opt.value)
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           )}
 
           {selectedStartingChipsRule && (

@@ -3,6 +3,8 @@ import {
   canBeatCombo,
   evaluateCombo,
   MURLAN_PRESET,
+  orderComboCards,
+  PRESIDENT_PRESET,
   type CardInstance,
   type ClimbComboPlayRules
 } from "../src/index.js";
@@ -128,7 +130,41 @@ describe("Murlan combo evaluation & bomb hierarchy", () => {
       playRules
     );
     expect(broadway?.kind).toBe("straight");
-    expect(canBeatCombo(broadway!, twoStartStraight!, playRules)).toBe(true);
+    // Step-by-1 progression in Murlan: 10-J-Q-K-A cannot skip straight past 2-3-4-5-6
+    expect(canBeatCombo(broadway!, twoStartStraight!, playRules)).toBe(false);
+    const threeStartStraight = evaluateCombo(
+      [
+        card("3", "spades"),
+        card("4", "hearts"),
+        card("5", "clubs"),
+        card("6", "diamonds"),
+        card("7", "spades")
+      ],
+      playRules
+    )!;
+    const fourStartStraight = evaluateCombo(
+      [
+        card("4", "spades"),
+        card("5", "hearts"),
+        card("6", "clubs"),
+        card("7", "diamonds"),
+        card("8", "spades")
+      ],
+      playRules
+    )!;
+    expect(canBeatCombo(threeStartStraight, twoStartStraight!, playRules)).toBe(
+      true
+    );
+    expect(canBeatCombo(fourStartStraight, threeStartStraight, playRules)).toBe(
+      true
+    );
+    expect(canBeatCombo(broadway!, threeStartStraight, playRules)).toBe(false);
+
+    // Non-Murlan presets without step_by_one keep standard higher-straight comparison
+    const presRules = PRESIDENT_PRESET.playRules as ClimbComboPlayRules;
+    expect(presRules.combos.every((c) => c.overrideComparison !== "step_by_one")).toBe(
+      true
+    );
 
     // Reject J-Q-K-A-2 wrap
     expect(
@@ -281,5 +317,140 @@ describe("Murlan combo evaluation & bomb hierarchy", () => {
     expect(canBeatCombo(sf5High, sf5Low, playRules)).toBe(true);
     expect(canBeatCombo(sf6, sf5High, playRules)).toBe(true);
     expect(canBeatCombo(sf5High, sf6, playRules)).toBe(false);
+  });
+
+  it("evaluates Flanked Triple / Triple Bridge (4-5-5-5-6) with strict bounds and step_by_one", () => {
+    const lowBridge = evaluateCombo(
+      [
+        card("A", "spades"),
+        card("2", "hearts"),
+        card("2", "diamonds"),
+        card("2", "clubs"),
+        card("3", "spades")
+      ],
+      playRules
+    )!;
+    const bridge45556 = evaluateCombo(
+      [
+        card("5", "spades"),
+        card("6", "hearts"),
+        card("4", "clubs"),
+        card("5", "diamonds"),
+        card("5", "hearts")
+      ],
+      playRules
+    )!;
+    const bridge56667 = evaluateCombo(
+      [
+        card("5", "spades"),
+        card("6", "hearts"),
+        card("6", "diamonds"),
+        card("6", "clubs"),
+        card("7", "spades")
+      ],
+      playRules
+    )!;
+    const bridge67778 = evaluateCombo(
+      [
+        card("6", "spades"),
+        card("7", "hearts"),
+        card("7", "diamonds"),
+        card("7", "clubs"),
+        card("8", "spades")
+      ],
+      playRules
+    )!;
+    const highBridge = evaluateCombo(
+      [
+        card("Q", "spades"),
+        card("K", "hearts"),
+        card("K", "diamonds"),
+        card("K", "clubs"),
+        card("A", "spades")
+      ],
+      playRules
+    )!;
+
+    expect(lowBridge.kind).toBe("flanked_triple");
+    expect(lowBridge.compareValue).toBe(1);
+    expect(bridge45556.kind).toBe("flanked_triple");
+    expect(bridge45556.rank).toBe("5");
+    expect(highBridge.kind).toBe("flanked_triple");
+    expect(highBridge.compareValue).toBe(12);
+
+    // Step-by-one comparison ONLY
+    expect(canBeatCombo(bridge56667, bridge45556, playRules)).toBe(true);
+    expect(canBeatCombo(bridge67778, bridge45556, playRules)).toBe(false);
+
+    // Bombs still beat Triple Bridge
+    const fourThrees = evaluateCombo(
+      [
+        card("3", "spades"),
+        card("3", "hearts"),
+        card("3", "diamonds"),
+        card("3", "clubs")
+      ],
+      playRules
+    )!;
+    expect(canBeatCombo(fourThrees, bridge45556, playRules)).toBe(true);
+
+    // K-A-A-A-2 wrap invalid & Joker variants invalid
+    expect(
+      evaluateCombo(
+        [
+          card("K", "spades"),
+          card("A", "hearts"),
+          card("A", "diamonds"),
+          card("A", "clubs"),
+          card("2", "spades")
+        ],
+        playRules
+      )
+    ).toBeNull();
+    expect(
+      evaluateCombo(
+        [
+          card("K", "spades"),
+          card("A", "hearts"),
+          card("A", "diamonds"),
+          card("A", "clubs"),
+          card("BJ", null)
+        ],
+        playRules
+      )
+    ).toBeNull();
+
+    // orderComboCards renders true sequence order for straights and flanked triples
+    const unorderedWheel = [
+      card("4", "spades"),
+      card("A", "hearts"),
+      card("5", "clubs"),
+      card("2", "diamonds"),
+      card("3", "spades")
+    ];
+    const wheelCombo = evaluateCombo(unorderedWheel, playRules)!;
+    expect(orderComboCards(unorderedWheel, wheelCombo, playRules).map((c) => c.rank)).toEqual([
+      "A",
+      "2",
+      "3",
+      "4",
+      "5"
+    ]);
+
+    const unorderedBridge = [
+      card("6", "spades"),
+      card("5", "hearts"),
+      card("4", "clubs"),
+      card("5", "diamonds"),
+      card("5", "spades")
+    ];
+    const bCombo = evaluateCombo(unorderedBridge, playRules)!;
+    expect(orderComboCards(unorderedBridge, bCombo, playRules).map((c) => c.rank)).toEqual([
+      "4",
+      "5",
+      "5",
+      "5",
+      "6"
+    ]);
   });
 });

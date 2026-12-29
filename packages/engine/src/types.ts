@@ -75,14 +75,75 @@ export interface PendingExchange {
   highPlayerId: string;
   lowPlayerId: string;
   count: number;
+  highGivesMaxRankValue?: number | null | undefined;
   step: "low_gives_highest" | "high_returns_any" | "done";
   transferredToHigh: CardInstance[];
   returnedToLow: CardInstance[];
 }
 
+export interface DeckCutViewState {
+  cutterPlayerId: string;
+  deckSize: number;
+  completedCutIndex: number | null;
+}
+
+export interface HandArrangeState {
+  readyPlayerIds: string[];
+  durationSeconds: number;
+}
+
+export interface RoundSummaryEntry {
+  playerId: string;
+  displayName: string;
+  teamId: string | null;
+  placement: number;
+  previousScore: number;
+  roundPoints: number;
+  newScore: number;
+}
+
+export interface RoundSummaryTeamEntry {
+  teamId: string;
+  name: string;
+  placement: number;
+  previousScore: number;
+  roundPoints: number;
+  newScore: number;
+  swept: boolean;
+  sweepBonus: number;
+}
+
+export interface RoundSummaryState {
+  roundNumber: number;
+  entries: RoundSummaryEntry[];
+  teamEntries?: RoundSummaryTeamEntry[] | undefined;
+  readyPlayerIds: string[];
+  durationSeconds: number;
+}
+
+export interface ExchangeExemptionNotice {
+  roundNumber: number;
+  lowPlayerId: string;
+  highPlayerId: string;
+  label: string;
+  requiredTemplateIds: string[];
+}
+
+export interface PublicExchangeReveal {
+  exchangeId: string;
+  roundNumber: number;
+  lowPlayerId: string;
+  highPlayerId: string;
+  transferredToHigh: CardInstance[];
+  returnedToLow: CardInstance[];
+}
+
 export type MatchPhase =
+  | "deck_cut"
+  | "hand_arrange"
   | "playing"
   | "card_exchange"
+  | "round_summary"
   | "buy_in"
   | "betting"
   | "hand_settlement"
@@ -284,6 +345,13 @@ export interface MatchState {
   roundFinishedOrder: string[];
   previousRoundFinishedOrder: string[];
   pendingExchanges: PendingExchange[];
+  pendingCutDeck?: CardInstance[] | undefined;
+  deckCut?: DeckCutViewState | null | undefined;
+  handArrange?: HandArrangeState | null | undefined;
+  roundSummary?: RoundSummaryState | null | undefined;
+  lastExchangeReveals?: PublicExchangeReveal[] | undefined;
+  exchangeExemptions?: ExchangeExemptionNotice[] | undefined;
+  exemptLeaderOverrideId?: string | null | undefined;
   casino?: CasinoMatchState;
   rngState: string;
 }
@@ -295,6 +363,20 @@ export type PlayerIntent =
       cardIds: string[];
       declaredSuit?: string;
       declaredColor?: string;
+      slamIntensity?: number | undefined;
+    }
+  | {
+      type: "cut_deck";
+      playerId: string;
+      cutIndex: number;
+    }
+  | {
+      type: "ready_hand";
+      playerId: string;
+    }
+  | {
+      type: "continue_round";
+      playerId: string;
     }
   | {
       type: "pass";
@@ -365,12 +447,45 @@ export type EngineEvent =
       leaderPlayerId: string;
     }
   | {
+      type: "deck_cut_started";
+      roundNumber: number;
+      cutterPlayerId: string;
+      deckSize: number;
+    }
+  | {
+      type: "deck_cut";
+      roundNumber: number;
+      cutterPlayerId: string;
+      cutIndex: number;
+      deckSize: number;
+    }
+  | {
+      type: "hand_arrange_started";
+      roundNumber: number;
+      durationSeconds: number;
+    }
+  | {
+      type: "exchange_exempted";
+      roundNumber: number;
+      lowPlayerId: string;
+      highPlayerId: string;
+      label: string;
+      requiredTemplateIds: string[];
+      leaderPlayerId: string | null;
+    }
+  | {
+      type: "round_summary_started";
+      roundNumber: number;
+      durationSeconds: number;
+    }
+  | {
       type: "cards_played";
       playerId: string;
       cards: CardInstance[];
       combo: EvaluatedCombo | null;
       declaredSuit: string | null;
       declaredColor: string | null;
+      slamIntensity?: number | undefined;
     }
   | {
       type: "player_passed";
@@ -413,6 +528,7 @@ export type EngineEvent =
       toPlayerId: string;
       step: "low_gives_highest" | "high_returns_any";
       count: number;
+      cards?: CardInstance[] | undefined;
     }
   | {
       type: "player_finished_round";
@@ -533,6 +649,7 @@ export interface VisibleExchangeView {
   highPlayerId: string;
   lowPlayerId: string;
   count: number;
+  highGivesMaxRankValue?: number | null | undefined;
   step: "low_gives_highest" | "high_returns_any" | "done";
   transferredToHigh: CardInstance[] | null;
   returnedToLow: CardInstance[] | null;
@@ -547,7 +664,9 @@ export interface PlayerViewState {
   phase: MatchPhase;
   roundNumber: number;
   totalRounds: number;
-  sessionEndMode: "fixed_rounds" | "unlimited" | "elimination";
+  sessionEndMode: "fixed_rounds" | "target_points" | "unlimited" | "elimination";
+  targetPoints: number;
+  publicExchangeReveal: boolean;
   scoringMode: "placement_points" | "hand_penalty_sum" | "wins_only" | "chip_stack" | "net_profit";
   turnNumber: number;
   roundTurnNumber: number;
@@ -567,6 +686,11 @@ export interface PlayerViewState {
   pendingDrawPenalty: number;
   hasDrawnThisTurn: boolean;
   pendingExchanges: VisibleExchangeView[];
+  deckCut: DeckCutViewState | null;
+  handArrange: HandArrangeState | null;
+  roundSummary: RoundSummaryState | null;
+  lastExchangeReveals: PublicExchangeReveal[];
+  exchangeExemptions: ExchangeExemptionNotice[];
   casino?: CasinoViewState;
   startedAt: string;
   finishedAt: string | null;

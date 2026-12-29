@@ -171,9 +171,12 @@ export function filterStateForPlayer(
     roundPlacements: [...player.roundPlacements]
   }));
 
+  const publicReveal =
+    state.definition.roundRules.betweenRoundsExchange.publicReveal ?? false;
   const pendingExchanges: VisibleExchangeView[] = state.pendingExchanges.map(
     (ex) => {
-      const isParticipant =
+      const canSeeCards =
+        publicReveal ||
         ex.highPlayerId === viewerPlayerId ||
         ex.lowPlayerId === viewerPlayerId;
       return {
@@ -181,11 +184,12 @@ export function filterStateForPlayer(
         highPlayerId: ex.highPlayerId,
         lowPlayerId: ex.lowPlayerId,
         count: ex.count,
+        highGivesMaxRankValue: ex.highGivesMaxRankValue ?? null,
         step: ex.step,
-        transferredToHigh: isParticipant
+        transferredToHigh: canSeeCards
           ? ex.transferredToHigh.map((c) => ({ ...c }))
           : null,
-        returnedToLow: isParticipant
+        returnedToLow: canSeeCards
           ? ex.returnedToLow.map((c) => ({ ...c }))
           : null
       };
@@ -212,6 +216,8 @@ export function filterStateForPlayer(
     roundNumber: state.roundNumber,
     totalRounds: state.definition.roundRules.totalRounds,
     sessionEndMode: state.definition.roundRules.sessionEndMode,
+    targetPoints: state.definition.roundRules.targetPoints ?? 21,
+    publicExchangeReveal: publicReveal,
     scoringMode: state.definition.roundRules.scoring.mode,
     turnNumber: state.turnNumber,
     roundTurnNumber: state.roundTurnNumber,
@@ -250,6 +256,43 @@ export function filterStateForPlayer(
     pendingDrawPenalty: state.pendingDrawPenalty,
     hasDrawnThisTurn: state.hasDrawnThisTurn,
     pendingExchanges,
+    deckCut: state.deckCut ? { ...state.deckCut } : null,
+    handArrange: state.handArrange
+      ? {
+          readyPlayerIds: [...state.handArrange.readyPlayerIds],
+          durationSeconds: state.handArrange.durationSeconds
+        }
+      : null,
+    roundSummary: state.roundSummary
+      ? {
+          roundNumber: state.roundSummary.roundNumber,
+          durationSeconds: state.roundSummary.durationSeconds,
+          readyPlayerIds: [...state.roundSummary.readyPlayerIds],
+          entries: state.roundSummary.entries.map((e) => ({ ...e })),
+          ...(state.roundSummary.teamEntries
+            ? {
+                teamEntries: state.roundSummary.teamEntries.map((t) => ({
+                  ...t
+                }))
+              }
+            : {})
+        }
+      : null,
+    lastExchangeReveals: (state.lastExchangeReveals ?? []).map((rev) => ({
+      exchangeId: rev.exchangeId,
+      roundNumber: rev.roundNumber,
+      lowPlayerId: rev.lowPlayerId,
+      highPlayerId: rev.highPlayerId,
+      transferredToHigh: rev.transferredToHigh.map((c) => ({ ...c })),
+      returnedToLow: rev.returnedToLow.map((c) => ({ ...c }))
+    })),
+    exchangeExemptions: (state.exchangeExemptions ?? []).map((ex) => ({
+      roundNumber: ex.roundNumber,
+      lowPlayerId: ex.lowPlayerId,
+      highPlayerId: ex.highPlayerId,
+      label: ex.label,
+      requiredTemplateIds: [...ex.requiredTemplateIds]
+    })),
     startedAt: state.startedAt,
     finishedAt: state.finishedAt
   };

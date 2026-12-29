@@ -1,6 +1,7 @@
 import {
   canBeatCombo,
   evaluateCombo,
+  getEligibleHighReturnCards,
   MURLAN_PRESET,
   type ClimbComboPlayRules,
   type PlayerViewState
@@ -18,6 +19,22 @@ import {
 const MURLAN_PLAY_RULES = MURLAN_PRESET.playRules as ClimbComboPlayRules;
 
 function pickIntentFromView(view: PlayerViewState): ClientGameIntent {
+  if (view.phase === "deck_cut") {
+    const deckSize = view.deckCut?.deckSize ?? 54;
+    return {
+      type: "cut_deck",
+      cutIndex: Math.max(1, Math.floor(deckSize / 2))
+    };
+  }
+
+  if (view.phase === "hand_arrange") {
+    return { type: "ready_hand" };
+  }
+
+  if (view.phase === "round_summary") {
+    return { type: "continue_round" };
+  }
+
   if (view.phase === "card_exchange") {
     const myExchange = view.pendingExchanges.find(
       (ex) =>
@@ -38,9 +55,14 @@ function pickIntentFromView(view: PlayerViewState): ClientGameIntent {
         cardIds: sorted.slice(-myExchange.count).map((c) => c.instanceId)
       };
     }
+    const eligible = getEligibleHighReturnCards(
+      sorted,
+      myExchange.count,
+      myExchange.highGivesMaxRankValue ?? null
+    );
     return {
       type: "exchange_cards",
-      cardIds: sorted.slice(0, myExchange.count).map((c) => c.instanceId)
+      cardIds: eligible.slice(0, myExchange.count).map((c) => c.instanceId)
     };
   }
 
@@ -107,7 +129,15 @@ async function playFullMurlanMatch(
     }
 
     let actorId: string | null = null;
-    if (sampleView.phase === "card_exchange") {
+    if (sampleView.phase === "deck_cut") {
+      actorId = sampleView.deckCut?.cutterPlayerId ?? null;
+    } else if (sampleView.phase === "hand_arrange") {
+      const readySet = new Set(sampleView.handArrange?.readyPlayerIds ?? []);
+      actorId = players.find((p) => !readySet.has(p.playerId))?.playerId ?? null;
+    } else if (sampleView.phase === "round_summary") {
+      const readySet = new Set(sampleView.roundSummary?.readyPlayerIds ?? []);
+      actorId = players.find((p) => !readySet.has(p.playerId))?.playerId ?? null;
+    } else if (sampleView.phase === "card_exchange") {
       const activeEx = sampleView.pendingExchanges.find(
         (ex) => ex.step !== "done"
       );
@@ -174,7 +204,7 @@ describe("Full playable Murlan match over Socket.IO & SQLite MatchResult persist
       name: "Murlan Finals",
       presetId: "murlan",
       visibility: "public",
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -266,7 +296,11 @@ describe("Full playable Murlan match over Socket.IO & SQLite MatchResult persist
       name: "3-Round Exchange Room",
       presetId: "murlan",
       visibility: "public",
-      houseRuleOverrides: { rounds: 3, cardExchangeEnabled: true }
+      houseRuleOverrides: {
+        matchEndMode: "fixed_rounds",
+        rounds: 3,
+        cardExchangeEnabled: true
+      }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;

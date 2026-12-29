@@ -8,6 +8,7 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
+  RingGeometry,
   SRGBColorSpace,
   Texture,
   TextureLoader
@@ -32,9 +33,15 @@ export type LoungeTableCardsSpec =
         playKey: string;
         actorId: string;
         cards: readonly CardInstance[];
+        slamIntensity?: number | undefined;
       }>;
       drawPileCount?: number | undefined;
       drawPileClickable?: boolean | undefined;
+      dealAnim?: {
+        nonce: number;
+        seatOrder: readonly string[];
+        cardsPerSeat: number;
+      } | null | undefined;
     }
   | {
       mode: "blackjack";
@@ -502,6 +509,9 @@ export function createLoungeTableCardsController(
   const faceTexCache = new Map<string, Texture>();
   const liveCards = new Map<string, LiveCardEntry>();
   const sweepingCards: LiveCardEntry[] = [];
+  const slamRings: Array<{ mesh: Mesh; mat: MeshBasicMaterial; elapsed: number; duration: number }> = [];
+  const ringGeo = new RingGeometry(0.18, 0.28, 36);
+  let lastDealAnimNonce = 0;
 
   if (typeof Image !== "undefined") {
     for (const [key, url] of Object.entries(ROYAL_GILDED_EMBLEMS)) {
@@ -796,6 +806,43 @@ export function createLoungeTableCardsController(
 
       if (spec.mode === "trick_pile") {
         rebuildDrawPile(spec.drawPileCount ?? 0);
+
+        // 1-by-1 clockwise dealing flight from center deck to each seat
+        if (
+          spec.dealAnim &&
+          spec.dealAnim.nonce > 0 &&
+          spec.dealAnim.nonce !== lastDealAnimNonce &&
+          !reducedMotion
+        ) {
+          lastDealAnimNonce = spec.dealAnim.nonce;
+          const seatIds = spec.dealAnim.seatOrder;
+          const totalSeats = Math.max(1, seatIds.length);
+          const cardsPer = Math.min(4, Math.max(2, spec.dealAnim.cardsPerSeat));
+          const totalSteps = totalSeats * cardsPer;
+          for (let step = 0; step < totalSteps; step++) {
+            const targetId = seatIds[step % totalSeats]!;
+            const dest =
+              targetId === "viewer"
+                ? anchors.viewerOrigin
+                : (seats.cardAnchorBySeatId.get(targetId) ?? anchors.viewerOrigin);
+            const entry = makeEntry(
+              `deal:${spec.dealAnim.nonce}:${step}`,
+              SYNTHETIC_FOLD_CARD,
+              { x: 0, y: 0.16, z: -0.05, yaw: 0, tilt: 0, flip: Math.PI },
+              { x: dest.x, y: 0.08, z: dest.z, yaw: step * 0.25, tilt: 0, flip: Math.PI },
+              {
+                duration: 0.34,
+                delay: step * 0.06,
+                arcHeight: 0.22,
+                withFeltShadow: false,
+                scale: 0.85,
+                reducedMotion
+              }
+            );
+            sweepingCards.push(entry);
+          }
+        }
+
         const totalPlays = spec.plays.length;
 
         spec.plays.forEach((play, playIdx) => {
@@ -848,6 +895,30 @@ export function createLoungeTableCardsController(
                 reducedMotion
               });
             } else {
+              const slam = isLatest ? (play.slamIntensity ?? 0) : 0;
+              const isSlam = slam >= 0.25;
+              if (isSlam && cIdx === 0 && !reducedMotion) {
+                const ringMat = new MeshBasicMaterial({
+                  color: slam >= 0.72 ? 0xe84855 : 0xe5b869,
+                  transparent: true,
+                  opacity: 0.9,
+                  depthWrite: false
+                });
+                const ringMesh = new Mesh(ringGeo, ringMat);
+                ringMesh.rotation.x = -Math.PI / 2;
+                ringMesh.position.set(
+                  anchors.trickCenter.x,
+                  0.015,
+                  anchors.trickCenter.z + 0.04
+                );
+                cardsLayer.add(ringMesh);
+                slamRings.push({
+                  mesh: ringMesh,
+                  mat: ringMat,
+                  elapsed: 0,
+                  duration: 0.48
+                });
+              }
               liveCards.set(
                 key,
                 makeEntry(
@@ -855,7 +926,7 @@ export function createLoungeTableCardsController(
                   card,
                   {
                     x: origin.x * 0.72,
-                    y: 0.34,
+                    y: isSlam ? 0.62 + slam * 0.26 : 0.34,
                     z: origin.z * 0.72,
                     yaw: scatterYaw,
                     tilt: 0,
@@ -863,9 +934,9 @@ export function createLoungeTableCardsController(
                   },
                   target,
                   {
-                    duration: 0.32,
-                    delay: cIdx * 0.035,
-                    arcHeight: 0.20,
+                    duration: isSlam ? 0.16 : 0.32,
+                    delay: cIdx * (isSlam ? 0.012 : 0.035),
+                    arcHeight: isSlam ? 0.36 + slam * 0.18 : 0.20,
                     withFeltShadow: playIdx === 0 && cIdx === 0,
                     tintHex: isLatest ? 0xffffff : 0x8a847a,
                     reducedMotion
@@ -1503,6 +1574,19 @@ export function createLoungeTableCardsController(
           sweepingCards.splice(i, 1);
         }
       }
+      for (let i = slamRings.length - 1; i >= 0; i--) {
+        const sr = slamRings[i]!;
+        sr.elapsed += dt;
+        const t = Math.min(1, sr.elapsed / sr.duration);
+        const s = 1 + t * 3.8;
+        sr.mesh.scale.set(s, s, 1);
+        sr.mat.opacity = Math.max(0, (1 - t) * 0.9);
+        if (t >= 1) {
+          cardsLayer.remove(sr.mesh);
+          sr.mat.dispose();
+          slamRings.splice(i, 1);
+        }
+      }
     },
     dispose() {
       disposed = true;
@@ -1515,6 +1599,12 @@ export function createLoungeTableCardsController(
       liveCards.clear();
       for (const entry of sweepingCards) disposeEntry(entry);
       sweepingCards.length = 0;
+      for (const sr of slamRings) {
+        cardsLayer.remove(sr.mesh);
+        sr.mat.dispose();
+      }
+      slamRings.length = 0;
+      ringGeo.dispose();
       for (const tex of faceTexCache.values()) tex.dispose();
       faceTexCache.clear();
       backTex?.dispose();

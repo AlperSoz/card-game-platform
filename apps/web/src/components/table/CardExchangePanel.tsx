@@ -1,4 +1,4 @@
-import type { PlayerViewState } from "@talo/engine";
+import { getEligibleHighReturnCards, type PlayerViewState } from "@talo/engine";
 import { ArrowLeftRight, Sparkles } from "lucide-react";
 import { getHighestRankCardIds } from "../../lib/hand-utils.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
@@ -61,13 +61,38 @@ export function CardExchangePanel({
                   {nameOf(activeForViewer.lowPlayerId)}
                 </strong>
                 &apos;s highest card
-                {activeForViewer.count === 1 ? "" : "s"}. Select any{" "}
-                <strong className="text-[var(--text-primary)]">
-                  {activeForViewer.count}
-                </strong>{" "}
-                card{activeForViewer.count === 1 ? "" : "s"} from your hand to
-                return.
+                {activeForViewer.count === 1 ? "" : "s"}. Select{" "}
+                {activeForViewer.highGivesMaxRankValue != null ? (
+                  <>
+                    <strong className="text-[var(--accent-hover)]">
+                      {activeForViewer.count} card
+                      {activeForViewer.count === 1 ? "" : "s"} ranked 3–
+                      {activeForViewer.highGivesMaxRankValue}
+                    </strong>{" "}
+                    (no J, Q, K, A, 2, or Jokers)
+                  </>
+                ) : (
+                  <>
+                    any{" "}
+                    <strong className="text-[var(--text-primary)]">
+                      {activeForViewer.count}
+                    </strong>{" "}
+                    card{activeForViewer.count === 1 ? "" : "s"} from your hand
+                  </>
+                )}{" "}
+                to return.
               </p>
+
+              {activeForViewer.highGivesMaxRankValue != null &&
+                !state.viewerHand.some(
+                  (c) => c.rankValue <= activeForViewer.highGivesMaxRankValue!
+                ) && (
+                  <p className="rounded-lg border border-amber-400/40 bg-amber-500/12 px-3 py-1.5 text-[11px] font-medium text-amber-200">
+                    No cards ranked ≤ {activeForViewer.highGivesMaxRankValue} in
+                    hand — fallback allows your lowest card
+                    {activeForViewer.count === 1 ? "" : "s"}.
+                  </p>
+                )}
 
               {activeForViewer.transferredToHigh &&
                 activeForViewer.transferredToHigh.length > 0 && (
@@ -81,6 +106,22 @@ export function CardExchangePanel({
                     ))}
                   </div>
                 )}
+
+              {activeForViewer.highGivesMaxRankValue != null && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Eligible cards:{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {
+                      getEligibleHighReturnCards(
+                        state.viewerHand,
+                        activeForViewer.count,
+                        activeForViewer.highGivesMaxRankValue
+                      ).length
+                    }
+                  </strong>{" "}
+                  highlighted in your hand (higher cards dimmed).
+                </p>
+              )}
             </div>
           )}
 
@@ -122,15 +163,36 @@ export function CardExchangePanel({
             Waiting for card exchange to complete before Round{" "}
             {state.roundNumber} begins.
           </p>
-          <div className="space-y-1">
+          <div className="space-y-2.5">
             {state.pendingExchanges
               .filter((ex) => ex.step !== "done")
               .map((ex) => (
-                <p key={ex.id} className="text-xs text-[var(--accent-hover)]">
-                  {ex.step === "low_gives_highest"
-                    ? `${nameOf(ex.lowPlayerId)} → ${nameOf(ex.highPlayerId)} (choosing highest)`
-                    : `${nameOf(ex.highPlayerId)} → ${nameOf(ex.lowPlayerId)} (returning card)`}
-                </p>
+                <div
+                  key={ex.id}
+                  className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3"
+                >
+                  <p className="text-xs text-[var(--accent-hover)]">
+                    {ex.step === "low_gives_highest"
+                      ? `${nameOf(ex.lowPlayerId)} → ${nameOf(ex.highPlayerId)} (choosing highest)`
+                      : `${nameOf(ex.highPlayerId)} → ${nameOf(ex.lowPlayerId)} (returning card)`}
+                  </p>
+                  {state.publicExchangeReveal &&
+                    ex.transferredToHigh &&
+                    ex.transferredToHigh.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Given:
+                        </span>
+                        {ex.transferredToHigh.map((card) => (
+                          <PlayingCard
+                            key={card.instanceId}
+                            card={card}
+                            size="sm"
+                          />
+                        ))}
+                      </div>
+                    )}
+                </div>
               ))}
           </div>
         </div>

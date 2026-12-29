@@ -5,7 +5,18 @@ export const ClientGameIntentSchema = z.discriminatedUnion("type", [
     type: z.literal("play_cards"),
     cardIds: z.array(z.string().min(1).max(128)).min(1).max(30),
     declaredSuit: z.string().min(1).max(32).optional(),
-    declaredColor: z.string().min(1).max(32).optional()
+    declaredColor: z.string().min(1).max(32).optional(),
+    slamIntensity: z.number().min(0).max(1).optional()
+  }),
+  z.object({
+    type: z.literal("cut_deck"),
+    cutIndex: z.number().int().min(1).max(500)
+  }),
+  z.object({
+    type: z.literal("ready_hand")
+  }),
+  z.object({
+    type: z.literal("continue_round")
   }),
   z.object({
     type: z.literal("pass")

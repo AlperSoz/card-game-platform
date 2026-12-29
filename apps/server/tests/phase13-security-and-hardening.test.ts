@@ -266,7 +266,20 @@ describe("Phase 13 — Security, auth recovery, hardening & multiplayer invarian
       const startedP = waitForEvent(h.socket, "match:started");
       await emitAck(h.socket, "lobby:start_match", { seed: "fixed-cheat-seed" });
       const started = await startedP;
-      hands.push(started.state.viewerHand.map((c) => c.instanceId));
+      if (started.state.phase === "deck_cut") {
+        const dealtP = waitForEvent(
+          h.socket,
+          "match:state",
+          (e) => e.state.viewerHand.length > 0
+        );
+        await emitAck(h.socket, "match:intent", {
+          intent: { type: "cut_deck", cutIndex: 20 }
+        });
+        const dealt = await dealtP;
+        hands.push(dealt.state.viewerHand.map((c) => c.instanceId));
+      } else {
+        hands.push(started.state.viewerHand.map((c) => c.instanceId));
+      }
     }
     expect(hands[0]).not.toEqual(hands[1]);
 

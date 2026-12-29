@@ -41,7 +41,7 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       name: "Live Murlan Table",
       presetId: "murlan",
       visibility: "public",
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -199,7 +199,7 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       presetId: "murlan",
       visibility: "public",
       turnTimerSeconds: 20,
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -217,7 +217,13 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
 
     await emitAck(guest.socket, "lobby:set_ready", { isReady: true });
 
-    const timerPromise = waitForEvent(host.socket, "match:turn_timer");
+    const startedP = waitForEvent(host.socket, "match:started");
+    const timerPromise = waitForEvent(
+      host.socket,
+      "match:turn_timer",
+      (evt) => evt.deadline?.durationSeconds === 20,
+      4000
+    );
     const afkPromise = waitForEvent(
       host.socket,
       "match:afk_auto_action",
@@ -228,6 +234,31 @@ describe("Phase 9 — Live Spectators, Turn Shot-Clock & AFK Auto-Action, Chat &
       seed: "murlan-afk-seed"
     });
     expect(startRes.ok).toBe(true);
+
+    const startedEvt = await startedP;
+    if (startedEvt.state.phase === "deck_cut") {
+      const cutter =
+        startedEvt.state.deckCut?.cutterPlayerId === host.ready.session.playerId
+          ? host
+          : guest;
+      const arrangeP = waitForEvent(
+        host.socket,
+        "match:state",
+        (e) => e.state.phase === "hand_arrange" || e.state.phase === "playing"
+      );
+      await emitAck(cutter.socket, "match:intent", {
+        intent: { type: "cut_deck", cutIndex: 20 }
+      });
+      const next = await arrangeP;
+      if (next.state.phase === "hand_arrange") {
+        await emitAck(host.socket, "match:intent", {
+          intent: { type: "ready_hand" }
+        });
+        await emitAck(guest.socket, "match:intent", {
+          intent: { type: "ready_hand" }
+        });
+      }
+    }
 
     const timerEvent = await timerPromise;
     expect(timerEvent.deadline?.durationSeconds).toBe(20);

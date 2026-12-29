@@ -35,7 +35,7 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
       name: "Isolation Room",
       presetId: "murlan",
       visibility: "public",
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -51,10 +51,28 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
     });
     expect(startRes.ok).toBe(true);
 
-    const [p1Start, p2Start] = await Promise.all([
+    let [p1Start, p2Start] = await Promise.all([
       p1StartedPromise,
       p2StartedPromise
     ]);
+
+    if (p1Start.state.phase === "deck_cut") {
+      const p1DealtP = waitForEvent(p1.socket, "match:state", (e) => e.state.viewerHand.length > 0);
+      const p2DealtP = waitForEvent(p2.socket, "match:state", (e) => e.state.viewerHand.length > 0);
+      const cutter = p1Start.state.deckCut?.cutterPlayerId === p1.ready.session.playerId ? p1 : p2;
+      const cutAck = await emitAck(cutter.socket, "match:intent", {
+        intent: { type: "cut_deck", cutIndex: 20 }
+      });
+      expect(cutAck.ok).toBe(true);
+      [p1Start, p2Start] = await Promise.all([p1DealtP, p2DealtP]);
+    }
+    if (p1Start.state.phase === "hand_arrange") {
+      await emitAck(p1.socket, "match:intent", { intent: { type: "ready_hand" } });
+      const p1PlayP = waitForEvent(p1.socket, "match:state", (e) => e.state.phase === "playing");
+      const p2PlayP = waitForEvent(p2.socket, "match:state", (e) => e.state.phase === "playing");
+      await emitAck(p2.socket, "match:intent", { intent: { type: "ready_hand" } });
+      [p1Start, p2Start] = await Promise.all([p1PlayP, p2PlayP]);
+    }
 
     expect(p1Start.state.viewerPlayerId).toBe(p1.ready.session.playerId);
     expect(p2Start.state.viewerPlayerId).toBe(p2.ready.session.playerId);
@@ -135,7 +153,7 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
       name: "Reconnect Room",
       presetId: "murlan",
       visibility: "private",
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
@@ -148,10 +166,27 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
     const p1StartPromise = waitForEvent(p1.socket, "match:started");
     const p2StartPromise = waitForEvent(p2.socket, "match:started");
     await emitAck(p1.socket, "lobby:start_match", { seed: "reconnect-seed" });
-    const [p1Start, p2Start] = await Promise.all([
+    let [p1Start, p2Start] = await Promise.all([
       p1StartPromise,
       p2StartPromise
     ]);
+
+    if (p1Start.state.phase === "deck_cut") {
+      const p1DealtP = waitForEvent(p1.socket, "match:state", (e) => e.state.viewerHand.length > 0);
+      const p2DealtP = waitForEvent(p2.socket, "match:state", (e) => e.state.viewerHand.length > 0);
+      const cutter = p1Start.state.deckCut?.cutterPlayerId === p1.ready.session.playerId ? p1 : p2;
+      await emitAck(cutter.socket, "match:intent", {
+        intent: { type: "cut_deck", cutIndex: 22 }
+      });
+      [p1Start, p2Start] = await Promise.all([p1DealtP, p2DealtP]);
+    }
+    if (p1Start.state.phase === "hand_arrange") {
+      await emitAck(p1.socket, "match:intent", { intent: { type: "ready_hand" } });
+      const p1PlayP = waitForEvent(p1.socket, "match:state", (e) => e.state.phase === "playing");
+      const p2PlayP = waitForEvent(p2.socket, "match:state", (e) => e.state.phase === "playing");
+      await emitAck(p2.socket, "match:intent", { intent: { type: "ready_hand" } });
+      [p1Start, p2Start] = await Promise.all([p1PlayP, p2PlayP]);
+    }
 
     const p2OriginalIds = p2Start.state.viewerHand.map((c) => c.instanceId);
     const p2Token = p2.ready.session.token;
@@ -238,7 +273,7 @@ describe("Hidden-info isolation & disconnect/reconnect grace recovery", () => {
       name: "Takeover Room",
       presetId: "murlan",
       visibility: "public",
-      houseRuleOverrides: { rounds: 1 }
+      houseRuleOverrides: { matchEndMode: "fixed_rounds", rounds: 1 }
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;

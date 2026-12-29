@@ -62,15 +62,34 @@ describe("Server-authoritative visibility filtering", () => {
     );
   });
 
-  it("hides card details of exchanges the viewer does not participate in", () => {
+  it("hides card details of private exchanges and reveals them publicly when publicReveal=true, and never leaks pendingCutDeck", () => {
     const { state } = createMatch(MURLAN_PRESET, PLAYERS, {
       matchId: "vis-ex",
       seed: "vis-3"
     });
 
+    // pendingCutDeck must NEVER leak during deck_cut
+    expect(state.phase).toBe("deck_cut");
+    expect(state.pendingCutDeck?.length).toBe(54);
+    const cutView = filterStateForPlayer(state, "p1");
+    expect("pendingCutDeck" in cutView).toBe(false);
+    expect(JSON.stringify(cutView)).not.toContain(
+      state.pendingCutDeck![0]!.instanceId
+    );
+
     const exchangeState = structuredClone(state);
     exchangeState.phase = "card_exchange";
-    const secretCard = exchangeState.players[1]!.hand[0]!;
+    const secretCard = {
+      instanceId: "secret_ex_card#1",
+      templateId: "2_spades",
+      name: "2 of Spades",
+      rank: "2",
+      rankValue: 15,
+      suit: "spades",
+      color: "black",
+      effects: [],
+      tags: ["standard"]
+    };
     exchangeState.pendingExchanges = [
       {
         id: "ex-1",
@@ -83,13 +102,22 @@ describe("Server-authoritative visibility filtering", () => {
       }
     ];
 
-    const p1View = filterStateForPlayer(exchangeState, "p1");
-    expect(p1View.pendingExchanges[0]!.transferredToHigh).toBeNull();
-    expect(JSON.stringify(p1View.pendingExchanges)).not.toContain(
+    // Murlan enables publicReveal=true so everyone sees the traded card
+    const publicView = filterStateForPlayer(exchangeState, "p1");
+    expect(publicView.pendingExchanges[0]!.transferredToHigh?.[0]?.instanceId).toBe(
       secretCard.instanceId
     );
 
-    const p2View = filterStateForPlayer(exchangeState, "p2");
+    // When publicReveal=false, non-participants must NOT see the traded card
+    const privateState = structuredClone(exchangeState);
+    privateState.definition.roundRules.betweenRoundsExchange.publicReveal = false;
+    const privateView = filterStateForPlayer(privateState, "p1");
+    expect(privateView.pendingExchanges[0]!.transferredToHigh).toBeNull();
+    expect(JSON.stringify(privateView.pendingExchanges)).not.toContain(
+      secretCard.instanceId
+    );
+
+    const p2View = filterStateForPlayer(privateState, "p2");
     expect(p2View.pendingExchanges[0]!.transferredToHigh?.[0]?.instanceId).toBe(
       secretCard.instanceId
     );

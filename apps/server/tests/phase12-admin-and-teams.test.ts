@@ -472,7 +472,11 @@ describe("Phase 12 — Admin governance, account hygiene, persistent secret & te
     });
     expect(created.ok).toBe(true);
     const hrRes = await emitAck<{ ok: true }>(sHost, "lobby:update_house_rules", {
-      overrides: { rounds: 1, cardExchangeEnabled: false }
+      overrides: {
+        matchEndMode: "fixed_rounds",
+        rounds: 1,
+        cardExchangeEnabled: false
+      }
     });
     expect(hrRes.ok).toBe(true);
     const en = await emitAck<{ ok: true }>(sHost, "lobby:set_teams_enabled", {
@@ -501,7 +505,46 @@ describe("Phase 12 — Admin governance, account hygiene, persistent secret & te
 
     let finished = false;
     const handleState = (view: import("@talo/engine").PlayerViewState) => {
-      if (finished || view.phase !== "playing" || view.currentTurnPlayerId !== host.playerId) {
+      if (finished) return;
+      if (
+        view.phase === "deck_cut" &&
+        view.deckCut?.cutterPlayerId === host.playerId
+      ) {
+        sHost.emit(
+          "match:intent",
+          {
+            intent: {
+              type: "cut_deck",
+              cutIndex: Math.max(1, Math.floor((view.deckCut.deckSize ?? 54) / 2))
+            }
+          },
+          () => {}
+        );
+        return;
+      }
+      if (
+        view.phase === "hand_arrange" &&
+        !(view.handArrange?.readyPlayerIds.includes(host.playerId) ?? true)
+      ) {
+        sHost.emit(
+          "match:intent",
+          { intent: { type: "ready_hand" } },
+          () => {}
+        );
+        return;
+      }
+      if (
+        view.phase === "round_summary" &&
+        !(view.roundSummary?.readyPlayerIds.includes(host.playerId) ?? true)
+      ) {
+        sHost.emit(
+          "match:intent",
+          { intent: { type: "continue_round" } },
+          () => {}
+        );
+        return;
+      }
+      if (view.phase !== "playing" || view.currentTurnPlayerId !== host.playerId) {
         return;
       }
       const syntheticState: import("@talo/engine").MatchState = {

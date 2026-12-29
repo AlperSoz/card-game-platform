@@ -1,9 +1,13 @@
 import type { GameDefinition, PlayerViewState } from "@talo/engine";
 import type { TableReaction, TurnDeadline } from "@talo/protocol";
 import { Ban, Layers, Send } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { isDrawPileActive } from "../../lib/hand-utils.js";
 import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
 import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
+
+const SLAM_HOLD_START_MS = 250;
+const SLAM_MAX_HOLD_MS = 850;
 
 interface ActionBarProps {
   state: PlayerViewState;
@@ -14,7 +18,7 @@ interface ActionBarProps {
   selectionPreview?: { label: string; valid: boolean } | null | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   viewerReaction?: TableReaction | null | undefined;
-  onPlay: () => void;
+  onPlay: (slamIntensity?: number) => void;
   onPass: () => void;
   onDraw: () => void;
 }
@@ -78,6 +82,82 @@ export function ActionBar({
     turnDeadline && turnDeadline.playerId === state.viewerPlayerId
       ? turnDeadline
       : null;
+
+  // Hold-to-Slam charge state
+  const [slamCharge, setSlamCharge] = useState(0);
+  const [isChargingSlam, setIsChargingSlam] = useState(false);
+  const holdStartRef = useRef<number | null>(null);
+  const chargeRafRef = useRef<number | null>(null);
+  const chargeValueRef = useRef(0);
+  const suppressClickRef = useRef(false);
+  const canPlay = isViewerTurn && selectedCount > 0 && !isSubmitting;
+
+  const stopCharge = useCallback(() => {
+    if (chargeRafRef.current !== null) {
+      window.cancelAnimationFrame(chargeRafRef.current);
+      chargeRafRef.current = null;
+    }
+    holdStartRef.current = null;
+    chargeValueRef.current = 0;
+    setIsChargingSlam(false);
+    setSlamCharge(0);
+  }, []);
+
+  useEffect(() => {
+    if (!canPlay) stopCharge();
+  }, [canPlay, stopCharge]);
+
+  useEffect(() => () => stopCharge(), [stopCharge]);
+
+  const handlePlayPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!canPlay) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    stopCharge();
+    holdStartRef.current = performance.now();
+
+    const tick = (now: number) => {
+      if (holdStartRef.current === null) return;
+      const elapsed = now - holdStartRef.current;
+      if (elapsed >= SLAM_HOLD_START_MS) {
+        const nextCharge = Math.min(
+          1,
+          (elapsed - SLAM_HOLD_START_MS) /
+            (SLAM_MAX_HOLD_MS - SLAM_HOLD_START_MS)
+        );
+        chargeValueRef.current = nextCharge;
+        setIsChargingSlam(true);
+        setSlamCharge(nextCharge);
+      }
+      chargeRafRef.current = window.requestAnimationFrame(tick);
+    };
+    chargeRafRef.current = window.requestAnimationFrame(tick);
+  };
+
+  const handlePlayPointerUp = () => {
+    if (holdStartRef.current === null) return;
+    const elapsed = performance.now() - holdStartRef.current;
+    const finalCharge =
+      elapsed >= SLAM_HOLD_START_MS
+        ? Math.max(0.25, chargeValueRef.current)
+        : 0;
+    stopCharge();
+    suppressClickRef.current = true;
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 0);
+    onPlay(finalCharge);
+  };
+
+  const tremblePx = isChargingSlam ? slamCharge * 2.2 : 0;
+  const playTrembleStyle = isChargingSlam
+    ? {
+        transform: `translate(${Math.sin(slamCharge * 58) * tremblePx}px, ${Math.cos(slamCharge * 47) * tremblePx * 0.6}px) scale(${1 + slamCharge * 0.06})`,
+        boxShadow:
+          slamCharge > 0.72
+            ? `0 0 ${16 + slamCharge * 18}px rgba(214,69,80,0.75)`
+            : `0 0 ${10 + slamCharge * 14}px rgba(229,184,105,0.65)`
+      }
+    : undefined;
 
   return (
     <div
@@ -182,20 +262,48 @@ export function ActionBar({
 
         <button
           type="button"
-          disabled={!isViewerTurn || selectedCount === 0 || isSubmitting}
-          onClick={onPlay}
-          className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-65"
+          data-testid="action-play-btn"
+          disabled={!canPlay}
+          style={playTrembleStyle}
+          onPointerDown={handlePlayPointerDown}
+          onPointerUp={handlePlayPointerUp}
+          onPointerLeave={stopCharge}
+          onPointerCancel={stopCharge}
+          onClick={() => {
+            if (suppressClickRef.current) return;
+            onPlay(0);
+          }}
+          title="Click to play · Hold to Slam!"
+          className={`relative inline-flex items-center gap-2 overflow-hidden rounded-xl px-5 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-65 ${
+            isChargingSlam && slamCharge > 0.72
+              ? "bg-[var(--suit-crimson)] text-white"
+              : "bg-[var(--accent-primary)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
+          }`}
         >
-          <Send className="h-3.5 w-3.5" />
-          <span>
-            Play{selectedCount > 0 ? ` (${selectedCount})` : ""}
+          {isChargingSlam && (
+            <span
+              data-testid="slam-charge-bar"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-[#E5B869]/45 via-[#F59E0B]/55 to-[#EF4444]/65"
+              style={{ width: `${Math.round(slamCharge * 100)}%` }}
+            />
+          )}
+          <Send className="relative z-10 h-3.5 w-3.5" />
+          <span className="relative z-10">
+            {isChargingSlam
+              ? slamCharge >= 0.99
+                ? "SLAM!"
+                : `Slam ${Math.round(slamCharge * 100)}%`
+              : `Play${selectedCount > 0 ? ` (${selectedCount})` : ""}`}
           </span>
-          <kbd
-            aria-hidden="true"
-            className="hidden rounded border border-black/35 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-90 sm:inline-flex"
-          >
-            ↵
-          </kbd>
+          {!isChargingSlam && (
+            <kbd
+              aria-hidden="true"
+              className="relative z-10 hidden rounded border border-black/35 bg-black/20 px-1 py-0.5 font-mono text-[9px] font-bold leading-none opacity-90 sm:inline-flex"
+            >
+              ↵
+            </kbd>
+          )}
         </button>
       </div>
     </div>

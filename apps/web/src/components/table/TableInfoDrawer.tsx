@@ -332,6 +332,20 @@ export function TableInfoDrawer({
                           )
                         )
                       );
+                      const hasFlankedTriple = definition.playRules.combos.some(
+                        (c) => c.kind === "flanked_triple"
+                      );
+                      const hasStepByOne = definition.playRules.combos.some(
+                        (c) => c.overrideComparison === "step_by_one"
+                      );
+                      const exchangeRule = definition.roundRules.betweenRoundsExchange;
+                      const exchangeMaxReturn = exchangeRule.enabled
+                        ? exchangeRule.tiers.find((t) => t.highGivesMaxRankValue != null)
+                            ?.highGivesMaxRankValue
+                        : undefined;
+                      const hasExemption = Boolean(
+                        exchangeRule.enabled && exchangeRule.exemption?.enabled
+                      );
                       return (
                         <div className="space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/45 p-3.5">
                           <p className="text-[var(--text-primary)]">
@@ -347,6 +361,42 @@ export function TableInfoDrawer({
                               </span>
                               .
                             </li>
+                            {hasFlankedTriple && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  Triple Bridge (Flanked Triple):
+                                </strong>{" "}
+                                5-card formation like <span className="font-mono text-[var(--text-primary)]">4-5-5-5-6</span> (no Jokers; lowest <span className="font-mono">A-2-2-2-3</span>, highest <span className="font-mono">Q-K-K-K-A</span>).
+                              </li>
+                            )}
+                            {hasStepByOne && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  Step-by-1 Progression:
+                                </strong>{" "}
+                                Straights &amp; Triple Bridges can only be beaten by the exact next higher consecutive rank (e.g. <span className="font-mono">3-4-5-6-7</span> → <span className="font-mono">4-5-6-7-8</span>), unless beaten by a Bomb.
+                              </li>
+                            )}
+                            {exchangeMaxReturn !== undefined && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  King / Beggar Exchange:
+                                </strong>{" "}
+                                Beggar gives highest card (RJ &gt; BJ &gt; 2 &gt; A…); King may only return a card ranked{" "}
+                                <span className="font-mono text-[var(--text-primary)]">
+                                  3–{exchangeMaxReturn}
+                                </span>{" "}
+                                (lowest card fallback if holding none).
+                              </li>
+                            )}
+                            {hasExemption && (
+                              <li>
+                                <strong className="text-[var(--accent-hover)]">
+                                  {exchangeRule.exemption!.label}:
+                                </strong>{" "}
+                                If the Beggar is dealt both Red &amp; Black Jokers, the exchange is cancelled and the King leads instead.
+                              </li>
+                            )}
                             {hasBombs && (
                               <li>
                                 <strong className="text-[var(--accent-hover)]">

@@ -149,6 +149,7 @@ export interface ScaledFeltAnchors {
   pokerHud: FeltAnchor;
   pokerCommunitySlots: readonly FeltAnchor[];
   trickCenter: FeltAnchor;
+  trickHud: FeltAnchor;
   drawPile: FeltAnchor;
 }
 
@@ -184,6 +185,7 @@ export function getScaledFeltAnchors(
       { x: 0.63, z: Number((0.02 * sz).toFixed(3)) }
     ],
     trickCenter: pt(0, -0.18),
+    trickHud: pt(0, -0.66),
     drawPile: pt(-0.82, -0.14)
   };
 }

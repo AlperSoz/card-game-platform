@@ -18,6 +18,8 @@ function makeExchangeState(
     roundNumber: 2,
     totalRounds: 3,
     sessionEndMode: "fixed_rounds",
+    targetPoints: 21,
+    publicExchangeReveal: true,
     scoringMode: "placement_points",
     turnNumber: 0,
     roundTurnNumber: 0,
@@ -110,6 +112,11 @@ function makeExchangeState(
         returnedToLow: []
       }
     ],
+    deckCut: null,
+    handArrange: null,
+    roundSummary: null,
+    lastExchangeReveals: [],
+    exchangeExemptions: [],
     startedAt: "2026-01-01T00:00:00.000Z",
     finishedAt: null
   };

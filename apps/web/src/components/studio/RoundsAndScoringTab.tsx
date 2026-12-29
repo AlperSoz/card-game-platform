@@ -133,6 +133,7 @@ export function RoundsAndScoringTab({
                   ...prev.roundRules,
                   sessionEndMode: e.target.value as
                     | "fixed_rounds"
+                    | "target_points"
                     | "unlimited"
                     | "elimination"
                 }
@@ -143,6 +144,9 @@ export function RoundsAndScoringTab({
             <option value="fixed_rounds">
               Fixed Number of Rounds / Hands
             </option>
+            <option value="target_points">
+              Target Points (First to Score)
+            </option>
             <option value="unlimited">
               Unlimited Session (Cash / Free Play)
             </option>
@@ -151,6 +155,37 @@ export function RoundsAndScoringTab({
             </option>
           </select>
         </div>
+
+        {roundRules.sessionEndMode === "target_points" && (
+          <div>
+            <label
+              htmlFor="builder-target-points"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+            >
+              Target Points Goal
+            </label>
+            <input
+              id="builder-target-points"
+              type="number"
+              min={1}
+              max={500}
+              value={roundRules.targetPoints ?? 21}
+              onChange={(e) =>
+                onChange((prev) => ({
+                  ...prev,
+                  roundRules: {
+                    ...prev.roundRules,
+                    targetPoints: Math.min(
+                      500,
+                      Math.max(1, Math.trunc(Number(e.target.value)) || 21)
+                    )
+                  }
+                }))
+              }
+              className="w-28 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 font-mono text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+            />
+          </div>
+        )}
 
         <div>
           <label
@@ -254,6 +289,101 @@ export function RoundsAndScoringTab({
             }
             className="mt-1 h-4 w-4 accent-[var(--accent-primary)]"
           />
+        </div>
+
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+          <div>
+            <span className="font-semibold text-[var(--text-primary)]">
+              Public Exchange Reveal
+            </span>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Show traded King/Beggar cards to all players at the table
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(roundRules.betweenRoundsExchange.publicReveal)}
+            onChange={(e) =>
+              onChange((prev) => ({
+                ...prev,
+                roundRules: {
+                  ...prev.roundRules,
+                  betweenRoundsExchange: {
+                    ...prev.roundRules.betweenRoundsExchange,
+                    publicReveal: e.target.checked
+                  }
+                }
+              }))
+            }
+            className="h-4 w-4 accent-[var(--accent-primary)]"
+          />
+        </label>
+
+        {/* Tabletop Pacing Toggles */}
+        <div className="grid gap-2.5 border-t border-[var(--border-subtle)] pt-4 sm:grid-cols-3">
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+            <span className="font-semibold text-[var(--text-primary)]">Deck Cut</span>
+            <input
+              type="checkbox"
+              aria-label="Enable pre-round deck cut"
+              checked={Boolean(draft.deal.deckCut?.enabled)}
+              onChange={(e) =>
+                onChange((prev) => ({
+                  ...prev,
+                  deal: {
+                    ...prev.deal,
+                    deckCut: {
+                      enabled: e.target.checked,
+                      cutter: prev.deal.deckCut?.cutter ?? "previous_loser_or_rotate"
+                    }
+                  }
+                }))
+              }
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+            <span className="font-semibold text-[var(--text-primary)]">Hand Arrange</span>
+            <input
+              type="checkbox"
+              aria-label="Enable pre-round hand arrange"
+              checked={Boolean(roundRules.handArrange?.enabled)}
+              onChange={(e) =>
+                onChange((prev) => ({
+                  ...prev,
+                  roundRules: {
+                    ...prev.roundRules,
+                    handArrange: {
+                      enabled: e.target.checked,
+                      durationSeconds: prev.roundRules.handArrange?.durationSeconds ?? 7
+                    }
+                  }
+                }))
+              }
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 text-xs">
+            <span className="font-semibold text-[var(--text-primary)]">Round Summary</span>
+            <input
+              type="checkbox"
+              aria-label="Enable round summary tally"
+              checked={Boolean(roundRules.roundSummary?.enabled)}
+              onChange={(e) =>
+                onChange((prev) => ({
+                  ...prev,
+                  roundRules: {
+                    ...prev.roundRules,
+                    roundSummary: {
+                      enabled: e.target.checked,
+                      durationSeconds: prev.roundRules.roundSummary?.durationSeconds ?? 3.5
+                    }
+                  }
+                }))
+              }
+              className="h-4 w-4 accent-[var(--accent-primary)]"
+            />
+          </label>
         </div>
 
         <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-4">
@@ -381,6 +511,32 @@ export function RoundsAndScoringTab({
                         }))
                       }
                       className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)]/60 pt-2">
+                  <label className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span>Winner Return Max Rank (blank = any):</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      placeholder="Any"
+                      value={tier.highGivesMaxRankValue ?? ""}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        updateTier(idx, (t) => {
+                          if (!raw) {
+                            const { highGivesMaxRankValue: _rm, ...rest } = t;
+                            return rest;
+                          }
+                          return {
+                            ...t,
+                            highGivesMaxRankValue: Math.trunc(Number(raw)) || 10
+                          };
+                        });
+                      }}
+                      className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-xs text-[var(--text-primary)]"
                     />
                   </label>
                 </div>
@@ -590,6 +746,9 @@ export function RoundsAndScoringTab({
                 }
                 className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs text-[var(--text-primary)]"
               >
+                <option value="placement_order">
+                  Exact Placement Order (1st ↔ Last)
+                </option>
                 <option value="losing_team_to_winning_team">
                   Losing Team → Winning Team
                 </option>

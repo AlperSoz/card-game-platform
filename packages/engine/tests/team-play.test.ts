@@ -10,6 +10,7 @@ import {
   MURLAN_PRESET,
   validateIntent
 } from "../src/index.js";
+import { advanceMurlanPreRound } from "./helpers/murlan-helpers.js";
 
 describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
   it("interleaves 2v2 and 3v3 seats so teammates sit opposite each other", () => {
@@ -115,7 +116,7 @@ describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
   });
 
   it("transfers trick lead to finished player's active partner when all others pass", () => {
-    const { state } = createMatch(
+    const { state: rawState } = createMatch(
       MURLAN_PRESET,
       [
         { playerId: "a1", displayName: "A1" },
@@ -134,6 +135,7 @@ describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
         }
       }
     );
+    const state = advanceMurlanPreRound(rawState);
 
     // Arrange: a1 (seat 0) just finished on their last card, b1 (seat 1) already passed, b2 (seat 3) to act
     state.players[0]!.finishedPlacement = 1;
@@ -166,7 +168,7 @@ describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
   });
 
   it("makes standard bots pass when their partner is winning the trick (unless going out)", () => {
-    const { state } = createMatch(
+    const { state: rawState } = createMatch(
       MURLAN_PRESET,
       [
         { playerId: "a1", displayName: "A1" },
@@ -185,6 +187,7 @@ describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
         }
       }
     );
+    const state = advanceMurlanPreRound(rawState);
 
     // Ensure a2 has strong cards that could beat partner a1's low single, but > 1 card so cannot go out
     state.currentTurnIndex = 2; // a2
@@ -234,6 +237,7 @@ describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
 
   it("plays a complete 2v2 Murlan match with teamPlacements, combined scoring, and sweep bonus", () => {
     const { definition, applied } = applyHouseRules(MURLAN_PRESET, {
+      matchEndMode: "fixed_rounds",
       rounds: 3,
       cardExchangeEnabled: true
     });
@@ -259,9 +263,21 @@ describe("Phase 12 — Declarative Team Play (@talo/engine)", () => {
     );
 
     let finishedResult = null;
-    for (let step = 0; step < 2500 && !finishedResult; step++) {
+    for (let step = 0; step < 3000 && !finishedResult; step++) {
       let actorId: string | null = null;
-      if (state.phase === "playing") {
+      if (state.phase === "deck_cut" && state.deckCut) {
+        actorId = state.deckCut.cutterPlayerId;
+      } else if (state.phase === "hand_arrange" && state.handArrange) {
+        actorId =
+          state.players.find(
+            (p) => !state.handArrange!.readyPlayerIds.includes(p.playerId)
+          )?.playerId ?? null;
+      } else if (state.phase === "round_summary" && state.roundSummary) {
+        actorId =
+          state.players.find(
+            (p) => !state.roundSummary!.readyPlayerIds.includes(p.playerId)
+          )?.playerId ?? null;
+      } else if (state.phase === "playing") {
         actorId = state.players[state.currentTurnIndex]!.playerId;
       } else if (state.phase === "card_exchange") {
         const ex = state.pendingExchanges.find((e) => e.step !== "done");

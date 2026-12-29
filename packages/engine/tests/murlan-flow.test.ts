@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyHouseRules,
   applyIntent,
   createMatch,
   evaluateCombo,
@@ -10,6 +11,11 @@ import {
   type MatchState,
   type PlayerInput
 } from "../src/index.js";
+import {
+  advanceMurlanHandArrange,
+  advanceMurlanPreRound,
+  advanceMurlanRoundSummary
+} from "./helpers/murlan-helpers.js";
 
 const PLAYERS: PlayerInput[] = [
   { playerId: "p1", displayName: "Alper" },
@@ -72,11 +78,15 @@ function chooseLowestLegalMove(state: MatchState) {
 
 describe("Murlan full multi-round gameplay flow", () => {
   it("deals 54 cards evenly, enforces 3♠ opening lead, locked-out pass, and trick clear handoff", () => {
-    const { state } = createMatch(MURLAN_PRESET, PLAYERS, {
+    const { definition } = applyHouseRules(MURLAN_PRESET, {
+      lockoutOnPass: true
+    });
+    const { state: rawState } = createMatch(definition, PLAYERS, {
       matchId: "m-flow-1",
       seed: "murlan-seed-42",
       startedAt: "2026-12-18T00:00:00.000Z"
     });
+    const state = advanceMurlanPreRound(rawState);
 
     const handCounts = state.players.map((p) => p.hand.length);
     expect(handCounts.reduce((a, b) => a + b, 0)).toBe(54);
@@ -131,10 +141,11 @@ describe("Murlan full multi-round gameplay flow", () => {
   });
 
   it("advances lead clockwise when trick winner empties hand and all others pass", () => {
-    const { state } = createMatch(MURLAN_PRESET, PLAYERS, {
+    const { state: rawState } = createMatch(MURLAN_PRESET, PLAYERS, {
       matchId: "m-empty-handoff",
       seed: 101
     });
+    const state = advanceMurlanPreRound(rawState);
 
     // Customize hands cleanly for deterministic edge-case test
     const custom = structuredClone(state);
@@ -216,7 +227,12 @@ describe("Murlan full multi-round gameplay flow", () => {
   });
 
   it("plays a full 3-round Murlan match with King/Beggar card exchange and emits valid MatchResult", () => {
-    let { state } = createMatch(MURLAN_PRESET, PLAYERS, {
+    const { definition } = applyHouseRules(MURLAN_PRESET, {
+      matchEndMode: "fixed_rounds",
+      rounds: 3,
+      doubleJokerImmunity: false
+    });
+    let { state } = createMatch(definition, PLAYERS, {
       matchId: "m-full-3r",
       seed: "deterministic-3-rounds",
       startedAt: "2026-12-18T00:00:00.000Z"
@@ -226,8 +242,21 @@ describe("Murlan full multi-round gameplay flow", () => {
     let safety = 0;
     let finalResult = undefined;
 
-    while (state.phase !== "finished" && safety < 2000) {
+    while (state.phase !== "finished" && safety < 2500) {
       safety++;
+
+      if (state.phase === "deck_cut") {
+        state = advanceMurlanPreRound(state);
+        continue;
+      }
+      if (state.phase === "hand_arrange") {
+        state = advanceMurlanHandArrange(state);
+        continue;
+      }
+      if (state.phase === "round_summary") {
+        state = advanceMurlanRoundSummary(state);
+        continue;
+      }
 
       if (state.phase === "card_exchange") {
         exchangeCount++;
@@ -275,7 +304,9 @@ describe("Murlan full multi-round gameplay flow", () => {
           if (!okReturn.ok) throw new Error(okReturn.message);
           state = okReturn.state;
 
-          // After final exchange completes, previous round's loser leads Round N
+          // After final exchange completes, enter hand_arrange then previous round's loser leads
+          expect(state.phase).toBe("hand_arrange");
+          state = advanceMurlanHandArrange(state);
           const expectedLoser =
             state.previousRoundFinishedOrder[
               state.previousRoundFinishedOrder.length - 1

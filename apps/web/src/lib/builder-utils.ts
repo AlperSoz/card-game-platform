@@ -46,6 +46,13 @@ export interface HouseRuleSetPathSuggestion {
 export const HOUSE_RULE_SET_PATH_SUGGESTIONS: readonly HouseRuleSetPathSuggestion[] =
   [
     { path: "roundRules.totalRounds", label: "Total Rounds" },
+    { path: "roundRules.sessionEndMode", label: "Session End Mode" },
+    { path: "roundRules.targetPoints", label: "Target Points" },
+    { path: "deal.deckCut.enabled", label: "Deck Cut Enabled" },
+    {
+      path: "roundRules.betweenRoundsExchange.exemption.enabled",
+      label: "Exchange Exemption Enabled"
+    },
     { path: "deck.decksCount", label: "Deck Count" },
     {
       path: "roundRules.betweenRoundsExchange.enabled",

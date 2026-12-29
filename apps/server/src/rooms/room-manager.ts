@@ -231,6 +231,7 @@ export interface RoomManagerOptions {
   botTurnDelayMs?: number | undefined;
   turnTimerScaleMs?: number | undefined;
   pokerAutoNextHandMs?: number | undefined;
+  pacingScaleMs?: number | undefined;
   allowClientSeed?: boolean | undefined;
   maxRooms?: number | undefined;
   maxSpectatorsPerRoom?: number | undefined;
@@ -299,6 +300,8 @@ interface InternalRoom {
   turnTimerSeconds: TurnTimerSeconds;
   activeTurnDeadline: TurnDeadline | null;
   humanTurnTimer: ReturnType<typeof setTimeout> | null;
+  phaseAutoTimer: ReturnType<typeof setTimeout> | null;
+  trickHoldUntilMs: number;
   pokerAutoAdvanceTimer: ReturnType<typeof setTimeout> | null;
   chatMessages: ChatMessage[];
   chatRateTimestamps: Map<string, number[]>;
@@ -341,6 +344,7 @@ export class RoomManager {
   private readonly botTurnDelayMs: number;
   private readonly turnTimerScaleMs: number;
   private readonly pokerAutoNextHandMs: number;
+  private readonly pacingScaleMs: number;
   private readonly allowClientSeed: boolean;
   private readonly maxRooms: number;
   private readonly maxSpectatorsPerRoom: number;
@@ -354,6 +358,8 @@ export class RoomManager {
     this.botTurnDelayMs = options.botTurnDelayMs ?? 1350;
     this.turnTimerScaleMs = options.turnTimerScaleMs ?? 1000;
     this.pokerAutoNextHandMs = options.pokerAutoNextHandMs ?? 3200;
+    this.pacingScaleMs =
+      options.pacingScaleMs ?? (this.botTurnDelayMs < 100 ? 0 : 1000);
     this.allowClientSeed = options.allowClientSeed ?? false;
     this.maxRooms = options.maxRooms ?? 500;
     this.maxSpectatorsPerRoom = options.maxSpectatorsPerRoom ?? 30;
@@ -639,6 +645,8 @@ export class RoomManager {
       turnTimerSeconds: resolvedTurnTimer,
       activeTurnDeadline: null,
       humanTurnTimer: null,
+      phaseAutoTimer: null,
+      trickHoldUntilMs: 0,
       pokerAutoAdvanceTimer: null,
       chatMessages: [],
       chatRateTimestamps: new Map(),
@@ -1900,6 +1908,7 @@ export class RoomManager {
       this.callbacks.onPublicLobbiesChanged?.();
     }
     this.scheduleNextBotAction(room);
+    this.schedulePhaseAutoTimer(room);
     this.scheduleHumanTurnTimer(room);
     return { ok: true, matchId };
   }
@@ -1975,6 +1984,9 @@ export class RoomManager {
     }
 
     room.consecutiveBotActions = 0;
+    if (room.trickHoldUntilMs > 0) {
+      room.trickHoldUntilMs = 0;
+    }
     const engineIntent = toEngineIntent(playerId, clientIntent);
     return this.applyMatchIntent(room, engineIntent);
   }
@@ -2018,8 +2030,10 @@ export class RoomManager {
 
     if (applied.matchResult) {
       this.clearBotTimer(room);
+      this.clearPhaseAutoTimer(room);
       this.clearHumanTurnTimer(room, true);
       this.clearPokerAutoAdvanceTimer(room);
+      room.trickHoldUntilMs = 0;
       this.storage.saveMatchResult(room.roomId, applied.matchResult);
       this.options.onMatchResultSaved?.(applied.matchResult);
       const finalStates = perPlayerStates;
@@ -2120,12 +2134,23 @@ export class RoomManager {
       this.clearPokerAutoAdvanceTimer(room);
     }
 
+    if (
+      this.pacingScaleMs > 0 &&
+      applied.state.phase === "playing" &&
+      applied.events.some((ev) => ev.type === "trick_cleared")
+    ) {
+      room.trickHoldUntilMs = Date.now() + Math.round(1.5 * this.pacingScaleMs);
+    } else if (applied.state.phase !== "playing") {
+      room.trickHoldUntilMs = 0;
+    }
+
     this.scheduleNextBotAction(room);
     const keepSameActor =
       applied.state.phase === "buy_in" ||
       applied.state.phase === "betting" ||
       applied.state.phase === "hand_settlement" ||
       applied.state.phase === "card_exchange";
+    this.schedulePhaseAutoTimer(room);
     this.scheduleHumanTurnTimer(room, keepSameActor);
     return { ok: true, events: applied.events };
   }
@@ -2291,6 +2316,7 @@ export class RoomManager {
   dispose(): void {
     for (const room of this.rooms.values()) {
       this.clearBotTimer(room);
+      this.clearPhaseAutoTimer(room);
       this.clearHumanTurnTimer(room, false);
       this.clearPokerAutoAdvanceTimer(room);
       for (const player of room.players) {
@@ -2368,6 +2394,151 @@ export class RoomManager {
     if (room.botTurnTimer !== null) {
       clearTimeout(room.botTurnTimer);
       room.botTurnTimer = null;
+    }
+  }
+
+  private clearPhaseAutoTimer(room: InternalRoom): void {
+    if (room.phaseAutoTimer !== null) {
+      clearTimeout(room.phaseAutoTimer);
+      room.phaseAutoTimer = null;
+    }
+  }
+
+  private schedulePhaseAutoTimer(room: InternalRoom): void {
+    this.clearPhaseAutoTimer(room);
+    const state = room.matchState;
+    if (
+      !state ||
+      room.status !== "in_match" ||
+      !room.activeMatchId ||
+      this.pacingScaleMs <= 0
+    ) {
+      return;
+    }
+    const matchId = room.activeMatchId;
+
+    if (state.phase === "deck_cut" && state.deckCut) {
+      const cutter = room.players.find(
+        (p) => p.playerId === state.deckCut!.cutterPlayerId
+      );
+      if (!cutter || cutter.isBot || cutter.isBotTakeover) {
+        return;
+      }
+      const durationSeconds = 12;
+      const delayMs = Math.max(50, Math.round(durationSeconds * this.pacingScaleMs));
+      const nowMs = Date.now();
+      const deadline: TurnDeadline = {
+        playerId: cutter.playerId,
+        startedAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + delayMs).toISOString(),
+        durationSeconds
+      };
+      room.activeTurnDeadline = deadline;
+      this.callbacks.onTurnTimerUpdated?.(room.roomId, matchId, deadline);
+      const expectedRound = state.roundNumber;
+      room.phaseAutoTimer = setTimeout(() => {
+        const current = this.rooms.get(room.roomId);
+        if (
+          !current ||
+          current.status !== "in_match" ||
+          current.activeMatchId !== matchId ||
+          current.matchState?.phase !== "deck_cut" ||
+          current.matchState.roundNumber !== expectedRound ||
+          !current.matchState.deckCut
+        ) {
+          return;
+        }
+        current.phaseAutoTimer = null;
+        const midCut = Math.max(
+          1,
+          Math.floor(current.matchState.deckCut.deckSize / 2)
+        );
+        this.applyMatchIntent(current, {
+          type: "cut_deck",
+          playerId: current.matchState.deckCut.cutterPlayerId,
+          cutIndex: midCut
+        });
+      }, delayMs);
+      return;
+    }
+
+    if (state.phase === "hand_arrange" && state.handArrange) {
+      const durationSeconds = state.handArrange.durationSeconds;
+      const delayMs = Math.max(50, Math.round(durationSeconds * this.pacingScaleMs));
+      const nowMs = Date.now();
+      const deadline: TurnDeadline = {
+        playerId: "__phase_arrange__",
+        startedAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + delayMs).toISOString(),
+        durationSeconds
+      };
+      room.activeTurnDeadline = deadline;
+      this.callbacks.onTurnTimerUpdated?.(room.roomId, matchId, deadline);
+      const expectedRound = state.roundNumber;
+      room.phaseAutoTimer = setTimeout(() => {
+        const current = this.rooms.get(room.roomId);
+        if (
+          !current ||
+          current.status !== "in_match" ||
+          current.activeMatchId !== matchId ||
+          current.matchState?.phase !== "hand_arrange" ||
+          current.matchState.roundNumber !== expectedRound
+        ) {
+          return;
+        }
+        current.phaseAutoTimer = null;
+        const pendingIds = current.matchState.players
+          .map((p) => p.playerId)
+          .filter(
+            (id) => !current.matchState?.handArrange?.readyPlayerIds.includes(id)
+          );
+        for (const pid of pendingIds) {
+          if (current.matchState?.phase !== "hand_arrange") break;
+          this.applyMatchIntent(current, { type: "ready_hand", playerId: pid });
+        }
+      }, delayMs);
+      return;
+    }
+
+    if (state.phase === "round_summary" && state.roundSummary) {
+      // Include ~1.0s last-play breathing beat before the animated tally finishes
+      const totalSeconds = state.roundSummary.durationSeconds + 1.0;
+      const delayMs = Math.max(50, Math.round(totalSeconds * this.pacingScaleMs));
+      const nowMs = Date.now();
+      const deadline: TurnDeadline = {
+        playerId: "__phase_summary__",
+        startedAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + delayMs).toISOString(),
+        durationSeconds: Math.ceil(totalSeconds)
+      };
+      room.activeTurnDeadline = deadline;
+      this.callbacks.onTurnTimerUpdated?.(room.roomId, matchId, deadline);
+      const expectedRound = state.roundNumber;
+      room.phaseAutoTimer = setTimeout(() => {
+        const current = this.rooms.get(room.roomId);
+        if (
+          !current ||
+          current.status !== "in_match" ||
+          current.activeMatchId !== matchId ||
+          current.matchState?.phase !== "round_summary" ||
+          current.matchState.roundNumber !== expectedRound
+        ) {
+          return;
+        }
+        current.phaseAutoTimer = null;
+        const pendingIds = current.matchState.players
+          .map((p) => p.playerId)
+          .filter(
+            (id) => !current.matchState?.roundSummary?.readyPlayerIds.includes(id)
+          );
+        for (const pid of pendingIds) {
+          if (current.matchState?.phase !== "round_summary") break;
+          this.applyMatchIntent(current, {
+            type: "continue_round",
+            playerId: pid
+          });
+        }
+      }, delayMs);
     }
   }
 
@@ -2497,6 +2668,31 @@ export class RoomManager {
       return internal && !internal.isBot && !internal.isBotTakeover ? internal : null;
     }
 
+    if (state.phase === "deck_cut" && state.deckCut) {
+      const cutter = room.players.find(
+        (p) => p.playerId === state.deckCut!.cutterPlayerId
+      );
+      return cutter && !cutter.isBot && !cutter.isBotTakeover ? cutter : null;
+    }
+
+    if (state.phase === "hand_arrange" && state.handArrange) {
+      for (const player of state.players) {
+        if (state.handArrange.readyPlayerIds.includes(player.playerId)) continue;
+        const internal = room.players.find((p) => p.playerId === player.playerId);
+        if (internal && !internal.isBot && !internal.isBotTakeover) return internal;
+      }
+      return null;
+    }
+
+    if (state.phase === "round_summary" && state.roundSummary) {
+      for (const player of state.players) {
+        if (state.roundSummary.readyPlayerIds.includes(player.playerId)) continue;
+        const internal = room.players.find((p) => p.playerId === player.playerId);
+        if (internal && !internal.isBot && !internal.isBotTakeover) return internal;
+      }
+      return null;
+    }
+
     if (state.phase === "card_exchange") {
       for (const ex of state.pendingExchanges) {
         if (ex.step === "low_gives_highest") {
@@ -2522,7 +2718,21 @@ export class RoomManager {
       !room.activeMatchId ||
       room.turnTimerSeconds <= 0
     ) {
-      this.clearHumanTurnTimer(room, true);
+      if (
+        room.matchState?.phase !== "deck_cut" &&
+        room.matchState?.phase !== "hand_arrange" &&
+        room.matchState?.phase !== "round_summary"
+      ) {
+        this.clearHumanTurnTimer(room, true);
+      }
+      return;
+    }
+
+    if (
+      room.matchState.phase === "deck_cut" ||
+      room.matchState.phase === "hand_arrange" ||
+      room.matchState.phase === "round_summary"
+    ) {
       return;
     }
 
@@ -2544,7 +2754,9 @@ export class RoomManager {
 
     const matchId = room.activeMatchId;
     const durationSeconds = room.turnTimerSeconds;
-    const delayMs = Math.max(10, durationSeconds * this.turnTimerScaleMs);
+    const holdRemainingMs = Math.max(0, room.trickHoldUntilMs - Date.now());
+    const delayMs =
+      Math.max(10, durationSeconds * this.turnTimerScaleMs) + holdRemainingMs;
     const nowMs = Date.now();
     const deadline: TurnDeadline = {
       playerId: humanActor.playerId,
@@ -2611,6 +2823,32 @@ export class RoomManager {
       const intent: PlayerIntent = { type: "next_hand", playerId };
       if (validateIntent(state, intent).valid) {
         return { intent, summary: "auto-continued to next hand" };
+      }
+    }
+
+    if (state.phase === "deck_cut" && state.deckCut) {
+      const cutIndex = Math.max(1, Math.floor(state.deckCut.deckSize / 2));
+      const intent: PlayerIntent = {
+        type: "cut_deck",
+        playerId,
+        cutIndex
+      };
+      if (validateIntent(state, intent).valid) {
+        return { intent, summary: "auto-cut the deck" };
+      }
+    }
+
+    if (state.phase === "hand_arrange") {
+      const intent: PlayerIntent = { type: "ready_hand", playerId };
+      if (validateIntent(state, intent).valid) {
+        return { intent, summary: "auto-readied hand" };
+      }
+    }
+
+    if (state.phase === "round_summary") {
+      const intent: PlayerIntent = { type: "continue_round", playerId };
+      if (validateIntent(state, intent).valid) {
+        return { intent, summary: "auto-continued to next round" };
       }
     }
 
@@ -2834,6 +3072,31 @@ export class RoomManager {
       return internal && (internal.isBot || internal.isBotTakeover) ? internal : null;
     }
 
+    if (state.phase === "deck_cut" && state.deckCut) {
+      const cutter = room.players.find(
+        (p) => p.playerId === state.deckCut!.cutterPlayerId
+      );
+      return cutter && (cutter.isBot || cutter.isBotTakeover) ? cutter : null;
+    }
+
+    if (state.phase === "hand_arrange" && state.handArrange) {
+      for (const player of state.players) {
+        if (state.handArrange.readyPlayerIds.includes(player.playerId)) continue;
+        const internal = room.players.find((p) => p.playerId === player.playerId);
+        if (internal && (internal.isBot || internal.isBotTakeover)) return internal;
+      }
+      return null;
+    }
+
+    if (state.phase === "round_summary" && state.roundSummary) {
+      for (const player of state.players) {
+        if (state.roundSummary.readyPlayerIds.includes(player.playerId)) continue;
+        const internal = room.players.find((p) => p.playerId === player.playerId);
+        if (internal && (internal.isBot || internal.isBotTakeover)) return internal;
+      }
+      return null;
+    }
+
     if (state.phase === "card_exchange") {
       for (const ex of state.pendingExchanges) {
         if (ex.step === "low_gives_highest") {
@@ -2876,6 +3139,12 @@ export class RoomManager {
     }
 
     const phase = room.matchState?.phase;
+    if (phase === "hand_arrange" || phase === "round_summary") {
+      return this.pacingScaleMs <= 0 ? base : 80;
+    }
+    if (phase === "deck_cut") {
+      return this.pacingScaleMs <= 0 ? base : Math.round(0.95 * this.pacingScaleMs);
+    }
     const isPrepPhase =
       phase === "buy_in" ||
       phase === "betting" ||
@@ -2909,7 +3178,11 @@ export class RoomManager {
     const previewIntent = chooseBotIntent(room.matchState, botActor.playerId, {
       difficulty
     });
-    const delayMs = this.computeBotTurnDelayMs(room, previewIntent);
+    const holdRemainingMs =
+      room.matchState.phase === "playing"
+        ? Math.max(0, room.trickHoldUntilMs - Date.now())
+        : 0;
+    const delayMs = this.computeBotTurnDelayMs(room, previewIntent) + holdRemainingMs;
     room.botTurnTimer = setTimeout(() => {
       this.executeScheduledBotAction(
         room.roomId,
@@ -3172,8 +3445,10 @@ export class RoomManager {
 
   private resetRoomToLobbyAfterAbort(room: InternalRoom): void {
     this.clearBotTimer(room);
+    this.clearPhaseAutoTimer(room);
     this.clearHumanTurnTimer(room, true);
     this.clearPokerAutoAdvanceTimer(room);
+    room.trickHoldUntilMs = 0;
     room.status = "lobby";
     room.activeMatchId = null;
     room.matchState = null;
@@ -3192,8 +3467,10 @@ export class RoomManager {
 
   private deleteRoom(room: InternalRoom): void {
     this.clearBotTimer(room);
+    this.clearPhaseAutoTimer(room);
     this.clearHumanTurnTimer(room, false);
     this.clearPokerAutoAdvanceTimer(room);
+    room.trickHoldUntilMs = 0;
     for (const pending of room.pendingJoinRequests.values()) {
       this.callbacks.onJoinRequestDenied?.(
         room.roomId,
@@ -3567,8 +3844,21 @@ function toEngineIntent(
       if (intent.declaredColor !== undefined) {
         result.declaredColor = intent.declaredColor;
       }
+      if (intent.slamIntensity !== undefined) {
+        result.slamIntensity = intent.slamIntensity;
+      }
       return result;
     }
+    case "cut_deck":
+      return {
+        type: "cut_deck",
+        playerId,
+        cutIndex: intent.cutIndex
+      };
+    case "ready_hand":
+      return { type: "ready_hand", playerId };
+    case "continue_round":
+      return { type: "continue_round", playerId };
     case "pass":
       return { type: "pass", playerId };
     case "draw_card":

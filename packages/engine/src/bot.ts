@@ -3,7 +3,7 @@ import { evaluateCombo } from "./combos.js";
 import { cardHasEffect } from "./effects.js";
 import { evaluateBestPokerHand, getPokerRankValue } from "./poker-evaluator.js";
 import { computePokerBuyInBounds } from "./poker-engine.js";
-import { validateIntent } from "./reducer.js";
+import { getEligibleHighReturnCards, validateIntent } from "./reducer.js";
 import type { ClimbComboPlayRules, GameDefinition } from "./schema.js";
 import type {
   CardInstance,
@@ -142,12 +142,17 @@ function chooseExchangeIntent(
   }
 
   // high_returns_any
+  const eligibleCards = getEligibleHighReturnCards(
+    hand,
+    exchange.count,
+    exchange.highGivesMaxRankValue
+  );
   const rankCounts = new Map<string, number>();
   for (const card of hand) {
     rankCounts.set(card.rank, (rankCounts.get(card.rank) ?? 0) + 1);
   }
 
-  const ordered = [...hand].sort((a, b) => {
+  const ordered = [...eligibleCards].sort((a, b) => {
     if (difficulty === "standard") {
       const aPaired = (rankCounts.get(a.rank) ?? 1) > 1 ? 1 : 0;
       const bPaired = (rankCounts.get(b.rank) ?? 1) > 1 ? 1 : 0;
@@ -287,6 +292,46 @@ function generateClimbCandidates(
     const minStraightLen = Math.max(2, straightRules.minLength);
     const maxLen = Math.min(seq.length, hand.length);
 
+    if (enabledKinds.has("flanked_triple")) {
+      const seq = straightRules.sequenceOrder;
+      const flankedRule = playRules.combos.find((r) => r.kind === "flanked_triple");
+      const isStepByOne = flankedRule?.overrideComparison === "step_by_one";
+      for (let centerIdx = 1; centerIdx < seq.length - 1; centerIdx++) {
+        if (
+          activeTrickCombo &&
+          activeTrickCombo.kind === "flanked_triple" &&
+          isStepByOne &&
+          centerIdx !== activeTrickCombo.compareValue + 1
+        ) {
+          continue;
+        }
+        const lowRank = seq[centerIdx - 1]!;
+        const tripleRank = seq[centerIdx]!;
+        const highRank = seq[centerIdx + 1]!;
+        const lowGroup = byRank.get(lowRank)?.filter((c) => !c.tags.includes("joker"));
+        const tripleGroup = byRank.get(tripleRank)?.filter((c) => !c.tags.includes("joker"));
+        const highGroup = byRank.get(highRank)?.filter((c) => !c.tags.includes("joker"));
+        if (
+          !lowGroup?.length ||
+          !highGroup?.length ||
+          !tripleGroup ||
+          tripleGroup.length < 3
+        ) {
+          continue;
+        }
+        const lowCard =
+          (requiredTemplateId
+            ? lowGroup.find((c) => c.templateId === requiredTemplateId)
+            : undefined) ?? lowGroup[0]!;
+        const highCard =
+          (requiredTemplateId
+            ? highGroup.find((c) => c.templateId === requiredTemplateId)
+            : undefined) ?? highGroup[0]!;
+        const tripleCards = tripleGroup.slice(0, 3);
+        pushCandidate([lowCard, ...tripleCards, highCard]);
+      }
+    }
+
     if (enabledKinds.has("straight")) {
       const buildStraightWindows = (
         len: number,
@@ -328,6 +373,7 @@ function generateClimbCandidates(
 
       const straightRule = playRules.combos.find((r) => r.kind === "straight");
       const mustMatchLen = straightRule?.mustMatchLength ?? true;
+      const straightIsStepByOne = straightRule?.overrideComparison === "step_by_one";
       const candidateLengths: number[] = [];
       if (
         activeTrickCombo &&
@@ -346,6 +392,16 @@ function generateClimbCandidates(
 
       for (const len of candidateLengths) {
         for (let start = 0; start <= seq.length - len; start++) {
+          const highIndex = start + len - 1;
+          if (
+            activeTrickCombo &&
+            activeTrickCombo.kind === "straight" &&
+            straightIsStepByOne &&
+            activeTrickCombo.length === len &&
+            highIndex !== activeTrickCombo.compareValue + 1
+          ) {
+            continue;
+          }
           const standardWin = buildStraightWindows(len, start, false);
           if (standardWin) pushCandidate(standardWin);
           const unsuitedWin = buildStraightWindows(len, start, true);
@@ -1226,6 +1282,49 @@ export function chooseBotIntent(
 
   if (state.definition.playRules.mode === "betting_showdown") {
     return choosePokerBotIntent(state, botPlayerId, difficulty);
+  }
+
+  if (state.phase === "deck_cut") {
+    if (!state.deckCut || state.deckCut.cutterPlayerId !== botPlayerId) {
+      return null;
+    }
+    const deckSize = Math.max(2, state.deckCut.deckSize);
+    const pct = 0.35 + ((state.roundNumber * 17 + botPlayer.seatIndex * 11) % 30) / 100;
+    const cutIndex = Math.max(1, Math.min(deckSize - 1, Math.floor(deckSize * pct)));
+    const intent: PlayerIntent = {
+      type: "cut_deck",
+      playerId: botPlayerId,
+      cutIndex
+    };
+    return validateIntent(state, intent).valid ? intent : null;
+  }
+
+  if (state.phase === "hand_arrange") {
+    if (
+      state.handArrange &&
+      !state.handArrange.readyPlayerIds.includes(botPlayerId)
+    ) {
+      const intent: PlayerIntent = {
+        type: "ready_hand",
+        playerId: botPlayerId
+      };
+      return validateIntent(state, intent).valid ? intent : null;
+    }
+    return null;
+  }
+
+  if (state.phase === "round_summary") {
+    if (
+      state.roundSummary &&
+      !state.roundSummary.readyPlayerIds.includes(botPlayerId)
+    ) {
+      const intent: PlayerIntent = {
+        type: "continue_round",
+        playerId: botPlayerId
+      };
+      return validateIntent(state, intent).valid ? intent : null;
+    }
+    return null;
   }
 
   if (state.phase === "card_exchange") {

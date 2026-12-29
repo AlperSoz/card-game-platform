@@ -67,7 +67,7 @@ import {
   cloneGameDefinition,
   createScratchGameDefinition
 } from "../lib/builder-utils.js";
-import type { HandSortMode } from "../lib/hand-utils.js";
+import { sortHand, type HandSortMode } from "../lib/hand-utils.js";
 import {
   createSocketClient,
   emitLobbyAddBot,
@@ -214,6 +214,7 @@ interface AppState {
 
   selectedCardIds: string[];
   handSortMode: HandSortMode;
+  customCardOrder: string[];
   isSubmittingIntent: boolean;
   toasts: ToastItem[];
 
@@ -413,6 +414,7 @@ interface AppState {
   setSelectedCardIds: (cardIds: string[]) => void;
   clearSelectedCards: () => void;
   setHandSortMode: (mode: HandSortMode) => void;
+  setCustomCardOrder: (orderedIds: string[]) => void;
   submitIntent: (intent: ClientGameIntent) => Promise<boolean>;
   dismissPostMatch: () => void;
 
@@ -861,6 +863,7 @@ export const useAppStore = create<AppState>((set, get) => {
         activeMatchId: matchId,
         postMatchResult: null,
         selectedCardIds: [],
+        customCardOrder: [],
         peekingPlayerIds: {},
         recentEvents: events.slice(-80)
       });
@@ -880,16 +883,29 @@ export const useAppStore = create<AppState>((set, get) => {
         state.phase === "playing" &&
         state.currentTurnPlayerId === state.viewerPlayerId;
       const handIdSet = new Set(state.viewerHand.map((c) => c.instanceId));
-      set((prev) => ({
-        matchState: state,
-        activeMatchId: matchId,
-        selectedCardIds: prev.selectedCardIds.filter((id) => handIdSet.has(id)),
-        peekingPlayerIds:
-          prev.matchState && prev.matchState.roundNumber !== state.roundNumber
-            ? {}
-            : prev.peekingPlayerIds,
-        recentEvents: [...prev.recentEvents, ...events].slice(-80)
-      }));
+      set((prev) => {
+        const isNewRound =
+          prev.matchState !== null &&
+          prev.matchState.roundNumber !== state.roundNumber;
+        let nextCustomOrder = isNewRound ? [] : prev.customCardOrder;
+        if (!isNewRound && nextCustomOrder.length > 0) {
+          const kept = nextCustomOrder.filter((id) => handIdSet.has(id));
+          const keptSet = new Set(kept);
+          const added = state.viewerHand
+            .filter((c) => !keptSet.has(c.instanceId))
+            .sort((a, b) => a.rankValue - b.rankValue)
+            .map((c) => c.instanceId);
+          nextCustomOrder = [...kept, ...added];
+        }
+        return {
+          matchState: state,
+          activeMatchId: matchId,
+          selectedCardIds: prev.selectedCardIds.filter((id) => handIdSet.has(id)),
+          customCardOrder: nextCustomOrder,
+          peekingPlayerIds: isNewRound ? {} : prev.peekingPlayerIds,
+          recentEvents: [...prev.recentEvents, ...events].slice(-80)
+        };
+      });
       const viewerEntry = state.casino?.settlement?.entries.find(
         (entry) => entry.playerId === state.viewerPlayerId
       );
@@ -1074,6 +1090,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     selectedCardIds: [],
     handSortMode: "rank_asc",
+    customCardOrder: [],
     isSubmittingIntent: false,
     toasts: [],
 
@@ -3151,7 +3168,30 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setHandSortMode(mode) {
-      set({ handSortMode: mode });
+      set((state) => {
+        if (mode === "custom" && state.matchState) {
+          const def = state.presetDefinitions[state.matchState.presetId] ?? null;
+          const colorOnly =
+            def !== null &&
+            !def.deck.cards.some((c) => c.suit !== null) &&
+            def.deck.cards.some((c) => c.color !== null);
+          const snapshot =
+            state.handSortMode === "custom" && state.customCardOrder.length > 0
+              ? state.customCardOrder
+              : sortHand(
+                  state.matchState.viewerHand,
+                  state.handSortMode,
+                  colorOnly,
+                  state.customCardOrder
+                ).map((c) => c.instanceId);
+          return { handSortMode: mode, customCardOrder: snapshot };
+        }
+        return { handSortMode: mode };
+      });
+    },
+
+    setCustomCardOrder(orderedIds) {
+      set({ customCardOrder: orderedIds });
     },
 
     async submitIntent(intent) {

@@ -1,6 +1,7 @@
 import type { AvatarConfig } from "@talo/protocol";
 import {
   BoxGeometry,
+  CanvasTexture,
   CatmullRomCurve3,
   ConeGeometry,
   CylinderGeometry,
@@ -13,6 +14,8 @@ import {
   MeshStandardMaterial,
   Object3D,
   SphereGeometry,
+  Sprite,
+  SpriteMaterial,
   SRGBColorSpace,
   Texture,
   TextureLoader,
@@ -34,14 +37,19 @@ export interface SeatActorRig {
   torsoGroup: Group;
   headGroup: Group;
   eyelidsGroup: Group;
+  shockGroup: Group;
+  shockEyesGroup: Group;
+  shockBadgeSprite: Sprite | null;
   leftArmGroup: Group;
   rightArmGroup: Group;
   cardFanGroup: Group;
   nameplateAnchor: Object3D;
   seed: number;
   lastActionNonce: number;
+  lastBombedNonce: number;
   flickProgress: number;
   passProgress: number;
+  shockProgress: number;
   setHandCount: (count: number) => void;
   setRestingPose: (resting: boolean) => void;
   setCardBackUrl: (url: string) => void;
@@ -366,6 +374,9 @@ export function buildProceduralSeatActor(
   const torsoGroup = new Group();
   const headGroup = new Group();
   const eyelidsGroup = new Group();
+  const shockGroup = new Group();
+  const shockEyesGroup = new Group();
+  let shockBadgeSprite: Sprite | null = null;
   const leftArmGroup = new Group();
   const rightArmGroup = new Group();
   const cardFanGroup = new Group();
@@ -406,14 +417,19 @@ export function buildProceduralSeatActor(
       torsoGroup,
       headGroup,
       eyelidsGroup,
+      shockGroup,
+      shockEyesGroup,
+      shockBadgeSprite,
       leftArmGroup,
       rightArmGroup,
       cardFanGroup,
       nameplateAnchor,
       seed: options.seed,
       lastActionNonce: 0,
+      lastBombedNonce: 0,
       flickProgress: 0,
       passProgress: 0,
+      shockProgress: 0,
       setHandCount() {},
       setRestingPose() {},
       setCardBackUrl() {},
@@ -1122,6 +1138,96 @@ export function buildProceduralSeatActor(
 
   torsoGroup.add(headGroup);
 
+  // ---- CARTOON "EYES POP OUT" BOMB SHOCK RIG (hidden until bombed!) ----
+  if (!options.isDealer) {
+    shockGroup.visible = false;
+    const popScleraMat = new MeshBasicMaterial({ color: 0xffffff });
+    const popPupilMat = new MeshBasicMaterial({ color: 0x0e1015 });
+    const popStalkMat = new MeshStandardMaterial({
+      color: 0xe84855,
+      roughness: 0.45,
+      metalness: 0.05
+    });
+    const shockScleraGeo = new SphereGeometry(0.068, 16, 12);
+    const shockPupilGeo = new SphereGeometry(0.019, 10, 8);
+    const shockStalkGeo = new CylinderGeometry(0.018, 0.024, 0.24, 10);
+    const shockMouthGeo = new SphereGeometry(0.058, 14, 10);
+    const shockMouthMat = new MeshBasicMaterial({ color: 0x160c10 });
+    localCreatedMats.push(popScleraMat, popPupilMat, popStalkMat, shockMouthMat);
+    localCreatedGeos.push(shockScleraGeo, shockPupilGeo, shockStalkGeo, shockMouthGeo);
+
+    for (const side of [-1, 1]) {
+      const stalk = new Mesh(shockStalkGeo, popStalkMat);
+      stalk.rotation.x = Math.PI / 2;
+      stalk.position.set(side * eyeSpread, eyeglassY, eyeglassZ + 0.09);
+      shockEyesGroup.add(stalk);
+
+      const eyeBall = new Mesh(shockScleraGeo, popScleraMat);
+      eyeBall.scale.set(1.0, 1.15, 0.92);
+      eyeBall.position.set(side * eyeSpread, eyeglassY + 0.008, eyeglassZ + 0.22);
+      shockEyesGroup.add(eyeBall);
+
+      const pupil = new Mesh(shockPupilGeo, popPupilMat);
+      pupil.position.set(side * eyeSpread, eyeglassY + 0.01, eyeglassZ + 0.28);
+      shockEyesGroup.add(pupil);
+    }
+    shockGroup.add(shockEyesGroup);
+
+    const shockMouth = new Mesh(shockMouthGeo, shockMouthMat);
+    shockMouth.scale.set(0.92, 1.35, 0.48);
+    shockMouth.position.set(0, eyeglassY - 0.125, eyeglassZ + 0.02);
+    shockGroup.add(shockMouth);
+
+    if (typeof document !== "undefined") {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 160;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.clearRect(0, 0, 256, 160);
+        // Starburst comic speech bubble
+        ctx.save();
+        ctx.translate(128, 82);
+        ctx.beginPath();
+        for (let i = 0; i < 16; i++) {
+          const ang = (i / 16) * Math.PI * 2;
+          const rad = i % 2 === 0 ? 74 : 52;
+          const px = Math.cos(ang) * rad * 1.35;
+          const py = Math.sin(ang) * rad * 0.85;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "#FAF8F4";
+        ctx.fill();
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = "#D64550";
+        ctx.stroke();
+
+        ctx.fillStyle = "#D64550";
+        ctx.font = "900 76px Space Grotesk, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("!?", 0, 6);
+        ctx.restore();
+
+        const tex = new CanvasTexture(canvas);
+        tex.colorSpace = SRGBColorSpace;
+        const sprMat = new SpriteMaterial({
+          map: tex,
+          transparent: true,
+          depthTest: false
+        });
+        localCreatedMats.push(sprMat);
+        shockBadgeSprite = new Sprite(sprMat);
+        shockBadgeSprite.scale.set(0.46, 0.29, 1);
+        shockBadgeSprite.position.set(0, 0.44, 0.08);
+        shockGroup.add(shockBadgeSprite);
+      }
+    }
+    headGroup.add(shockGroup);
+  }
+
   // ---- HELD 3D CARD FAN WITH IN-PLACE SHARED `setCardBackUrl` (no rig/chair teardown!) ----
   const cardBackMat = new MeshStandardMaterial({
     color: 0xffffff,
@@ -1189,14 +1295,19 @@ export function buildProceduralSeatActor(
     torsoGroup,
     headGroup,
     eyelidsGroup,
+    shockGroup,
+    shockEyesGroup,
+    shockBadgeSprite,
     leftArmGroup,
     rightArmGroup,
     cardFanGroup,
     nameplateAnchor,
     seed: options.seed,
     lastActionNonce: 0,
+    lastBombedNonce: 0,
     flickProgress: 0,
     passProgress: 0,
+    shockProgress: 0,
     setHandCount,
     setRestingPose(resting: boolean) {
       forceResting = resting;
@@ -1283,5 +1394,33 @@ export function updateSeatActorAnimation(
       Math.sin(rig.passProgress * Math.PI * 3) * 0.075 * rig.passProgress;
   } else {
     rig.headGroup.rotation.z += (0 - rig.headGroup.rotation.z) * Math.min(1, dt * 6);
+  }
+
+  // Cartoon "Eyes Pop Out" bomb shock animation (~1.4s total)
+  if (rig.shockProgress > 0) {
+    rig.shockProgress = Math.max(0, rig.shockProgress - dt * 0.72);
+    const p = rig.shockProgress; // 1 -> 0
+    const age = 1 - p; // 0 -> 1
+    rig.shockGroup.visible = true;
+    const boingOut =
+      age < 0.22
+        ? Math.sin((age / 0.22) * (Math.PI / 2)) * 1.28
+        : 1.0 + Math.sin(age * 28) * 0.16 * p;
+    const popScale = age > 0.85 ? (1 - age) / 0.15 : boingOut;
+    rig.shockEyesGroup.scale.set(
+      0.85 + Math.max(0, popScale) * 0.35,
+      0.85 + Math.max(0, popScale) * 0.35,
+      Math.max(0.05, popScale * 1.45)
+    );
+    rig.headGroup.rotation.x -= 0.26 * p;
+    rig.headGroup.rotation.z += Math.sin(age * 52) * 0.11 * p;
+    if (rig.shockBadgeSprite) {
+      rig.shockBadgeSprite.position.y = 0.42 + Math.sin(age * 16) * 0.04;
+      rig.shockBadgeSprite.scale.setScalar(0.85 + popScale * 0.22);
+      rig.shockBadgeSprite.scale.x *= 1.56;
+    }
+  } else if (rig.shockGroup.visible) {
+    rig.shockGroup.visible = false;
+    rig.shockEyesGroup.scale.set(1, 1, 1);
   }
 }

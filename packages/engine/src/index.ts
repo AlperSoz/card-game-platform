@@ -12,9 +12,12 @@ export {
   ComboKindSchema,
   ComboRuleSchema,
   DEFAULT_TEAM_RULES,
+  DeckCutRulesSchema,
+  ExchangeExemptionSchema,
   ExchangeTierSchema,
   FirstRoundLeaderSchema,
   GameDefinitionSchema,
+  HandArrangeRulesSchema,
   HouseRuleDefinitionSchema,
   HouseRulePatchSchema,
   HouseRuleValueSchema,
@@ -25,6 +28,7 @@ export {
   PokerBuyInRulesSchema,
   PokerRebuyRulesSchema,
   PresetCategorySchema,
+  RoundSummaryRulesSchema,
   StraightRulesSchema,
   TeamRoundEndConditionSchema,
   TeamRulesSchema,
@@ -43,9 +47,12 @@ export {
   type ClimbComboPlayRules,
   type ComboKind,
   type ComboRule,
+  type DeckCutRules,
+  type ExchangeExemption,
   type ExchangeTier,
   type FirstRoundLeader,
   type GameDefinition,
+  type HandArrangeRules,
   type HouseRuleDefinition,
   type HouseRulePatch,
   type HouseRuleValue,
@@ -56,6 +63,7 @@ export {
   type PokerBuyInRules,
   type PokerRebuyRules,
   type PresetCategory,
+  type RoundSummaryRules,
   type StraightRules,
   type TeamRoundEndCondition,
   type TeamRules,
@@ -74,8 +82,11 @@ export type {
   CasinoMatchState,
   CasinoSeatState,
   CasinoViewState,
+  DeckCutViewState,
   EngineEvent,
   EvaluatedCombo,
+  ExchangeExemptionNotice,
+  HandArrangeState,
   HandSettlementSummary,
   MatchPhase,
   MatchState,
@@ -92,8 +103,12 @@ export type {
   PokerViewState,
   PotBreakdownEntry,
   PotSlice,
+  PublicExchangeReveal,
   PublicPlayerView,
   RevealedPokerHand,
+  RoundSummaryEntry,
+  RoundSummaryState,
+  RoundSummaryTeamEntry,
   TeamState,
   TrickPlay,
   VisibleExchangeView
@@ -101,7 +116,7 @@ export type {
 
 export { createRandomSeedHex, nextRandom, normalizeSeed, shuffleCards, type RngState } from "./rng.js";
 export { buildDeckInstances, buildStandard52Deck } from "./deck.js";
-export { canBeatCombo, evaluateCombo } from "./combos.js";
+export { canBeatCombo, evaluateCombo, orderComboCards } from "./combos.js";
 export {
   cardHasEffect,
   cardsHaveEffect,
@@ -122,6 +137,7 @@ export { filterStateForPlayer } from "./visibility.js";
 export {
   applyIntent,
   createMatch,
+  getEligibleHighReturnCards,
   replaceSeatPlayerInMatch,
   validateIntent,
   type CreateMatchOptions

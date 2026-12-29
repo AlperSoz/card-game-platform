@@ -17,6 +17,7 @@ interface OpponentSeatProps {
   rankTitle?: string | null | undefined;
   isLowCardAlert?: boolean | undefined;
   isSkipped?: boolean | undefined;
+  isBombed?: boolean | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   reaction?: TableReaction | null | undefined;
   avatar?: AvatarConfig | null | undefined;
@@ -45,6 +46,7 @@ export function OpponentSeat({
   rankTitle = null,
   isLowCardAlert = false,
   isSkipped = false,
+  isBombed = false,
   turnDeadline = null,
   reaction = null,
   avatar = null,
@@ -59,7 +61,9 @@ export function OpponentSeat({
   return (
     <div
       className={`relative flex min-w-[156px] max-w-[214px] items-center gap-2.5 rounded-2xl border px-3 py-2.5 transition ${
-        isCurrentTurn
+        isBombed
+          ? "animate-bounce border-[var(--status-danger)] bg-[#281519] shadow-[0_0_28px_rgba(239,68,68,0.55)]"
+          : isCurrentTurn
           ? "border-[var(--accent-primary)] bg-[var(--bg-surface)] shadow-[0_0_24px_rgba(229,184,105,0.22)]"
           : teamMeta
             ? `${teamMeta.ringClass} bg-[var(--bg-surface)]/92`
@@ -67,7 +71,26 @@ export function OpponentSeat({
       }`}
     >
       <SeatReactionBubble reaction={reaction} />
-      {isSkipped && (
+      {isBombed && (
+        <div
+          data-testid="bombed-eyes-badge"
+          aria-live="assertive"
+          className="pointer-events-none absolute -top-9 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border-2 border-[#EF4444] bg-[#FAF8F4] px-2.5 py-0.5 shadow-2xl"
+        >
+          <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+            <span className="relative flex h-4 w-4 items-center justify-center rounded-full border-2 border-[#1B1E26] bg-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#1B1E26]" />
+            </span>
+            <span className="relative flex h-4 w-4 items-center justify-center rounded-full border-2 border-[#1B1E26] bg-white">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#1B1E26]" />
+            </span>
+          </span>
+          <span className="font-['Space_Grotesk'] text-[11px] font-black text-[#D64550]">
+            !?
+          </span>
+        </div>
+      )}
+      {isSkipped && !isBombed && (
         <span className="pointer-events-none absolute -top-3 left-1/2 z-30 -translate-x-1/2 animate-bounce whitespace-nowrap rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)] px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-lg">
           Skipped!
         </span>

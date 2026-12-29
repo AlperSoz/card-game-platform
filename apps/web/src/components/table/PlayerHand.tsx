@@ -4,6 +4,7 @@ import {
   ArrowUpAZ,
   CopyCheck,
   Eraser,
+  GripHorizontal,
   Palette,
   Spade
 } from "lucide-react";
@@ -27,8 +28,10 @@ interface PlayerHandProps {
   highlightedCardIds?: readonly string[];
   highlightBadge?: string;
   dimmedCardIds?: readonly string[];
+  disabledCardIds?: readonly string[];
   onToggleCard: (cardId: string) => void;
   onSetSelectedCardIds?: (cardIds: string[]) => void;
+  onReorderCards?: (orderedIds: string[]) => void;
   onClearSelection: () => void;
   onChangeSortMode: (mode: HandSortMode) => void;
 }
@@ -44,8 +47,10 @@ export function PlayerHand({
   highlightedCardIds = [],
   highlightBadge,
   dimmedCardIds = [],
+  disabledCardIds = [],
   onToggleCard,
   onSetSelectedCardIds,
+  onReorderCards,
   onClearSelection,
   onChangeSortMode
 }: PlayerHandProps) {
@@ -57,10 +62,18 @@ export function PlayerHand({
       : 960
   );
   const [isDragging, setIsDragging] = useState(false);
+  const [draggingReorderId, setDraggingReorderId] = useState<string | null>(null);
   const sound = useAppStore((s) => s.sound);
 
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
+  const sortModeRef = useRef(sortMode);
+  sortModeRef.current = sortMode;
+  const onReorderRef = useRef(onReorderCards);
+  onReorderRef.current = onReorderCards;
+  const disabledSet = useMemo(() => new Set(disabledCardIds), [disabledCardIds]);
+  const disabledSetRef = useRef(disabledSet);
+  disabledSetRef.current = disabledSet;
   const selectedRef = useRef(selectedCardIds);
   selectedRef.current = selectedCardIds;
   const onToggleCardRef = useRef(onToggleCard);
@@ -72,6 +85,15 @@ export function PlayerHand({
 
   // Last clicked card index for Shift+Click range selection
   const lastClickedIdxRef = useRef<number | null>(null);
+
+  // Drag-reorder state active in Custom mode
+  const reorderPendingRef = useRef<{
+    cardId: string;
+    startX: number;
+    lastIdx: number;
+    order: string[];
+  } | null>(null);
+  const reorderActiveRef = useRef(false);
 
   // Drag-swipe state gated behind explicit >= 18px horizontal threshold
   const dragPendingRef = useRef<{
@@ -162,6 +184,34 @@ export function PlayerHand({
 
   useEffect(() => {
     const handlePointerMove = (e: PointerEvent) => {
+      // Custom-mode drag-to-rearrange
+      const reorder = reorderPendingRef.current;
+      if (reorder) {
+        const dx = Math.abs(e.clientX - reorder.startX);
+        if (!reorderActiveRef.current) {
+          if (!Number.isFinite(dx) || dx < 12) return;
+          reorderActiveRef.current = true;
+          suppressNextClickRef.current = true;
+          setDraggingReorderId(reorder.cardId);
+        }
+        const hitIdx = resolveCardIndexAtClientX(e.clientX);
+        if (hitIdx !== null && hitIdx !== reorder.lastIdx) {
+          const curIdx = reorder.order.indexOf(reorder.cardId);
+          if (curIdx !== -1 && curIdx !== hitIdx) {
+            const nextOrder = [...reorder.order];
+            const [moved] = nextOrder.splice(curIdx, 1);
+            if (moved) {
+              nextOrder.splice(hitIdx, 0, moved);
+              reorder.order = nextOrder;
+              reorder.lastIdx = hitIdx;
+              playSoundEffect("card_select", soundRef.current);
+              onReorderRef.current?.(nextOrder);
+            }
+          }
+        }
+        return;
+      }
+
       const drag = dragPendingRef.current;
       if (!drag) return;
       const dx = Math.abs(e.clientX - drag.startX);
@@ -194,7 +244,7 @@ export function PlayerHand({
     };
 
     const handlePointerEnd = () => {
-      const wasActive = dragActiveRef.current;
+      const wasActive = dragActiveRef.current || reorderActiveRef.current;
       if (wasActive) {
         suppressNextClickRef.current = true;
         if (suppressTimerRef.current !== null) {
@@ -205,6 +255,9 @@ export function PlayerHand({
           suppressNextClickRef.current = false;
         }, 0);
       }
+      reorderPendingRef.current = null;
+      reorderActiveRef.current = false;
+      setDraggingReorderId(null);
       dragPendingRef.current = null;
       dragActiveRef.current = false;
       dragLastSpanKeyRef.current = "";
@@ -269,19 +322,34 @@ export function PlayerHand({
     applySelectionTarget(ids);
   };
 
-  // Dynamic card overlap based on viewport width and card count so 390px mobile,
-  // 768px tablet, and 27-card Murlan hands fit cleanly without clipping.
-  const cardWidth = containerWidth < 640 ? 96 : 100;
-  const usableWidth = Math.max(220, containerWidth - 48);
-  let overlapPx =
-    count <= 8 ? -16 : count <= 14 ? -34 : count <= 20 ? -50 : -64;
+  // Dynamic card overlap & size so 1–27 cards ALWAYS fit inside the container with ZERO scrollbars
+  const useCompactLgHand = count >= 21 && containerWidth < 860;
+  const desktopCardSize: "sm" | "md" | "lg" = useCompactLgHand
+    ? "sm"
+    : firstPersonMode
+      ? "md"
+      : count >= 22
+        ? "md"
+        : "lg";
+  const cardWidth =
+    desktopCardSize === "sm" ? 56 : desktopCardSize === "md" ? 80 : 100;
+  const usableWidth = Math.max(220, containerWidth - 40);
+  const baseOverlap =
+    count <= 8 ? -16 : count <= 14 ? -32 : count <= 20 ? -44 : -48;
+  let overlapPx = baseOverlap;
 
   if (count > 1) {
     const desiredStep = (usableWidth - cardWidth) / (count - 1);
-    const neededOverlap = desiredStep - cardWidth;
-    if (neededOverlap < overlapPx) {
-      overlapPx = Math.max(-72, Math.floor(neededOverlap));
-    }
+    const fitOverlap = Math.floor(desiredStep - cardWidth);
+    const minStep = desktopCardSize === "sm" ? 16 : 24;
+    const minOverlap = -(cardWidth - minStep);
+    const maxSpreadOverlap = Math.min(-12, fitOverlap);
+    overlapPx = Math.max(
+      minOverlap,
+      count >= 21
+        ? maxSpreadOverlap
+        : Math.min(maxSpreadOverlap, baseOverlap)
+    );
   }
 
   const maxTiltDeg =
@@ -315,8 +383,8 @@ export function PlayerHand({
     >
       {/* Sort & Selection Utility Strip */}
       <div
-        className={`flex flex-wrap items-center justify-center gap-1.5 ${
-          firstPersonMode ? "mb-0.5" : "mb-1"
+        className={`relative z-20 flex flex-wrap items-center justify-center gap-1.5 ${
+          firstPersonMode ? "-mb-3" : "mb-1"
         }`}
       >
         <div
@@ -372,7 +440,27 @@ export function PlayerHand({
               </>
             )}
           </button>
+          <button
+            type="button"
+            aria-pressed={sortMode === "custom"}
+            title="Drag cards left or right to arrange your own order"
+            onClick={() => onChangeSortMode("custom")}
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition ${
+              sortMode === "custom"
+                ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <GripHorizontal className="h-3 w-3" />
+            <span>Custom</span>
+          </button>
         </div>
+
+        {sortMode === "custom" && count > 1 && (
+          <span className="hidden rounded-full border border-[var(--accent-primary)]/35 bg-[var(--bg-surface)]/90 px-2.5 py-1 text-[10px] font-medium text-[var(--accent-hover)] sm:inline-flex">
+            Drag cards to reorder
+          </span>
+        )}
 
         {sameRankMatches.length >= 2 && (
           <button
@@ -410,11 +498,10 @@ export function PlayerHand({
           : "No cards selected"}
       </div>
       <div
-        className={`w-full max-w-full ${
-          firstPersonMode ? "overflow-y-visible pb-3 pt-2.5" : "pb-5 pt-9"
-        } ${
-          useTwoRowMobile ? "overflow-x-visible" : "overflow-x-auto"
-        } ${isDragging ? "cursor-grabbing select-none" : ""}`}
+        data-testid="player-hand-fan"
+        className={`w-full max-w-full select-none overflow-visible ${
+          firstPersonMode ? "pb-2 pt-9" : "pb-5 pt-10"
+        } ${isDragging || draggingReorderId ? "cursor-grabbing" : ""}`}
       >
         {count === 0 ? (
           <div className="py-8 text-center text-xs text-[var(--text-muted)]">
@@ -431,7 +518,10 @@ export function PlayerHand({
               cardSize: "sm" | "md" | "lg"
             ) => {
               const selected = selectedSet.has(card.instanceId);
-              const dimmed = dimmedSet.has(card.instanceId) && !selected;
+              const isDisabled = disabledSet.has(card.instanceId);
+              const isReorderDragging = draggingReorderId === card.instanceId;
+              const dimmed =
+                (dimmedSet.has(card.instanceId) || isDisabled) && !selected;
               const isOpeningRequired =
                 openingRequiredCardId !== null &&
                 card.templateId === openingRequiredCardId;
@@ -450,7 +540,7 @@ export function PlayerHand({
                   : undefined;
 
               const handleCardClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-                if (suppressNextClickRef.current) return;
+                if (suppressNextClickRef.current || isDisabled) return;
                 playSoundEffect("card_select", sound);
 
                 // Shift+Click toggles the entire contiguous range from the last clicked card
@@ -465,7 +555,7 @@ export function PlayerHand({
                   const nextSet = new Set(selectedCardIds);
                   for (let i = lo; i <= hi; i++) {
                     const c = cards[i];
-                    if (!c) continue;
+                    if (!c || disabledSetRef.current.has(c.instanceId)) continue;
                     if (targetSelected) nextSet.add(c.instanceId);
                     else nextSet.delete(c.instanceId);
                   }
@@ -482,8 +572,11 @@ export function PlayerHand({
               };
 
               const handleCardDoubleClick = () => {
-                if (suppressNextClickRef.current) return;
-                const matching = cards.filter((c) => c.rank === card.rank);
+                if (suppressNextClickRef.current || isDisabled) return;
+                const matching = cards.filter(
+                  (c) =>
+                    c.rank === card.rank && !disabledSetRef.current.has(c.instanceId)
+                );
                 if (matching.length >= 2) {
                   lastClickedIdxRef.current = idx;
                   handleSelectSameRank(card.rank);
@@ -502,7 +595,7 @@ export function PlayerHand({
                 card,
                 size: cardSize,
                 selected,
-                highlighted: isOpeningRequired || isExchangeHighlight,
+                highlighted: isOpeningRequired || isExchangeHighlight || isReorderDragging,
                 onClick: handleCardClick,
                 onDoubleClick: handleCardDoubleClick
               };
@@ -517,14 +610,29 @@ export function PlayerHand({
                     cardWrapperRefs.current[idx] = el;
                   }}
                   layout
+                  aria-disabled={isDisabled || undefined}
                   className={`shrink-0 transition-[opacity,filter] ${
-                    dimmed
-                      ? "opacity-80 brightness-[0.72] saturate-[0.75] hover:opacity-100 hover:brightness-100 hover:saturate-100"
-                      : "opacity-100"
-                  }`}
+                    isDisabled
+                      ? "cursor-not-allowed opacity-40 brightness-[0.6] grayscale-[0.6]"
+                      : dimmed
+                        ? "opacity-80 brightness-[0.72] saturate-[0.75] hover:opacity-100 hover:brightness-100 hover:saturate-100"
+                        : "opacity-100"
+                  } ${sortMode === "custom" ? "cursor-grab active:cursor-grabbing" : ""}`}
                   onPointerDown={(e) => {
-                    if (e.pointerType && e.pointerType !== "mouse") return;
                     if (e.button !== undefined && e.button !== 0) return;
+                    if (sortModeRef.current === "custom" && onReorderRef.current) {
+                      window.getSelection?.()?.removeAllRanges();
+                      reorderPendingRef.current = {
+                        cardId: card.instanceId,
+                        startX: e.clientX,
+                        lastIdx: idx,
+                        order: cardsRef.current.map((c) => c.instanceId)
+                      };
+                      reorderActiveRef.current = false;
+                      return;
+                    }
+                    if (isDisabled) return;
+                    if (e.pointerType && e.pointerType !== "mouse") return;
                     dragPendingRef.current = {
                       mode: selected ? "deselect" : "select",
                       startX: e.clientX,
@@ -556,15 +664,28 @@ export function PlayerHand({
                   }}
                   style={{
                     marginLeft: rowIdx === 0 ? 0 : `${rowOverlapPx}px`,
-                    zIndex: rowIdx + 1,
+                    zIndex: isReorderDragging ? 80 : rowIdx + 1,
                     transformOrigin: "bottom center"
                   }}
                   animate={{
-                    y: selected ? (useTwoRowMobile ? -14 : -26) : arcDrop,
-                    rotate: selected ? 0 : angle
+                    y: isReorderDragging
+                      ? -28
+                      : selected
+                        ? useTwoRowMobile
+                          ? -14
+                          : -26
+                        : arcDrop,
+                    scale: isReorderDragging ? 1.07 : 1,
+                    rotate: isReorderDragging || selected ? 0 : angle
                   }}
                   whileHover={{
-                    y: selected ? (useTwoRowMobile ? -16 : -30) : arcDrop - 10
+                    y: isDisabled
+                      ? arcDrop
+                      : selected
+                        ? useTwoRowMobile
+                          ? -16
+                          : -30
+                        : arcDrop - 10
                   }}
                   transition={{ type: "spring", stiffness: 380, damping: 26 }}
                 >
@@ -628,7 +749,7 @@ export function PlayerHand({
                     idx,
                     count,
                     overlapPx,
-                    firstPersonMode ? "md" : "lg"
+                    desktopCardSize
                   )
                 )}
               </div>

@@ -1,7 +1,8 @@
 import {
   canBeatCombo,
   cardHasEffect,
-  evaluateCombo
+  evaluateCombo,
+  getEligibleHighReturnCards
 } from "@talo/engine";
 import {
   Armchair,
@@ -26,7 +27,11 @@ import {
 import { TurnTimerBadge } from "../components/social/TurnTimerBadge.js";
 import { ActionBar } from "../components/table/ActionBar.js";
 import { CardExchangePanel } from "../components/table/CardExchangePanel.js";
+import { DealingOverlay } from "../components/table/DealingOverlay.js";
+import { DeckCutOverlay } from "../components/table/DeckCutOverlay.js";
+import { RoundSummaryOverlay } from "../components/table/RoundSummaryOverlay.js";
 import { DEFAULT_AVATAR_CONFIG } from "@talo/protocol";
+import { PlayingCard } from "../components/cards/PlayingCard.js";
 import { CenterPile } from "../components/table/CenterPile.js";
 import type { LoungeSeatViewModel } from "../components/table/LoungeSeatOverlay.js";
 import { LoungeTableStage } from "../components/table/LoungeTableStage.js";
@@ -75,7 +80,12 @@ const TableInfoDrawer = lazy(() =>
   }))
 );
 
-const SORT_CYCLE: readonly HandSortMode[] = ["rank_asc", "rank_desc", "suit"];
+const SORT_CYCLE: readonly HandSortMode[] = [
+  "rank_asc",
+  "rank_desc",
+  "suit",
+  "custom"
+];
 
 function TableLoadingFallback() {
   return (
@@ -94,6 +104,7 @@ export function MatchTableView() {
   const recentEvents = useAppStore((s) => s.recentEvents);
   const selectedCardIds = useAppStore((s) => s.selectedCardIds);
   const handSortMode = useAppStore((s) => s.handSortMode);
+  const customCardOrder = useAppStore((s) => s.customCardOrder);
   const isSubmittingIntent = useAppStore((s) => s.isSubmittingIntent);
   const playtestOrigin = useAppStore((s) => s.playtestOrigin);
   const builderSession = useAppStore((s) => s.builderSession);
@@ -110,6 +121,7 @@ export function MatchTableView() {
   const setSelectedCardIds = useAppStore((s) => s.setSelectedCardIds);
   const clearSelectedCards = useAppStore((s) => s.clearSelectedCards);
   const setHandSortMode = useAppStore((s) => s.setHandSortMode);
+  const setCustomCardOrder = useAppStore((s) => s.setCustomCardOrder);
   const submitIntent = useAppStore((s) => s.submitIntent);
   const dismissPostMatch = useAppStore((s) => s.dismissPostMatch);
   const rematch = useAppStore((s) => s.rematch);
@@ -140,6 +152,39 @@ export function MatchTableView() {
   const [isPeekingHand, setIsPeekingHand] = useState(false);
   const [localWebGLFallback, setLocalWebGLFallback] = useState(false);
   const [skippedPlayerId, setSkippedPlayerId] = useState<string | null>(null);
+  const [bombedPlayerId, setBombedPlayerId] = useState<string | null>(null);
+  const [bombedNonces, setBombedNonces] = useState<Record<string, number>>({});
+  const [viewerBombedFlash, setViewerBombedFlash] = useState(false);
+  const [dealAnimNonce, setDealAnimNonce] = useState(0);
+  const [showRoundSummaryPanel, setShowRoundSummaryPanel] = useState(false);
+  const [heldTrickWin, setHeldTrickWin] = useState<{
+    cards: NonNullable<typeof matchState>["activeTrick"]["plays"][number]["cards"];
+    combo: NonNullable<typeof matchState>["activeTrick"]["plays"][number]["combo"];
+    winnerId: string;
+    winnerName: string;
+  } | null>(null);
+  const [exchangeBanner, setExchangeBanner] = useState<{
+    id: string;
+    kind: "exemption" | "reveal";
+    title: string;
+    subtitle: string;
+    givenCards?: NonNullable<typeof matchState>["viewerHand"];
+    returnedCards?: NonNullable<typeof matchState>["viewerHand"];
+  } | null>(null);
+  const [slamByPlaySig, setSlamByPlaySig] = useState<Record<string, number>>({});
+  const lastTrackedLastPlayedByRef = useRef<string | null>(null);
+  const lastTrickSnapshotRef = useRef<{
+    cards: NonNullable<typeof matchState>["activeTrick"]["plays"][number]["cards"];
+    combo: NonNullable<typeof matchState>["activeTrick"]["plays"][number]["combo"];
+    winnerId: string;
+    winnerName: string;
+  } | null>(null);
+  const bombTimerRef = useRef<number | null>(null);
+  const trickHoldTimerRef = useRef<number | null>(null);
+  const summaryBeatTimerRef = useRef<number | null>(null);
+  const exchangeBannerTimerRef = useRef<number | null>(null);
+  const lastShownExchangeKeyRef = useRef<string>("");
+  const lastDealtRoundRef = useRef<number>(0);
   const [heldClearPlays3d, setHeldClearPlays3d] = useState<
     Array<{
       playKey: string;
@@ -209,6 +254,104 @@ export function MatchTableView() {
     }
     const added = recentEvents.slice(lastSkipLenRef.current);
     lastSkipLenRef.current = recentEvents.length;
+
+    // Detect Deck Cut / Deal triggers, Slam metadata, Bomb victim Eye-Pop & Trick-Clear Hold
+    for (const ev of added) {
+      if (ev.type === "deck_cut") {
+        setDealAnimNonce((n) => n + 1);
+      }
+      if (ev.type === "cards_played") {
+        if ((ev.slamIntensity ?? 0) > 0) {
+          const sig = `${ev.playerId}:${ev.cards.map((c) => c.instanceId).join(",")}`;
+          setSlamByPlaySig((prev) => ({ ...prev, [sig]: ev.slamIntensity! }));
+        }
+        if (ev.combo) {
+          const pName =
+            displayState?.players.find((p) => p.playerId === ev.playerId)
+              ?.displayName ?? "Player";
+          lastTrickSnapshotRef.current = {
+            cards: ev.cards,
+            combo: ev.combo,
+            winnerId: ev.playerId,
+            winnerName: pName
+          };
+        }
+        const prevVictim = lastTrackedLastPlayedByRef.current;
+        lastTrackedLastPlayedByRef.current = ev.playerId;
+        if (
+          ev.combo &&
+          ev.combo.overrideTier >= 1 &&
+          prevVictim &&
+          prevVictim !== ev.playerId
+        ) {
+          setBombedPlayerId(prevVictim);
+          setBombedNonces((prev) => ({
+            ...prev,
+            [prevVictim]: (prev[prevVictim] ?? 0) + 1
+          }));
+          if (displayState && prevVictim === displayState.viewerPlayerId) {
+            setViewerBombedFlash(true);
+          }
+          if (bombTimerRef.current !== null) {
+            window.clearTimeout(bombTimerRef.current);
+          }
+          bombTimerRef.current = window.setTimeout(() => {
+            bombTimerRef.current = null;
+            setBombedPlayerId(null);
+            setViewerBombedFlash(false);
+          }, 1500);
+        }
+      }
+      if (ev.type === "trick_cleared") {
+        lastTrackedLastPlayedByRef.current = null;
+        if (lastTrickSnapshotRef.current) {
+          const snap = lastTrickSnapshotRef.current;
+          setHeldTrickWin(snap);
+          setHeldClearPlays3d([
+            {
+              playKey: `winhold:${snap.winnerId}:${snap.cards.map((c) => c.instanceId).join(",")}`,
+              actorId: snap.winnerId,
+              cards: snap.cards
+            }
+          ]);
+          if (trickHoldTimerRef.current !== null) {
+            window.clearTimeout(trickHoldTimerRef.current);
+          }
+          trickHoldTimerRef.current = window.setTimeout(() => {
+            trickHoldTimerRef.current = null;
+            setHeldTrickWin(null);
+            setHeldClearPlays3d(null);
+          }, 1450);
+        }
+      }
+      if (ev.type === "exchange_exempted") {
+        const key = `exempt:${ev.roundNumber}:${ev.lowPlayerId}`;
+        if (key !== lastShownExchangeKeyRef.current) {
+          lastShownExchangeKeyRef.current = key;
+          const lowName =
+            displayState?.players.find((p) => p.playerId === ev.lowPlayerId)
+              ?.displayName ?? "Player";
+          const leadName =
+            displayState?.players.find(
+              (p) => p.playerId === (ev.leaderPlayerId ?? ev.highPlayerId)
+            )?.displayName ?? "King";
+          setExchangeBanner({
+            id: key,
+            kind: "exemption",
+            title: `${ev.label}!`,
+            subtitle: `${lowName} was dealt both Jokers — no exchange! ${leadName} leads.`
+          });
+          if (exchangeBannerTimerRef.current !== null) {
+            window.clearTimeout(exchangeBannerTimerRef.current);
+          }
+          exchangeBannerTimerRef.current = window.setTimeout(() => {
+            exchangeBannerTimerRef.current = null;
+            setExchangeBanner(null);
+          }, 5500);
+        }
+      }
+    }
+
     const didClear = added.some(
       (ev) =>
         ev.type === "effect_triggered" &&
@@ -284,10 +427,87 @@ export function MatchTableView() {
   const sortedHand = useMemo(
     () =>
       displayState
-        ? sortHand(displayState.viewerHand, handSortMode, isColorOnly)
+        ? sortHand(
+            displayState.viewerHand,
+            handSortMode,
+            isColorOnly,
+            customCardOrder
+          )
         : [],
-    [displayState, handSortMode, isColorOnly]
+    [displayState, handSortMode, isColorOnly, customCardOrder]
   );
+
+  // Brief ~850ms beat on final play before showing RoundSummaryOverlay
+  useEffect(() => {
+    if (displayState?.phase === "round_summary") {
+      setShowRoundSummaryPanel(false);
+      if (summaryBeatTimerRef.current !== null) {
+        window.clearTimeout(summaryBeatTimerRef.current);
+      }
+      summaryBeatTimerRef.current = window.setTimeout(() => {
+        summaryBeatTimerRef.current = null;
+        setShowRoundSummaryPanel(true);
+      }, 850);
+    } else {
+      if (summaryBeatTimerRef.current !== null) {
+        window.clearTimeout(summaryBeatTimerRef.current);
+        summaryBeatTimerRef.current = null;
+      }
+      setShowRoundSummaryPanel(false);
+    }
+  }, [displayState?.phase, displayState?.roundNumber]);
+
+  // Show public King/Beggar exchange reveal banner right after exchange completes
+  useEffect(() => {
+    const reveals = displayState?.lastExchangeReveals ?? [];
+    if (!displayState || reveals.length === 0) return;
+    if (
+      displayState.phase !== "hand_arrange" &&
+      displayState.phase !== "playing"
+    ) {
+      return;
+    }
+    const latest = reveals[reveals.length - 1]!;
+    const key = `reveal:${latest.exchangeId}:${latest.roundNumber}`;
+    if (key === lastShownExchangeKeyRef.current) return;
+    lastShownExchangeKeyRef.current = key;
+    const lowName =
+      displayState.players.find((p) => p.playerId === latest.lowPlayerId)
+        ?.displayName ?? "Beggar";
+    const highName =
+      displayState.players.find((p) => p.playerId === latest.highPlayerId)
+        ?.displayName ?? "King";
+    setExchangeBanner({
+      id: key,
+      kind: "reveal",
+      title: `Round ${latest.roundNumber} Exchange`,
+      subtitle: `${lowName} ↔ ${highName}`,
+      givenCards: latest.transferredToHigh,
+      returnedCards: latest.returnedToLow
+    });
+    if (exchangeBannerTimerRef.current !== null) {
+      window.clearTimeout(exchangeBannerTimerRef.current);
+    }
+    exchangeBannerTimerRef.current = window.setTimeout(() => {
+      exchangeBannerTimerRef.current = null;
+      setExchangeBanner(null);
+    }, 6500);
+  }, [displayState?.lastExchangeReveals, displayState?.phase, displayState?.roundNumber]);
+
+  // Trigger dealing animation on Round 1 when deckCut is disabled
+  useEffect(() => {
+    if (!displayState || Boolean(displayState.casino)) return;
+    if (
+      (displayState.phase === "playing" || displayState.phase === "hand_arrange") &&
+      displayState.roundNumber > lastDealtRoundRef.current &&
+      !displayState.deckCut
+    ) {
+      lastDealtRoundRef.current = displayState.roundNumber;
+      setDealAnimNonce((n) => n + 1);
+    } else if (displayState.deckCut?.completedCutIndex != null) {
+      lastDealtRoundRef.current = displayState.roundNumber;
+    }
+  }, [displayState?.roundNumber, displayState?.phase, displayState?.deckCut, displayState?.casino]);
 
   const opponents = useMemo(
     () =>
@@ -368,7 +588,7 @@ export function MatchTableView() {
     [displayState, selectedCardIds]
   );
 
-  const handlePlayClick = () => {
+  const handlePlayClick = (slamIntensity = 0) => {
     if (selectedCardIds.length === 0) return;
     const target = getWildDeclarationTarget(selectedCards, definition);
     if (target) {
@@ -377,7 +597,8 @@ export function MatchTableView() {
     }
     void submitIntent({
       type: "play_cards",
-      cardIds: selectedCardIds
+      cardIds: selectedCardIds,
+      ...(slamIntensity >= 0.25 ? { slamIntensity } : {})
     });
   };
 
@@ -408,7 +629,23 @@ export function MatchTableView() {
       !isCasinoMode && !isSpectator && tableInfoTab === null && displayState
         ? () => {
             if (isSubmittingIntent) return;
-            if (displayState.phase === "card_exchange") {
+            if (displayState.phase === "hand_arrange") {
+              if (
+                !displayState.handArrange?.readyPlayerIds.includes(
+                  displayState.viewerPlayerId
+                )
+              ) {
+                void submitIntent({ type: "ready_hand" });
+              }
+            } else if (displayState.phase === "round_summary") {
+              if (
+                !displayState.roundSummary?.readyPlayerIds.includes(
+                  displayState.viewerPlayerId
+                )
+              ) {
+                void submitIntent({ type: "continue_round" });
+              }
+            } else if (displayState.phase === "card_exchange") {
               const activeExchange = displayState.pendingExchanges.find(
                 (ex) =>
                   (ex.step === "low_gives_highest" &&
@@ -541,7 +778,9 @@ export function MatchTableView() {
           ? "Four of a Kind"
           : evaluated.kind === "straight_flush"
             ? "Straight Flush"
-            : evaluated.kind.charAt(0).toUpperCase() + evaluated.kind.slice(1);
+            : evaluated.kind === "flanked_triple"
+              ? "Triple Bridge"
+              : evaluated.kind.charAt(0).toUpperCase() + evaluated.kind.slice(1);
       const label =
         evaluated.overrideTier >= 1
           ? `Bomb · ${shapeName}`
@@ -552,9 +791,17 @@ export function MatchTableView() {
           displayState.activeTrick.combo,
           definition.playRules
         );
-        return beats
-          ? { label, valid: true }
-          : { label: `${label} · too low`, valid: false };
+        if (beats) return { label, valid: true };
+        const matchedRule = definition.playRules.combos.find(
+          (c) => c.id === evaluated.ruleId
+        );
+        const stepHint =
+          matchedRule?.overrideComparison === "step_by_one" &&
+          evaluated.kind === displayState.activeTrick.combo.kind &&
+          evaluated.compareValue > displayState.activeTrick.combo.compareValue + 1
+            ? "must be +1 rank"
+            : "too low";
+        return { label: `${label} · ${stepHint}`, valid: false };
       }
       return { label, valid: true };
     }
@@ -647,6 +894,18 @@ export function MatchTableView() {
       if (skipTimerRef.current !== null) {
         window.clearTimeout(skipTimerRef.current);
       }
+      if (bombTimerRef.current !== null) {
+        window.clearTimeout(bombTimerRef.current);
+      }
+      if (trickHoldTimerRef.current !== null) {
+        window.clearTimeout(trickHoldTimerRef.current);
+      }
+      if (summaryBeatTimerRef.current !== null) {
+        window.clearTimeout(summaryBeatTimerRef.current);
+      }
+      if (exchangeBannerTimerRef.current !== null) {
+        window.clearTimeout(exchangeBannerTimerRef.current);
+      }
     };
   }, []);
 
@@ -657,11 +916,15 @@ export function MatchTableView() {
     const isMatchTop = definition?.playRules.mode === "match_top";
     const activePlays =
       displayState.activeTrick.plays.length > 0
-        ? displayState.activeTrick.plays.map((p, idx) => ({
-            playKey: `${displayState.roundNumber}:${idx}:${p.playerId}:${p.cards.map((c) => c.instanceId).join(",")}`,
-            actorId: p.playerId,
-            cards: p.cards
-          }))
+        ? displayState.activeTrick.plays.map((p, idx) => {
+            const sig = `${p.playerId}:${p.cards.map((c) => c.instanceId).join(",")}`;
+            return {
+              playKey: `${displayState.roundNumber}:${idx}:${sig}`,
+              actorId: p.playerId,
+              cards: p.cards,
+              slamIntensity: slamByPlaySig[sig]
+            };
+          })
         : heldClearPlays3d && heldClearPlays3d.length > 0
           ? heldClearPlays3d
           : isMatchTop && discardHistory3d.length > 0
@@ -685,7 +948,15 @@ export function MatchTableView() {
         !(
           displayState.hasDrawnThisTurn &&
           displayState.pendingDrawPenalty === 0
-        )
+        ),
+      dealAnim:
+        dealAnimNonce > 0
+          ? {
+              nonce: dealAnimNonce,
+              seatOrder: [...opponents.map((o) => o.playerId), "viewer"],
+              cardsPerSeat: 3
+            }
+          : null
     };
   }, [
     effectiveView,
@@ -694,7 +965,10 @@ export function MatchTableView() {
     heldClearPlays3d,
     discardHistory3d,
     definition?.playRules.mode,
-    isViewerTurn
+    isViewerTurn,
+    slamByPlaySig,
+    dealAnimNonce,
+    opponents
   ]);
 
   const seatActionCounts = useMemo(() => {
@@ -739,6 +1013,8 @@ export function MatchTableView() {
         isFoldedOrPassed: opp.finishedPlacement === null && opp.hasPassed,
         isLowCardAlert: Boolean(lowCardMode && opp.handCount === 1),
         isSkipped: skippedPlayerId === opp.playerId,
+        isBombed: bombedPlayerId === opp.playerId,
+        bombedNonce: bombedNonces[opp.playerId] ?? 0,
         handCount: opp.handCount,
         lastActionNonce: seatActionCounts.get(opp.playerId) ?? 0,
         secondarySummary: `${opp.score} pts · ${opp.handCount} card${opp.handCount === 1 ? "" : "s"}`,
@@ -759,6 +1035,8 @@ export function MatchTableView() {
     hasTeams,
     viewerTeamId,
     skippedPlayerId,
+    bombedPlayerId,
+    bombedNonces,
     seatActionCounts,
     rankTitleByPlayerId,
     activeTurnDeadline,
@@ -785,9 +1063,44 @@ export function MatchTableView() {
         )
       : undefined;
 
+  const activeHighExchange =
+    displayState.phase === "card_exchange"
+      ? displayState.pendingExchanges.find(
+          (ex) =>
+            ex.step === "high_returns_any" &&
+            ex.highPlayerId === displayState.viewerPlayerId
+        )
+      : undefined;
+
   const exchangeHighestIds = activeLowExchange
     ? getHighestRankCardIds(displayState.viewerHand, activeLowExchange.count)
     : [];
+
+  const exchangeDisabledIds: string[] = (() => {
+    if (
+      !activeHighExchange ||
+      activeHighExchange.highGivesMaxRankValue === null ||
+      activeHighExchange.highGivesMaxRankValue === undefined
+    ) {
+      return [];
+    }
+    const eligible = new Set(
+      getEligibleHighReturnCards(
+        displayState.viewerHand,
+        activeHighExchange.count,
+        activeHighExchange.highGivesMaxRankValue
+      ).map((c) => c.instanceId)
+    );
+    return displayState.viewerHand
+      .filter((c) => !eligible.has(c.instanceId))
+      .map((c) => c.instanceId);
+  })();
+
+  const viewerArrangeReady = Boolean(
+    displayState.handArrange?.readyPlayerIds.includes(
+      displayState.viewerPlayerId
+    )
+  );
 
   const handleWildSelect = (choice: string) => {
     if (!wildPickerTarget) return;
@@ -854,7 +1167,9 @@ export function MatchTableView() {
             {displayState.sessionEndMode === "unlimited" ||
             displayState.sessionEndMode === "elimination"
               ? ""
-              : `/${displayState.totalRounds}`}
+              : displayState.sessionEndMode === "target_points"
+                ? ` · Goal ${displayState.targetPoints} pts`
+                : `/${displayState.totalRounds}`}
           </span>
           {hasTeams && (
             <div
@@ -1128,6 +1443,63 @@ export function MatchTableView() {
         </div>
       )}
 
+      {/* Viewer Bomb Victim Comic Flash */}
+      {viewerBombedFlash && (
+        <div
+          data-testid="viewer-bombed-flash"
+          aria-live="assertive"
+          className="pointer-events-none fixed left-1/2 top-24 z-50 -translate-x-1/2 animate-bounce rounded-full border-2 border-[#EF4444] bg-[#FAF8F4] px-5 py-1.5 font-['Space_Grotesk'] text-sm font-black uppercase tracking-wider text-[#D64550] shadow-2xl"
+        >
+          !? BOMBED!
+        </div>
+      )}
+
+      {/* Public Exchange Reveal / Double-Joker Immunity Banner */}
+      {exchangeBanner && (
+        <div
+          data-testid="public-exchange-banner"
+          className="mx-auto mt-2 flex w-full max-w-2xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-primary)]/50 bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl backdrop-blur-md"
+        >
+          <div className="min-w-0">
+            <p className="font-['Space_Grotesk'] text-xs font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+              {exchangeBanner.title}
+            </p>
+            <p className="text-xs text-[var(--text-primary)]">
+              {exchangeBanner.subtitle}
+            </p>
+          </div>
+          {exchangeBanner.kind === "reveal" && (
+            <div className="flex items-center gap-2">
+              {exchangeBanner.givenCards?.map((c) => (
+                <PlayingCard key={c.instanceId} card={c} size="sm" />
+              ))}
+              <span className="text-xs font-bold text-[var(--accent-primary)]">
+                ↔
+              </span>
+              {exchangeBanner.returnedCards?.map((c) => (
+                <PlayingCard key={c.instanceId} card={c} size="sm" />
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setExchangeBanner(null)}
+            aria-label="Dismiss exchange reveal"
+            className="rounded-lg p-1 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* 2D Clockwise 1-by-1 Dealing Animation */}
+      {effectiveView !== "lounge-3d" && !isCasinoMode && (
+        <DealingOverlay
+          dealNonce={dealAnimNonce}
+          seatCoords={seatPositions}
+        />
+      )}
+
       {/* Mode-Specific Table Arena */}
       {displayState.casino?.mode === "blackjack_table" ? (
         <Suspense fallback={<TableLoadingFallback />}>
@@ -1215,8 +1587,63 @@ export function MatchTableView() {
                 onClickDrawPile={() => void submitIntent({ type: "draw_card" })}
                 onWebGLFallback={handleWebGLFallback}
                 seats={lounge3dSeats}
+                trickHudSlot={
+                  displayState.phase === "playing" ? (
+                    <CenterPile
+                      state={displayState}
+                      definition={definition}
+                      recentEvents={recentEvents}
+                      isViewerTurn={isViewerTurn}
+                      lastActorSlot={lastActorSlot}
+                      compact3dMode
+                      heldTrickWin={heldTrickWin}
+                      onDrawCard={() => void submitIntent({ type: "draw_card" })}
+                    />
+                  ) : undefined
+                }
                 tableSurfaceSlot={
-                  !isSpectator && displayState.phase === "card_exchange" ? (
+                  displayState.phase === "deck_cut" && !isSpectator ? (
+                    <div className="pointer-events-auto mx-auto">
+                      <DeckCutOverlay
+                        state={displayState}
+                        isSubmitting={isSubmittingIntent}
+                        onCutDeck={(cutIndex) =>
+                          void submitIntent({ type: "cut_deck", cutIndex })
+                        }
+                      />
+                    </div>
+                  ) : displayState.phase === "hand_arrange" && !isSpectator ? (
+                    <div
+                      data-testid="hand-arrange-banner"
+                      className="pointer-events-auto mx-auto flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[var(--accent-primary)]/45 bg-[#12141a]/92 px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md"
+                    >
+                      <span className="font-semibold text-[var(--text-primary)]">
+                        Arrange your hand before Round {displayState.roundNumber} starts
+                      </span>
+                      {activeTurnDeadline?.playerId === "__phase_arrange__" && (
+                        <TurnTimerBadge deadline={activeTurnDeadline} compact />
+                      )}
+                      <button
+                        type="button"
+                        disabled={viewerArrangeReady || isSubmittingIntent}
+                        data-testid="hand-arrange-ready-btn"
+                        onClick={() => void submitIntent({ type: "ready_hand" })}
+                        className="rounded-xl bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                      >
+                        {viewerArrangeReady ? "Ready ✓" : "Ready to Play"}
+                      </button>
+                    </div>
+                  ) : displayState.phase === "round_summary" && showRoundSummaryPanel ? (
+                    <div className="pointer-events-auto mx-auto">
+                      <RoundSummaryOverlay
+                        state={displayState}
+                        isSubmitting={isSubmittingIntent}
+                        onContinue={() =>
+                          void submitIntent({ type: "continue_round" })
+                        }
+                      />
+                    </div>
+                  ) : !isSpectator && displayState.phase === "card_exchange" ? (
                     <div className="pointer-events-auto mx-auto">
                       <CardExchangePanel
                         state={displayState}
@@ -1231,17 +1658,7 @@ export function MatchTableView() {
                         }
                       />
                     </div>
-                  ) : (
-                    <CenterPile
-                      state={displayState}
-                      definition={definition}
-                      recentEvents={recentEvents}
-                      isViewerTurn={isViewerTurn}
-                      lastActorSlot={lastActorSlot}
-                      compact3dMode
-                      onDrawCard={() => void submitIntent({ type: "draw_card" })}
-                    />
-                  )
+                  ) : undefined
                 }
                 bottomHandSlot={
                   !isSpectator ? (
@@ -1257,8 +1674,10 @@ export function MatchTableView() {
                         highlightedCardIds={exchangeHighestIds}
                         highlightBadge="Highest"
                         dimmedCardIds={dimmedCardIds}
+                        disabledCardIds={exchangeDisabledIds}
                         onToggleCard={toggleCardSelection}
                         onSetSelectedCardIds={setSelectedCardIds}
+                        onReorderCards={setCustomCardOrder}
                         onClearSelection={clearSelectedCards}
                         onChangeSortMode={setHandSortMode}
                       />
@@ -1308,6 +1727,7 @@ export function MatchTableView() {
                     rankTitle={rankTitleByPlayerId[opp.playerId] ?? null}
                     isLowCardAlert={definition?.playRules.mode === "match_top" || definition?.playRules.mode === "climb_combo"}
                     isSkipped={skippedPlayerId === opp.playerId}
+                    isBombed={bombedPlayerId === opp.playerId}
                     turnDeadline={activeTurnDeadline}
                     reaction={activeReactions[opp.playerId]}
                     avatar={lobbyPlayer?.avatar ?? null}
@@ -1351,6 +1771,7 @@ export function MatchTableView() {
                       rankTitle={rankTitleByPlayerId[opp.playerId] ?? null}
                       isLowCardAlert={definition?.playRules.mode === "match_top" || definition?.playRules.mode === "climb_combo"}
                       isSkipped={skippedPlayerId === opp.playerId}
+                      isBombed={bombedPlayerId === opp.playerId}
                       turnDeadline={activeTurnDeadline}
                       reaction={activeReactions[opp.playerId]}
                       avatar={lobbyPlayer?.avatar ?? null}
@@ -1361,7 +1782,48 @@ export function MatchTableView() {
               })}
 
               <div className="table-felt table-felt-rim relative mx-auto flex min-h-[210px] w-full max-w-4xl items-center justify-center rounded-[48px] px-4 py-5 sm:min-h-[260px] sm:rounded-[112px]">
-                {!isSpectator && displayState.phase === "card_exchange" ? (
+                {displayState.phase === "deck_cut" && !isSpectator ? (
+                  <DeckCutOverlay
+                    state={displayState}
+                    isSubmitting={isSubmittingIntent}
+                    onCutDeck={(cutIndex) =>
+                      void submitIntent({ type: "cut_deck", cutIndex })
+                    }
+                  />
+                ) : displayState.phase === "hand_arrange" && !isSpectator ? (
+                  <div
+                    data-testid="hand-arrange-banner"
+                    className="flex flex-col items-center gap-3 rounded-2xl border border-[var(--accent-primary)]/45 bg-[var(--bg-surface)]/95 px-6 py-5 text-center shadow-2xl"
+                  >
+                    <p className="font-['Space_Grotesk'] text-base font-bold text-[var(--text-primary)]">
+                      Arrange Your Hand
+                    </p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Sort or drag cards into your preferred order before Round{" "}
+                      {displayState.roundNumber} begins.
+                    </p>
+                    {activeTurnDeadline?.playerId === "__phase_arrange__" && (
+                      <TurnTimerBadge deadline={activeTurnDeadline} variant="bar" />
+                    )}
+                    <button
+                      type="button"
+                      disabled={viewerArrangeReady || isSubmittingIntent}
+                      data-testid="hand-arrange-ready-btn"
+                      onClick={() => void submitIntent({ type: "ready_hand" })}
+                      className="rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60"
+                    >
+                      {viewerArrangeReady ? "Ready ✓" : "Ready to Play"}
+                    </button>
+                  </div>
+                ) : displayState.phase === "round_summary" && showRoundSummaryPanel ? (
+                  <RoundSummaryOverlay
+                    state={displayState}
+                    isSubmitting={isSubmittingIntent}
+                    onContinue={() =>
+                      void submitIntent({ type: "continue_round" })
+                    }
+                  />
+                ) : !isSpectator && displayState.phase === "card_exchange" ? (
                   <CardExchangePanel
                     state={displayState}
                     selectedCardIds={selectedCardIds}
@@ -1381,6 +1843,7 @@ export function MatchTableView() {
                     recentEvents={recentEvents}
                     isViewerTurn={isViewerTurn}
                     lastActorSlot={lastActorSlot}
+                    heldTrickWin={heldTrickWin}
                     onDrawCard={() => void submitIntent({ type: "draw_card" })}
                   />
                 )}
@@ -1451,8 +1914,10 @@ export function MatchTableView() {
                 highlightedCardIds={exchangeHighestIds}
                 highlightBadge="Highest"
                 dimmedCardIds={dimmedCardIds}
+                disabledCardIds={exchangeDisabledIds}
                 onToggleCard={toggleCardSelection}
                 onSetSelectedCardIds={setSelectedCardIds}
+                onReorderCards={setCustomCardOrder}
                 onClearSelection={clearSelectedCards}
                 onChangeSortMode={setHandSortMode}
               />

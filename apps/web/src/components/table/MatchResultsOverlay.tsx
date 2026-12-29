@@ -103,8 +103,12 @@ export function MatchResultsOverlay({
                   : "Match Complete"}
           </h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            {matchResult.presetName} · {matchResult.roundsPlayed}{" "}
-            {isCasino ? "hand" : "round"}
+            {matchResult.presetName} ·{" "}
+            {matchResult.houseRulesApplied.matchEndMode === "target_points" &&
+            matchResult.houseRulesApplied.targetPoints !== undefined
+              ? `First to ${String(matchResult.houseRulesApplied.targetPoints)} pts · `
+              : ""}
+            {matchResult.roundsPlayed} {isCasino ? "hand" : "round"}
             {matchResult.roundsPlayed === 1 ? "" : "s"} played
           </p>
         </div>

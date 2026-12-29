@@ -3,7 +3,7 @@ import {
   createBlackjackMatchState,
   validateBlackjackIntent
 } from "./blackjack-engine.js";
-import { canBeatCombo, evaluateCombo } from "./combos.js";
+import { canBeatCombo, evaluateCombo, orderComboCards } from "./combos.js";
 import { buildDeckInstances } from "./deck.js";
 import {
   cardHasEffect,
@@ -29,12 +29,15 @@ import type {
   CardInstance,
   EngineEvent,
   EvaluatedCombo,
+  ExchangeExemptionNotice,
   MatchState,
   MoveValidationResult,
   PendingExchange,
   PlayerInput,
   PlayerIntent,
   PlayerState,
+  RoundSummaryEntry,
+  RoundSummaryTeamEntry,
   TeamState
 } from "./types.js";
 
@@ -172,23 +175,26 @@ function findCardHolderIndex(
   };
 }
 
-function dealRound(
+function prepareShuffledDeck(
+  definition: GameDefinition,
+  rngState: RngState
+): { deck: CardInstance[]; rngState: RngState } {
+  const rawDeck = buildDeckInstances(definition);
+  const shuffled = shuffleCards(rawDeck, rngState);
+  return { deck: shuffled.items, rngState: shuffled.nextState };
+}
+
+function dealFromDeck(
   definition: GameDefinition,
   players: PlayerState[],
-  rngState: RngState,
+  deck: readonly CardInstance[],
   roundNumber = 1
 ): {
   drawPile: CardInstance[];
   playPile: CardInstance[];
   activeSuit: string | null;
   activeColor: string | null;
-  rngState: RngState;
 } {
-  const rawDeck = buildDeckInstances(definition);
-  const shuffled = shuffleCards(rawDeck, rngState);
-  const deck = shuffled.items;
-  let nextRng = shuffled.nextState;
-
   for (const player of players) {
     player.hand = [];
     player.hasPassed = false;
@@ -241,9 +247,56 @@ function dealRound(
     drawPile,
     playPile,
     activeSuit,
-    activeColor,
-    rngState: nextRng
+    activeColor
   };
+}
+
+function determineDeckCutterPlayerId(
+  definition: GameDefinition,
+  players: readonly PlayerState[],
+  roundNumber: number,
+  previousRoundFinishedOrder: readonly string[]
+): string {
+  if (players.length === 0) return "";
+  const rule = definition.deal.deckCut?.cutter ?? "previous_loser_or_rotate";
+  if (rule === "seat_zero" || roundNumber <= 1) {
+    return players[0]!.playerId;
+  }
+  if (rule === "previous_loser_or_rotate") {
+    const loserId =
+      previousRoundFinishedOrder[previousRoundFinishedOrder.length - 1];
+    if (loserId && players.some((p) => p.playerId === loserId)) {
+      return loserId;
+    }
+  }
+  return players[(roundNumber - 1) % players.length]!.playerId;
+}
+
+export function getEligibleHighReturnCards(
+  hand: readonly CardInstance[],
+  count: number,
+  maxRankValue?: number | null | undefined
+): CardInstance[] {
+  if (maxRankValue === null || maxRankValue === undefined) {
+    return [...hand];
+  }
+  const underCap = hand.filter((c) => c.rankValue <= maxRankValue);
+  if (underCap.length >= count) {
+    return underCap;
+  }
+  const needed = count - underCap.length;
+  const aboveCapSorted = hand
+    .filter((c) => c.rankValue > maxRankValue)
+    .sort((a, b) => a.rankValue - b.rankValue);
+  if (aboveCapSorted.length === 0) {
+    return underCap;
+  }
+  const cutoffIdx = Math.min(aboveCapSorted.length - 1, Math.max(0, needed - 1));
+  const cutoffRank = aboveCapSorted[cutoffIdx]!.rankValue;
+  return [
+    ...underCap,
+    ...aboveCapSorted.filter((c) => c.rankValue <= cutoffRank)
+  ];
 }
 
 function determineLeaderIndex(
@@ -310,20 +363,46 @@ function buildPendingExchanges(
   roundNumber: number,
   previousRoundFinishedOrder: readonly string[],
   teams?: readonly TeamState[]
-): PendingExchange[] {
+): {
+  exchanges: PendingExchange[];
+  exemptions: ExchangeExemptionNotice[];
+  exemptLeaderOverrideId: string | null;
+} {
   if (
     roundNumber <= 1 ||
     !definition.roundRules.betweenRoundsExchange.enabled ||
     previousRoundFinishedOrder.length < 2
   ) {
-    return [];
+    return { exchanges: [], exemptions: [], exemptLeaderOverrideId: null };
   }
+
+  const exemptionRule = definition.roundRules.betweenRoundsExchange.exemption;
+  const checkExemption = (
+    highPlayer: PlayerState,
+    lowPlayer: PlayerState
+  ): ExchangeExemptionNotice | null => {
+    if (!exemptionRule?.enabled) return null;
+    const hasAllRequired = exemptionRule.requiredTemplateIds.every((tplId) =>
+      lowPlayer.hand.some((c) => c.templateId === tplId)
+    );
+    if (!hasAllRequired) return null;
+    return {
+      roundNumber,
+      lowPlayerId: lowPlayer.playerId,
+      highPlayerId: highPlayer.playerId,
+      label: exemptionRule.label,
+      requiredTemplateIds: [...exemptionRule.requiredTemplateIds]
+    };
+  };
+
+  const exemptions: ExchangeExemptionNotice[] = [];
+  let exemptLeaderOverrideId: string | null = null;
 
   const isTeamMatch = (teams?.length ?? 0) >= 2;
   if (isTeamMatch && teams) {
     const exchangeMode = definition.teamRules.teammateExchangeMode;
     if (exchangeMode === "none") {
-      return [];
+      return { exchanges: [], exemptions: [], exemptLeaderOverrideId: null };
     }
     if (exchangeMode === "losing_team_to_winning_team") {
       const rankedTeams = [...teams].sort((a, b) => {
@@ -334,7 +413,7 @@ function buildPendingExchanges(
       const winningTeam = rankedTeams[0];
       const losingTeam = rankedTeams[rankedTeams.length - 1];
       if (!winningTeam || !losingTeam || winningTeam.teamId === losingTeam.teamId) {
-        return [];
+        return { exchanges: [], exemptions: [], exemptLeaderOverrideId: null };
       }
 
       const orderIndex = new Map(
@@ -366,18 +445,31 @@ function buildPendingExchanges(
         ) {
           continue;
         }
+        const exemptionNotice = checkExemption(highPlayer, lowPlayer);
+        if (exemptionNotice) {
+          exemptions.push(exemptionNotice);
+          if (
+            i === 0 &&
+            exemptionRule?.leaderOnExempt === "high_player"
+          ) {
+            exemptLeaderOverrideId = highPlayer.playerId;
+          }
+          continue;
+        }
         exchanges.push({
           id: `ex-r${roundNumber}-${i}`,
           highPlayerId,
           lowPlayerId,
           count: tier.count,
+          highGivesMaxRankValue: tier.highGivesMaxRankValue ?? null,
           step: "low_gives_highest",
           transferredToHigh: [],
           returnedToLow: []
         });
       }
-      return exchanges;
+      return { exchanges, exemptions, exemptLeaderOverrideId };
     }
+    // "placement_order" and "individual" both fall through to exact placement pairing
   }
 
   const exchanges: PendingExchange[] = [];
@@ -413,18 +505,197 @@ function buildPendingExchanges(
       continue;
     }
 
+    const exemptionNotice = checkExemption(highPlayer, lowPlayer);
+    if (exemptionNotice) {
+      exemptions.push(exemptionNotice);
+      if (i === 0 && exemptionRule?.leaderOnExempt === "high_player") {
+        exemptLeaderOverrideId = highPlayer.playerId;
+      }
+      continue;
+    }
+
     exchanges.push({
       id: `ex-r${roundNumber}-${i}`,
       highPlayerId,
       lowPlayerId,
       count: tier.count,
+      highGivesMaxRankValue: tier.highGivesMaxRankValue ?? null,
       step: "low_gives_highest",
       transferredToHigh: [],
       returnedToLow: []
     });
   }
 
-  return exchanges;
+  return { exchanges, exemptions, exemptLeaderOverrideId };
+}
+
+function enterArrangeOrPlaying(state: MatchState, events: EngineEvent[]): void {
+  const def = state.definition;
+  if (def.roundRules.handArrange?.enabled) {
+    state.phase = "hand_arrange";
+    state.handArrange = {
+      readyPlayerIds: [],
+      durationSeconds: def.roundRules.handArrange.durationSeconds
+    };
+    events.push({
+      type: "hand_arrange_started",
+      roundNumber: state.roundNumber,
+      durationSeconds: def.roundRules.handArrange.durationSeconds
+    });
+    return;
+  }
+  enterPlayingPhase(state, events);
+}
+
+function enterPlayingPhase(state: MatchState, events: EngineEvent[]): void {
+  state.handArrange = null;
+  state.phase = "playing";
+  const overrideLeaderId = state.exemptLeaderOverrideId;
+  state.exemptLeaderOverrideId = null;
+
+  if (overrideLeaderId) {
+    const idx = state.players.findIndex((p) => p.playerId === overrideLeaderId);
+    if (idx >= 0) {
+      state.currentTurnIndex = idx;
+      events.push({
+        type: "round_started",
+        roundNumber: state.roundNumber,
+        leaderPlayerId: overrideLeaderId
+      });
+      return;
+    }
+  }
+
+  const leader = determineLeaderIndex(
+    state.definition,
+    state.players,
+    state.roundNumber,
+    state.previousRoundFinishedOrder,
+    state.rngState
+  );
+  state.currentTurnIndex = leader.leaderIndex;
+  state.rngState = leader.rngState;
+  events.push({
+    type: "round_started",
+    roundNumber: state.roundNumber,
+    leaderPlayerId: state.players[state.currentTurnIndex]!.playerId
+  });
+}
+
+function afterDealTransition(state: MatchState, events: EngineEvent[]): void {
+  const built = buildPendingExchanges(
+    state.definition,
+    state.players,
+    state.roundNumber,
+    state.previousRoundFinishedOrder,
+    state.teams
+  );
+  state.exchangeExemptions = built.exemptions;
+  state.exemptLeaderOverrideId = built.exemptLeaderOverrideId;
+  state.lastExchangeReveals = [];
+
+  for (const notice of built.exemptions) {
+    events.push({
+      type: "exchange_exempted",
+      roundNumber: notice.roundNumber,
+      lowPlayerId: notice.lowPlayerId,
+      highPlayerId: notice.highPlayerId,
+      label: notice.label,
+      requiredTemplateIds: [...notice.requiredTemplateIds],
+      leaderPlayerId: built.exemptLeaderOverrideId
+    });
+  }
+
+  if (built.exchanges.length > 0) {
+    state.pendingExchanges = built.exchanges;
+    state.phase = "card_exchange";
+    events.push({
+      type: "exchange_started",
+      roundNumber: state.roundNumber,
+      exchanges: built.exchanges.map((ex) => ({
+        exchangeId: ex.id,
+        highPlayerId: ex.highPlayerId,
+        lowPlayerId: ex.lowPlayerId,
+        count: ex.count
+      }))
+    });
+    return;
+  }
+
+  state.pendingExchanges = [];
+  enterArrangeOrPlaying(state, events);
+}
+
+function beginRoundSetup(state: MatchState, events: EngineEvent[]): void {
+  const prepared = prepareShuffledDeck(state.definition, state.rngState);
+  state.rngState = prepared.rngState;
+  state.pendingExchanges = [];
+  state.handArrange = null;
+  state.roundSummary = null;
+  state.lastExchangeReveals = [];
+  state.exchangeExemptions = [];
+  state.exemptLeaderOverrideId = null;
+
+  if (state.definition.deal.deckCut?.enabled && prepared.deck.length >= 2) {
+    for (const player of state.players) {
+      player.hand = [];
+      player.hasPassed = false;
+      player.finishedPlacement = null;
+    }
+    state.drawPile = [];
+    state.playPile = [];
+    state.activeSuit = null;
+    state.activeColor = null;
+
+    const cutterPlayerId = determineDeckCutterPlayerId(
+      state.definition,
+      state.players,
+      state.roundNumber,
+      state.previousRoundFinishedOrder
+    );
+    state.pendingCutDeck = prepared.deck;
+    state.deckCut = {
+      cutterPlayerId,
+      deckSize: prepared.deck.length,
+      completedCutIndex: null
+    };
+    state.phase = "deck_cut";
+    events.push({
+      type: "deck_cut_started",
+      roundNumber: state.roundNumber,
+      cutterPlayerId,
+      deckSize: prepared.deck.length
+    });
+    return;
+  }
+
+  state.pendingCutDeck = undefined;
+  state.deckCut = null;
+  const dealt = dealFromDeck(
+    state.definition,
+    state.players,
+    prepared.deck,
+    state.roundNumber
+  );
+  state.drawPile = dealt.drawPile;
+  state.playPile = dealt.playPile;
+  state.activeSuit = dealt.activeSuit;
+  state.activeColor = dealt.activeColor;
+  afterDealTransition(state, events);
+}
+
+function advanceToNextRound(state: MatchState, events: EngineEvent[]): void {
+  state.previousRoundFinishedOrder = [...state.roundFinishedOrder];
+  state.roundFinishedOrder = [];
+  state.roundNumber += 1;
+  state.roundTurnNumber = 0;
+  state.direction = state.definition.turnOrder.initialDirection;
+  state.activeTrick = createEmptyTrick();
+  state.discardPile = [];
+  state.pendingDrawPenalty = 0;
+  state.hasDrawnThisTurn = false;
+  state.roundSummary = null;
+  beginRoundSetup(state, events);
 }
 
 export interface CreateMatchOptions {
@@ -579,15 +850,6 @@ export function createMatch(
   }));
 
   const initialRng = normalizeSeed(options.seed);
-  const dealt = dealRound(definition, players, initialRng, 1);
-  const leader = determineLeaderIndex(
-    definition,
-    players,
-    1,
-    [],
-    dealt.rngState
-  );
-
   const startedAt = options.startedAt ?? new Date().toISOString();
   const state: MatchState = {
     matchId: options.matchId,
@@ -606,36 +868,38 @@ export function createMatch(
     roundTurnNumber: 0,
     players,
     teams,
-    currentTurnIndex: leader.leaderIndex,
+    currentTurnIndex: 0,
     direction: definition.turnOrder.initialDirection,
-    drawPile: dealt.drawPile,
-    playPile: dealt.playPile,
+    drawPile: [],
+    playPile: [],
     discardPile: [],
     activeTrick: createEmptyTrick(),
-    activeSuit: dealt.activeSuit,
-    activeColor: dealt.activeColor,
+    activeSuit: null,
+    activeColor: null,
     pendingDrawPenalty: 0,
     hasDrawnThisTurn: false,
     roundFinishedOrder: [],
     previousRoundFinishedOrder: [],
     pendingExchanges: [],
-    rngState: leader.rngState
+    deckCut: null,
+    handArrange: null,
+    roundSummary: null,
+    lastExchangeReveals: [],
+    exchangeExemptions: [],
+    exemptLeaderOverrideId: null,
+    rngState: initialRng
   };
 
-  const leaderPlayerId = players[leader.leaderIndex]!.playerId;
   const events: EngineEvent[] = [
     {
       type: "match_started",
       matchId: state.matchId,
       presetId: state.presetId,
       playerIds: players.map((p) => p.playerId)
-    },
-    {
-      type: "round_started",
-      roundNumber: 1,
-      leaderPlayerId
     }
   ];
+
+  beginRoundSetup(state, events);
 
   return { state, events };
 }
@@ -700,6 +964,78 @@ export function validateIntent(
     };
   }
 
+  if (state.phase === "deck_cut") {
+    if (intent.type !== "cut_deck") {
+      return {
+        valid: false,
+        code: "DECK_CUT_IN_PROGRESS",
+        message: "Waiting for the deck to be cut before dealing"
+      };
+    }
+    if (!state.deckCut || !state.pendingCutDeck) {
+      return {
+        valid: false,
+        code: "NO_DECK_TO_CUT",
+        message: "No deck cut is pending"
+      };
+    }
+    if (intent.playerId !== state.deckCut.cutterPlayerId) {
+      return {
+        valid: false,
+        code: "NOT_YOUR_TURN",
+        message: "Another player is cutting the deck"
+      };
+    }
+    if (
+      !Number.isInteger(intent.cutIndex) ||
+      intent.cutIndex < 1 ||
+      intent.cutIndex >= state.pendingCutDeck.length
+    ) {
+      return {
+        valid: false,
+        code: "INVALID_CUT_INDEX",
+        message: `Cut index must be between 1 and ${state.pendingCutDeck.length - 1}`
+      };
+    }
+    return { valid: true };
+  }
+
+  if (state.phase === "hand_arrange") {
+    if (intent.type !== "ready_hand") {
+      return {
+        valid: false,
+        code: "HAND_ARRANGE_IN_PROGRESS",
+        message: "Players are arranging their hands before Round play starts"
+      };
+    }
+    if (!state.players.some((p) => p.playerId === intent.playerId)) {
+      return {
+        valid: false,
+        code: "UNKNOWN_PLAYER",
+        message: `Unknown player '${intent.playerId}'`
+      };
+    }
+    return { valid: true };
+  }
+
+  if (state.phase === "round_summary") {
+    if (intent.type !== "continue_round") {
+      return {
+        valid: false,
+        code: "ROUND_SUMMARY_IN_PROGRESS",
+        message: "Reviewing round summary before next round starts"
+      };
+    }
+    if (!state.players.some((p) => p.playerId === intent.playerId)) {
+      return {
+        valid: false,
+        code: "UNKNOWN_PLAYER",
+        message: `Unknown player '${intent.playerId}'`
+      };
+    }
+    return { valid: true };
+  }
+
   if (state.phase === "card_exchange") {
     if (intent.type !== "exchange_cards") {
       return {
@@ -759,6 +1095,26 @@ export function validateIntent(
         code: "MUST_GIVE_HIGHEST_CARD",
         message: "Low-ranked player must give their highest-ranked card(s)"
       };
+    }
+
+    if (
+      exchange.step === "high_returns_any" &&
+      exchange.highGivesMaxRankValue !== null &&
+      exchange.highGivesMaxRankValue !== undefined
+    ) {
+      const eligible = getEligibleHighReturnCards(
+        player.hand,
+        exchange.count,
+        exchange.highGivesMaxRankValue
+      );
+      const eligibleIds = new Set(eligible.map((c) => c.instanceId));
+      if (!cards.every((c) => eligibleIds.has(c.instanceId))) {
+        return {
+          valid: false,
+          code: "EXCHANGE_CARD_TOO_HIGH",
+          message: `You must return a card ranked ${exchange.highGivesMaxRankValue} or lower`
+        };
+      }
     }
 
     return { valid: true };
@@ -1182,6 +1538,12 @@ function finalizeRoundAndAdvance(
 
   // Apply scoring and record placements
   const scoringMode = def.roundRules.scoring.mode;
+  const previousPlayerScores = new Map(
+    state.players.map((p) => [p.playerId, p.score])
+  );
+  const previousTeamScores = new Map(
+    (state.teams ?? []).map((t) => [t.teamId, t.score])
+  );
   const roundPointsByPlayer = new Map<string, number>();
   for (const player of state.players) {
     const placement = player.finishedPlacement ?? totalPlayers;
@@ -1201,6 +1563,7 @@ function finalizeRoundAndAdvance(
     roundPointsByPlayer.set(player.playerId, roundPoints);
   }
 
+  const teamSweepByTeam = new Map<string, { swept: boolean; sweepBonus: number; roundPoints: number }>();
   if (state.teams && state.teams.length >= 2) {
     const roundTeamScores: Array<{ team: TeamState; roundPoints: number; swept: boolean }> = [];
     for (const team of state.teams) {
@@ -1216,10 +1579,12 @@ function finalizeRoundAndAdvance(
         members.every(
           (m) => (m.finishedPlacement ?? totalPlayers) <= teamSize
         );
-      if (swept && def.teamRules.sweepBonus > 0) {
-        teamRoundPoints += def.teamRules.sweepBonus;
+      const sweepBonus = swept ? def.teamRules.sweepBonus : 0;
+      if (sweepBonus > 0) {
+        teamRoundPoints += sweepBonus;
       }
       team.score += teamRoundPoints;
+      teamSweepByTeam.set(team.teamId, { swept, sweepBonus, roundPoints: teamRoundPoints });
       roundTeamScores.push({ team, roundPoints: teamRoundPoints, swept });
     }
 
@@ -1259,70 +1624,80 @@ function finalizeRoundAndAdvance(
     placements: [...state.roundFinishedOrder]
   });
 
-  if (state.roundNumber >= def.roundRules.totalRounds) {
+  const endMode = def.roundRules.sessionEndMode;
+  const targetPointsGoal = def.roundRules.targetPoints ?? 21;
+  const reachedTargetPoints =
+    endMode === "target_points" &&
+    (state.teams && state.teams.length >= 2
+      ? state.teams.some((t) => t.score >= targetPointsGoal)
+      : state.players.some((p) => p.score >= targetPointsGoal));
+  const reachedFixedRounds =
+    endMode === "fixed_rounds" && state.roundNumber >= def.roundRules.totalRounds;
+
+  if (reachedTargetPoints || reachedFixedRounds) {
+    state.roundSummary = null;
     state.phase = "finished";
     state.finishedAt = nowIso;
     return { finished: true };
   }
 
-  // Setup next round
-  state.previousRoundFinishedOrder = [...state.roundFinishedOrder];
-  state.roundFinishedOrder = [];
-  state.roundNumber += 1;
-  state.roundTurnNumber = 0;
-  state.direction = def.turnOrder.initialDirection;
-  state.activeTrick = createEmptyTrick();
-  state.discardPile = [];
-  state.pendingDrawPenalty = 0;
-  state.hasDrawnThisTurn = false;
+  if (def.roundRules.roundSummary?.enabled) {
+    const entries: RoundSummaryEntry[] = [...state.players]
+      .sort(
+        (a, b) =>
+          (a.finishedPlacement ?? totalPlayers) -
+          (b.finishedPlacement ?? totalPlayers)
+      )
+      .map((p) => ({
+        playerId: p.playerId,
+        displayName: p.displayName,
+        teamId: p.teamId ?? null,
+        placement: p.finishedPlacement ?? totalPlayers,
+        previousScore: previousPlayerScores.get(p.playerId) ?? p.score,
+        roundPoints: roundPointsByPlayer.get(p.playerId) ?? 0,
+        newScore: p.score
+      }));
 
-  const dealt = dealRound(def, state.players, state.rngState, state.roundNumber);
-  state.drawPile = dealt.drawPile;
-  state.playPile = dealt.playPile;
-  state.activeSuit = dealt.activeSuit;
-  state.activeColor = dealt.activeColor;
-  state.rngState = dealt.rngState;
+    let teamEntries: RoundSummaryTeamEntry[] | undefined;
+    if (state.teams && state.teams.length >= 2) {
+      teamEntries = [...state.teams]
+        .map((t) => {
+          const meta = teamSweepByTeam.get(t.teamId) ?? {
+            swept: false,
+            sweepBonus: 0,
+            roundPoints: 0
+          };
+          return {
+            teamId: t.teamId,
+            name: t.name,
+            placement: t.roundPlacements[t.roundPlacements.length - 1] ?? 1,
+            previousScore: previousTeamScores.get(t.teamId) ?? t.score,
+            roundPoints: meta.roundPoints,
+            newScore: t.score,
+            swept: meta.swept,
+            sweepBonus: meta.sweepBonus
+          };
+        })
+        .sort((a, b) => a.placement - b.placement);
+    }
 
-  const exchanges = buildPendingExchanges(
-    def,
-    state.players,
-    state.roundNumber,
-    state.previousRoundFinishedOrder,
-    state.teams
-  );
-
-  if (exchanges.length > 0) {
-    state.pendingExchanges = exchanges;
-    state.phase = "card_exchange";
-    events.push({
-      type: "exchange_started",
+    state.roundSummary = {
       roundNumber: state.roundNumber,
-      exchanges: exchanges.map((ex) => ({
-        exchangeId: ex.id,
-        highPlayerId: ex.highPlayerId,
-        lowPlayerId: ex.lowPlayerId,
-        count: ex.count
-      }))
-    });
-  } else {
-    state.pendingExchanges = [];
-    state.phase = "playing";
-    const leader = determineLeaderIndex(
-      def,
-      state.players,
-      state.roundNumber,
-      state.previousRoundFinishedOrder,
-      state.rngState
-    );
-    state.currentTurnIndex = leader.leaderIndex;
-    state.rngState = leader.rngState;
+      entries,
+      ...(teamEntries ? { teamEntries } : {}),
+      readyPlayerIds: [],
+      durationSeconds: def.roundRules.roundSummary.durationSeconds
+    };
+    state.phase = "round_summary";
     events.push({
-      type: "round_started",
+      type: "round_summary_started",
       roundNumber: state.roundNumber,
-      leaderPlayerId: state.players[state.currentTurnIndex]!.playerId
+      durationSeconds: def.roundRules.roundSummary.durationSeconds
     });
+    return { finished: false };
   }
 
+  advanceToNextRound(state, events);
   return { finished: false };
 }
 
@@ -1367,6 +1742,74 @@ export function applyIntent(
   const events: EngineEvent[] = [];
   const nowIso = options.now ?? new Date().toISOString();
 
+  if (next.phase === "deck_cut" && intent.type === "cut_deck") {
+    const deck = next.pendingCutDeck!;
+    const cutIdx = intent.cutIndex;
+    const rotated = [...deck.slice(cutIdx), ...deck.slice(0, cutIdx)];
+    next.pendingCutDeck = undefined;
+    next.deckCut = {
+      cutterPlayerId: intent.playerId,
+      deckSize: rotated.length,
+      completedCutIndex: cutIdx
+    };
+
+    const dealt = dealFromDeck(
+      next.definition,
+      next.players,
+      rotated,
+      next.roundNumber
+    );
+    next.drawPile = dealt.drawPile;
+    next.playPile = dealt.playPile;
+    next.activeSuit = dealt.activeSuit;
+    next.activeColor = dealt.activeColor;
+
+    events.push({
+      type: "deck_cut",
+      roundNumber: next.roundNumber,
+      cutterPlayerId: intent.playerId,
+      cutIndex: cutIdx,
+      deckSize: rotated.length
+    });
+
+    afterDealTransition(next, events);
+    return { ok: true, state: next, events };
+  }
+
+  if (next.phase === "hand_arrange" && intent.type === "ready_hand") {
+    if (!next.handArrange) {
+      enterPlayingPhase(next, events);
+      return { ok: true, state: next, events };
+    }
+    if (!next.handArrange.readyPlayerIds.includes(intent.playerId)) {
+      next.handArrange.readyPlayerIds.push(intent.playerId);
+    }
+    const allReady = next.players.every((p) =>
+      next.handArrange!.readyPlayerIds.includes(p.playerId)
+    );
+    if (allReady) {
+      enterPlayingPhase(next, events);
+    }
+    return { ok: true, state: next, events };
+  }
+
+  if (next.phase === "round_summary" && intent.type === "continue_round") {
+    if (!next.roundSummary) {
+      advanceToNextRound(next, events);
+      return { ok: true, state: next, events };
+    }
+    if (!next.roundSummary.readyPlayerIds.includes(intent.playerId)) {
+      next.roundSummary.readyPlayerIds.push(intent.playerId);
+    }
+    const allReady = next.players.every((p) =>
+      next.roundSummary!.readyPlayerIds.includes(p.playerId)
+    );
+    if (allReady) {
+      advanceToNextRound(next, events);
+    }
+    return { ok: true, state: next, events };
+  }
+
   if (next.phase === "card_exchange" && intent.type === "exchange_cards") {
     const exchange = next.pendingExchanges.find(
       (ex) =>
@@ -1400,6 +1843,16 @@ export function applyIntent(
     } else {
       exchange.returnedToLow = movedCards;
       exchange.step = "done";
+      const reveals = next.lastExchangeReveals ?? [];
+      reveals.push({
+        exchangeId: exchange.id,
+        roundNumber: next.roundNumber,
+        lowPlayerId: exchange.lowPlayerId,
+        highPlayerId: exchange.highPlayerId,
+        transferredToHigh: exchange.transferredToHigh.map((c) => ({ ...c })),
+        returnedToLow: movedCards.map((c) => ({ ...c }))
+      });
+      next.lastExchangeReveals = reveals;
     }
 
     events.push({
@@ -1408,26 +1861,13 @@ export function applyIntent(
       fromPlayerId: fromPlayer.playerId,
       toPlayerId: toPlayer.playerId,
       step: completedStep,
-      count: movedCards.length
+      count: movedCards.length,
+      cards: movedCards.map((c) => ({ ...c }))
     });
 
     if (next.pendingExchanges.every((ex) => ex.step === "done")) {
       next.pendingExchanges = [];
-      next.phase = "playing";
-      const leader = determineLeaderIndex(
-        next.definition,
-        next.players,
-        next.roundNumber,
-        next.previousRoundFinishedOrder,
-        next.rngState
-      );
-      next.currentTurnIndex = leader.leaderIndex;
-      next.rngState = leader.rngState;
-      events.push({
-        type: "round_started",
-        roundNumber: next.roundNumber,
-        leaderPlayerId: next.players[next.currentTurnIndex]!.playerId
-      });
+      enterArrangeOrPlaying(next, events);
     }
 
     return { ok: true, state: next, events };
@@ -1454,7 +1894,7 @@ export function applyIntent(
 
   if (intent.type === "play_cards") {
     const chosenSet = new Set(intent.cardIds);
-    const playedCards = intent.cardIds.map(
+    let playedCards = intent.cardIds.map(
       (id) => currentPlayer.hand.find((c) => c.instanceId === id)!
     );
     currentPlayer.hand = currentPlayer.hand.filter(
@@ -1464,6 +1904,7 @@ export function applyIntent(
     let evaluatedCombo: EvaluatedCombo | null = null;
     if (playRules.mode === "climb_combo") {
       evaluatedCombo = evaluateCombo(playedCards, playRules)!;
+      playedCards = orderComboCards(playedCards, evaluatedCombo, playRules);
       next.activeTrick.combo = evaluatedCombo;
       next.activeTrick.lastPlayedBy = currentPlayer.playerId;
       next.activeTrick.plays.push({
@@ -1490,13 +1931,22 @@ export function applyIntent(
     next.activeSuit = intent.declaredSuit ?? lastPlayedCard.suit;
     next.activeColor = intent.declaredColor ?? lastPlayedCard.color;
 
+    const clampedSlam =
+      typeof intent.slamIntensity === "number" &&
+      Number.isFinite(intent.slamIntensity)
+        ? Math.max(0, Math.min(1, intent.slamIntensity))
+        : undefined;
+
     events.push({
       type: "cards_played",
       playerId: currentPlayer.playerId,
       cards: playedCards,
       combo: evaluatedCombo,
       declaredSuit: intent.declaredSuit ?? null,
-      declaredColor: intent.declaredColor ?? null
+      declaredColor: intent.declaredColor ?? null,
+      ...(clampedSlam !== undefined && clampedSlam > 0
+        ? { slamIntensity: clampedSlam }
+        : {})
     });
 
     // Process declarative card effects
@@ -1884,6 +2334,37 @@ export function replaceSeatPlayerInMatch(
   for (const ex of next.pendingExchanges) {
     if (ex.lowPlayerId === oldPlayerId) ex.lowPlayerId = newPlayer.playerId;
     if (ex.highPlayerId === oldPlayerId) ex.highPlayerId = newPlayer.playerId;
+  }
+
+  if (next.deckCut && next.deckCut.cutterPlayerId === oldPlayerId) {
+    next.deckCut.cutterPlayerId = newPlayer.playerId;
+  }
+  if (next.handArrange) {
+    next.handArrange.readyPlayerIds = next.handArrange.readyPlayerIds.map(swapId);
+  }
+  if (next.roundSummary) {
+    next.roundSummary.readyPlayerIds = next.roundSummary.readyPlayerIds.map(swapId);
+    for (const entry of next.roundSummary.entries) {
+      if (entry.playerId === oldPlayerId) {
+        entry.playerId = newPlayer.playerId;
+        entry.displayName = newPlayer.displayName;
+      }
+    }
+  }
+  if (next.lastExchangeReveals) {
+    for (const rev of next.lastExchangeReveals) {
+      if (rev.lowPlayerId === oldPlayerId) rev.lowPlayerId = newPlayer.playerId;
+      if (rev.highPlayerId === oldPlayerId) rev.highPlayerId = newPlayer.playerId;
+    }
+  }
+  if (next.exchangeExemptions) {
+    for (const ex of next.exchangeExemptions) {
+      if (ex.lowPlayerId === oldPlayerId) ex.lowPlayerId = newPlayer.playerId;
+      if (ex.highPlayerId === oldPlayerId) ex.highPlayerId = newPlayer.playerId;
+    }
+  }
+  if (next.exemptLeaderOverrideId === oldPlayerId) {
+    next.exemptLeaderOverrideId = newPlayer.playerId;
   }
 
   if (next.casino) {

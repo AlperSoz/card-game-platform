@@ -105,7 +105,11 @@ export const MURLAN_PRESET: GameDefinition = {
   },
   deal: {
     mode: "deal_all_evenly",
-    flipInitialPlayCard: false
+    flipInitialPlayCard: false,
+    deckCut: {
+      enabled: true,
+      cutter: "previous_loser_or_rotate"
+    }
   },
   turnOrder: {
     initialDirection: 1,
@@ -141,12 +145,19 @@ export const MURLAN_PRESET: GameDefinition = {
         overrideComparison: "strict_length_then_high"
       },
       {
+        id: "flanked_triple",
+        kind: "flanked_triple",
+        overrideTier: 0,
+        mustMatchLength: true,
+        overrideComparison: "step_by_one"
+      },
+      {
         id: "straight",
         kind: "straight",
         overrideTier: 0,
         minLength: 5,
         mustMatchLength: true,
-        overrideComparison: "strict_length_then_high"
+        overrideComparison: "step_by_one"
       },
       {
         id: "four_of_a_kind",
@@ -184,17 +195,19 @@ export const MURLAN_PRESET: GameDefinition = {
       minLength: 5
     },
     passing: {
-      lockoutUntilTrickClear: true,
+      lockoutUntilTrickClear: false,
       clearTrickWhenAllOthersPass: true,
       drawOnPassCount: 0
     }
   },
   roundRules: {
     totalRounds: 3,
-    sessionEndMode: "fixed_rounds",
+    sessionEndMode: "target_points",
+    targetPoints: 21,
     endCondition: "until_one_remains",
     betweenRoundsExchange: {
       enabled: true,
+      publicReveal: true,
       tiers: [
         {
           highPlacementIndex: 0,
@@ -202,9 +215,24 @@ export const MURLAN_PRESET: GameDefinition = {
           count: 1,
           minPlayers: 2,
           lowGives: "highest_rank",
-          highGives: "any"
+          highGives: "any",
+          highGivesMaxRankValue: 10
         }
-      ]
+      ],
+      exemption: {
+        enabled: true,
+        requiredTemplateIds: ["joker_black", "joker_red"],
+        leaderOnExempt: "high_player",
+        label: "Double-Joker Immunity"
+      }
+    },
+    handArrange: {
+      enabled: true,
+      durationSeconds: 7
+    },
+    roundSummary: {
+      enabled: true,
+      durationSeconds: 3.5
     },
     scoring: {
       mode: "placement_points"
@@ -212,11 +240,60 @@ export const MURLAN_PRESET: GameDefinition = {
   },
   houseRules: [
     {
+      id: "matchEndMode",
+      label: "Win Condition",
+      description: "Play first to a target score or a fixed number of rounds.",
+      controlType: "select",
+      defaultValue: "target_points",
+      options: [
+        { label: "Target Points", value: "target_points" },
+        { label: "Fixed Rounds", value: "fixed_rounds" }
+      ],
+      patches: [
+        {
+          op: "set",
+          path: "roundRules.sessionEndMode",
+          value: "$value"
+        }
+      ]
+    },
+    {
+      id: "targetPoints",
+      label: "Target Points",
+      description: "First player (or team in 2v2) to reach this score wins the match.",
+      controlType: "number",
+      defaultValue: 21,
+      min: 5,
+      max: 100,
+      step: 1,
+      visibleWhen: {
+        ruleId: "matchEndMode",
+        equals: "target_points"
+      },
+      options: [
+        { label: "11", value: 11 },
+        { label: "15", value: 15 },
+        { label: "21", value: 21 },
+        { label: "31", value: 31 }
+      ],
+      patches: [
+        {
+          op: "set",
+          path: "roundRules.targetPoints",
+          value: "$value"
+        }
+      ]
+    },
+    {
       id: "rounds",
       label: "Match Rounds",
       description: "Number of rounds played per match.",
       controlType: "select",
       defaultValue: 3,
+      visibleWhen: {
+        ruleId: "matchEndMode",
+        equals: "fixed_rounds"
+      },
       options: [
         { label: "1 Round (Quick)", value: 1 },
         { label: "3 Rounds (Standard)", value: 3 },
@@ -234,13 +311,32 @@ export const MURLAN_PRESET: GameDefinition = {
       id: "cardExchangeEnabled",
       label: "King / Beggar Exchange",
       description:
-        "Between rounds, last place gives their highest card to 1st place in exchange for any card.",
+        "Between rounds, last place gives their highest card to 1st place in exchange for a 3–10 card.",
       controlType: "boolean",
       defaultValue: true,
       patches: [
         {
           op: "set",
           path: "roundRules.betweenRoundsExchange.enabled",
+          value: "$value"
+        }
+      ]
+    },
+    {
+      id: "doubleJokerImmunity",
+      label: "Double-Joker Immunity",
+      description:
+        "If the Beggar is dealt both Red and Black Jokers, the exchange is cancelled and the King leads instead.",
+      controlType: "boolean",
+      defaultValue: true,
+      visibleWhen: {
+        ruleId: "cardExchangeEnabled",
+        equals: true
+      },
+      patches: [
+        {
+          op: "set",
+          path: "roundRules.betweenRoundsExchange.exemption.enabled",
           value: "$value"
         }
       ]
@@ -295,40 +391,12 @@ export const MURLAN_PRESET: GameDefinition = {
       ]
     },
     {
-      id: "includeJokers",
-      label: "Include Jokers",
-      description: "Include Black & Red Jokers in the deck (54 vs 52 cards).",
-      controlType: "boolean",
-      defaultValue: true,
-      applyWhen: false,
-      patches: [
-        {
-          op: "exclude_cards_by_tag",
-          tag: "joker"
-        }
-      ]
-    },
-    {
-      id: "forceThreeOfSpadesStart",
-      label: "Must Play 3♠ on Opening Turn",
-      description: "Round 1 leader must include the 3 of Spades in their first play.",
-      controlType: "boolean",
-      defaultValue: true,
-      patches: [
-        {
-          op: "set",
-          path: "turnOrder.firstRoundLeader.mustIncludeCard",
-          value: "$value"
-        }
-      ]
-    },
-    {
       id: "lockoutOnPass",
       label: "Lock Out on Pass",
       description:
         "Players who pass cannot play again until the current trick clears.",
       controlType: "boolean",
-      defaultValue: true,
+      defaultValue: false,
       patches: [
         {
           op: "set",
@@ -364,7 +432,7 @@ export const MURLAN_PRESET: GameDefinition = {
     roundEndCondition: "all_members_of_one_team_out",
     scoringMode: "combined_team_points",
     sweepBonus: 2,
-    teammateExchangeMode: "losing_team_to_winning_team",
+    teammateExchangeMode: "placement_order",
     trickControlWhenPartnerFinished: true
   }
 };

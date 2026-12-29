@@ -86,6 +86,7 @@ export interface Lounge3DSeatSpec {
   chipBet?: number | undefined;
   chipStack?: number | undefined;
   lastActionNonce?: number | undefined;
+  bombedNonce?: number | undefined;
 }
 
 export type ChipAnchorRef =
@@ -148,6 +149,12 @@ export interface Lounge3DCanvasProps {
   ) => void;
   /** Zero-allocation primitive callback for projected Poker HUD strip above community cards */
   onUpdatePokerHudAnchor?: (
+    xPct: number,
+    yPct: number,
+    visible: boolean
+  ) => void;
+  /** Zero-allocation primitive callback for projected Trick HUD pill above 3D played cards */
+  onUpdateTrickHudAnchor?: (
     xPct: number,
     yPct: number,
     visible: boolean
@@ -218,6 +225,7 @@ export default function Lounge3DCanvas({
   onUpdateAnchorElement,
   onUpdateDrawPileAnchor,
   onUpdatePokerHudAnchor,
+  onUpdateTrickHudAnchor,
   onWebGLUnavailable
 }: Lounge3DCanvasProps) {
   const nonDealerSeatCount = seats.filter((s) => !s.isDealer).length;
@@ -258,7 +266,10 @@ export default function Lounge3DCanvas({
   const anchorCbRef = useRef(onUpdateAnchorElement);
   const drawPileCbRef = useRef(onUpdateDrawPileAnchor);
   const pokerHudCbRef = useRef(onUpdatePokerHudAnchor);
+  const trickHudCbRef = useRef(onUpdateTrickHudAnchor);
   const unavailableCbRef = useRef(onWebGLUnavailable);
+  const shakeTraumaRef = useRef(0);
+  const lastSlamPlayKeyRef = useRef("");
 
   useLayoutEffect(() => {
     seatsRef.current = seats;
@@ -289,6 +300,7 @@ export default function Lounge3DCanvas({
     anchorCbRef.current = onUpdateAnchorElement;
     drawPileCbRef.current = onUpdateDrawPileAnchor;
     pokerHudCbRef.current = onUpdatePokerHudAnchor;
+    trickHudCbRef.current = onUpdateTrickHudAnchor;
     unavailableCbRef.current = onWebGLUnavailable;
   });
 
@@ -502,6 +514,11 @@ export default function Lounge3DCanvas({
       0.05,
       anchors.pokerHud.z
     );
+    const trickHudWorld = new Vector3(
+      anchors.trickHud.x,
+      0.06,
+      anchors.trickHud.z
+    );
 
     const currentCamTarget = {
       px: initCam.position[0],
@@ -582,6 +599,19 @@ export default function Lounge3DCanvas({
         { cardAnchorBySeatId, seatOriginBySeatId, seatYawBySeatId },
         reducedMotionRef.current
       );
+      const tc = tableCardsRef.current;
+      if (tc?.mode === "trick_pile" && tc.plays.length > 0 && !reducedMotionRef.current) {
+        const latest = tc.plays[tc.plays.length - 1]!;
+        if (latest.playKey !== lastSlamPlayKeyRef.current) {
+          lastSlamPlayKeyRef.current = latest.playKey;
+          if ((latest.slamIntensity ?? 0) >= 0.25) {
+            shakeTraumaRef.current = Math.max(
+              shakeTraumaRef.current,
+              0.45 + (latest.slamIntensity ?? 0.5) * 0.55
+            );
+          }
+        }
+      }
 
       const isPoker = feltSlotModeRef.current === "poker";
       const stacks: Array<{
@@ -722,6 +752,12 @@ export default function Lounge3DCanvas({
               existing.rig.flickProgress = 1;
             }
           }
+          const nextBombed = spec.bombedNonce ?? 0;
+          if (nextBombed > existing.rig.lastBombedNonce) {
+            existing.rig.lastBombedNonce = nextBombed;
+            existing.rig.shockProgress = 1;
+            shakeTraumaRef.current = Math.max(shakeTraumaRef.current, 0.45);
+          }
           existing.spec = spec;
           existing.placement = placement;
           existing.rig.root.position.set(placement.x, -0.04, placement.z);
@@ -754,6 +790,7 @@ export default function Lounge3DCanvas({
           glbAssets: activeGlbAssets
         });
         rig.lastActionNonce = spec.lastActionNonce ?? 0;
+        rig.lastBombedNonce = spec.bombedNonce ?? 0;
         rig.setRestingPose(Boolean(spec.restingHands));
         rig.root.position.set(placement.x, -0.04, placement.z);
         rig.root.rotation.y = placement.yawRad;
@@ -1047,12 +1084,26 @@ export default function Lounge3DCanvas({
           ? activeEntry.placement.x * 0.05
           : 0;
 
+      // Smoothly decay slam / bomb camera shake trauma
+      let shakeX = 0;
+      let shakeY = 0;
+      if (shakeTraumaRef.current > 0.005 && !reducedMotion) {
+        const amp = shakeTraumaRef.current * shakeTraumaRef.current * 0.09;
+        shakeX = Math.sin(elapsed * 58) * amp;
+        shakeY = Math.cos(elapsed * 49) * amp * 0.7;
+        shakeTraumaRef.current = Math.max(0, shakeTraumaRef.current - dt * 2.1);
+      } else {
+        shakeTraumaRef.current = 0;
+      }
+
       camera.position.set(
         smoothCam.px +
+          shakeX +
           (reducedMotion || isSelfViewRef.current
             ? 0
             : pointer.currentX * 0.30 - dragLook.yaw * 0.65 + turnBiasX * 0.4),
-        smoothCam.py -
+        smoothCam.py +
+          shakeY -
           (reducedMotion || isSelfViewRef.current
             ? 0
             : pointer.currentY * 0.09 - dragLook.pitch * 0.38),
@@ -1166,6 +1217,25 @@ export default function Lounge3DCanvas({
           );
         } else {
           pokerHudCb(0, 0, false);
+        }
+      }
+
+      // Project Trick HUD pill cleanly ABOVE the 3D played cards
+      const trickHudCb = trickHudCbRef.current;
+      if (trickHudCb) {
+        const showTrickHud =
+          (feltSlotModeRef.current === "trick_pile" ||
+            feltSlotModeRef.current === "match_top") &&
+          !isSelfViewRef.current;
+        if (showTrickHud) {
+          scratchWorld.copy(trickHudWorld).project(camera);
+          trickHudCb(
+            (scratchWorld.x * 0.5 + 0.5) * 100,
+            (-scratchWorld.y * 0.5 + 0.5) * 100,
+            scratchWorld.z >= -1 && scratchWorld.z <= 1
+          );
+        } else {
+          trickHudCb(0, 0, false);
         }
       }
 

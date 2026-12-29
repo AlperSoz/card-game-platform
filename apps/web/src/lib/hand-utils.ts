@@ -1,13 +1,14 @@
-import type {
-  CardInstance,
-  EngineEvent,
-  EvaluatedCombo,
-  GameDefinition,
-  PlayerViewState,
-  PublicPlayerView
+import {
+  orderComboCards,
+  type CardInstance,
+  type EngineEvent,
+  type EvaluatedCombo,
+  type GameDefinition,
+  type PlayerViewState,
+  type PublicPlayerView
 } from "@talo/engine";
 
-export type HandSortMode = "rank_asc" | "rank_desc" | "suit";
+export type HandSortMode = "rank_asc" | "rank_desc" | "suit" | "custom";
 
 const SUIT_ORDER: Record<string, number> = {
   spades: 0,
@@ -67,8 +68,22 @@ function suitSortWeight(suit: string | null, color: string | null): number {
 export function sortHand(
   cards: readonly CardInstance[],
   mode: HandSortMode,
-  colorOnly = false
+  colorOnly = false,
+  customOrder?: readonly string[]
 ): CardInstance[] {
+  if (mode === "custom" && customOrder && customOrder.length > 0) {
+    const pos = new Map(customOrder.map((id, idx) => [id, idx]));
+    return [...cards].sort((a, b) => {
+      const pa = pos.get(a.instanceId);
+      const pb = pos.get(b.instanceId);
+      if (pa !== undefined && pb !== undefined) return pa - pb;
+      if (pa !== undefined) return -1;
+      if (pb !== undefined) return 1;
+      if (a.rankValue !== b.rankValue) return a.rankValue - b.rankValue;
+      return a.instanceId.localeCompare(b.instanceId);
+    });
+  }
+
   return [...cards].sort((a, b) => {
     if (mode === "suit") {
       if (colorOnly) {
@@ -88,7 +103,7 @@ export function sortHand(
     }
 
     const rankDiff =
-      mode === "rank_asc"
+      mode === "rank_asc" || mode === "custom"
         ? a.rankValue - b.rankValue
         : b.rankValue - a.rankValue;
     if (rankDiff !== 0) return rankDiff;
@@ -99,6 +114,30 @@ export function sortHand(
 
     return a.instanceId.localeCompare(b.instanceId);
   });
+}
+
+export function formatCompactCard(card: CardInstance): string {
+  if (card.suit) {
+    return `${card.rank}${formatSuitSymbol(card.suit)}`;
+  }
+  if (card.rank === "BJ" || card.rank === "RJ") {
+    return card.rank;
+  }
+  if (card.color) {
+    return `${card.color.charAt(0).toUpperCase()}${card.rank}`;
+  }
+  return card.rank;
+}
+
+export function orderPlayCardsForDisplay(
+  cards: readonly CardInstance[],
+  combo: EvaluatedCombo | null,
+  definition?: GameDefinition | null
+): CardInstance[] {
+  if (definition?.playRules.mode === "climb_combo") {
+    return orderComboCards(cards, combo, definition.playRules);
+  }
+  return [...cards];
 }
 
 export function getHighestRankCardIds(
@@ -222,6 +261,10 @@ export function formatComboLabel(combo: EvaluatedCombo | null): string {
       return combo.rank
         ? `Four of a Kind · ${combo.rank}s`
         : "Four of a Kind";
+    case "flanked_triple":
+      return combo.rank
+        ? `Triple Bridge · ${combo.rank}s`
+        : "Triple Bridge";
     case "straight":
       return `Straight · ${combo.length} cards`;
     case "straight_flush":
@@ -312,16 +355,38 @@ export function formatActivityLogEntry(
         text: `Match started (${event.playerIds.length} players)`,
         tone: "system"
       };
+    case "deck_cut_started":
+      return {
+        text: `${nameOf(event.cutterPlayerId)} is cutting the deck for Round ${event.roundNumber}`,
+        tone: "system"
+      };
+    case "deck_cut":
+      return {
+        text: `${nameOf(event.cutterPlayerId)} cut the deck at card ${event.cutIndex}/${event.deckSize}`,
+        tone: "system"
+      };
+    case "hand_arrange_started":
+      return {
+        text: `Round ${event.roundNumber} · Arrange your hand (${event.durationSeconds}s)`,
+        tone: "system"
+      };
+    case "exchange_exempted":
+      return {
+        text: `${event.label}! ${nameOf(event.lowPlayerId)} keeps both Jokers — ${nameOf(event.leaderPlayerId ?? event.highPlayerId)} leads`,
+        tone: "bomb"
+      };
+    case "round_summary_started":
+      return {
+        text: `Round ${event.roundNumber} standings`,
+        tone: "settlement"
+      };
     case "round_started":
       return {
         text: `Round ${event.roundNumber} started · ${nameOf(event.leaderPlayerId)} leads`,
         tone: "system"
       };
     case "cards_played": {
-      const cardNames =
-        event.cards.length <= 2
-          ? event.cards.map((c) => c.name).join(", ")
-          : `${event.cards.length} cards`;
+      const cardNames = event.cards.map(formatCompactCard).join(" ");
       const comboText = event.combo ? ` (${formatComboLabel(event.combo)})` : "";
       const decl = event.declaredColor
         ? ` → ${event.declaredColor}`
@@ -361,11 +426,19 @@ export function formatActivityLogEntry(
         text: `Round ${event.roundNumber} King / Beggar exchange started`,
         tone: "system"
       };
-    case "cards_exchanged":
+    case "cards_exchanged": {
+      const cardList =
+        event.cards && event.cards.length > 0
+          ? event.cards.map(formatCompactCard).join(" ")
+          : null;
+      const verb = event.step === "low_gives_highest" ? "gave" : "returned";
       return {
-        text: `${nameOf(event.fromPlayerId)} exchanged ${event.count} card${event.count === 1 ? "" : "s"} with ${nameOf(event.toPlayerId)}`,
+        text: cardList
+          ? `${nameOf(event.fromPlayerId)} ${verb} ${cardList} to ${nameOf(event.toPlayerId)}`
+          : `${nameOf(event.fromPlayerId)} exchanged ${event.count} card${event.count === 1 ? "" : "s"} with ${nameOf(event.toPlayerId)}`,
         tone: "play"
       };
+    }
     case "player_finished_round":
       return {
         text: `${nameOf(event.playerId)} finished #${event.placement}!`,

@@ -10,6 +10,7 @@ import {
   type ClimbComboPlayRules,
   type PlayerInput
 } from "../src/index.js";
+import { advanceMurlanPreRound } from "./helpers/murlan-helpers.js";
 
 const PLAYERS: PlayerInput[] = [
   { playerId: "p1", displayName: "One" },
@@ -72,10 +73,64 @@ describe("Declarative Murlan house rules", () => {
     expect(threeCardStraight?.length).toBe(3);
   });
 
-  it("excludes Jokers (52 cards) and doubles deck (108 cards)", () => {
-    const noJokers = applyHouseRules(MURLAN_PRESET, {
-      includeJokers: false
+  it("cleans up MURLAN_PRESET house rules defaults and exposes target_points & doubleJokerImmunity", () => {
+    const ruleIds = MURLAN_PRESET.houseRules.map((r) => r.id);
+    expect(ruleIds).not.toContain("includeJokers");
+    expect(ruleIds).not.toContain("forceThreeOfSpadesStart");
+    expect(ruleIds).toContain("matchEndMode");
+    expect(ruleIds).toContain("targetPoints");
+    expect(ruleIds).toContain("doubleJokerImmunity");
+
+    const { definition, applied } = applyHouseRules(MURLAN_PRESET, {});
+    expect(applied.matchEndMode).toBe("target_points");
+    expect(applied.targetPoints).toBe(21);
+    expect(applied.lockoutOnPass).toBe(false);
+    expect(applied.doubleJokerImmunity).toBe(true);
+    expect(definition.roundRules.sessionEndMode).toBe("target_points");
+    expect(definition.roundRules.targetPoints).toBe(21);
+    if (definition.playRules.mode === "climb_combo") {
+      expect(definition.playRules.passing.lockoutUntilTrickClear).toBe(false);
+    }
+
+    const fixed = applyHouseRules(MURLAN_PRESET, {
+      matchEndMode: "fixed_rounds",
+      rounds: 5
     });
+    expect(fixed.definition.roundRules.sessionEndMode).toBe("fixed_rounds");
+    expect(fixed.definition.roundRules.totalRounds).toBe(5);
+  });
+
+  it("excludes Jokers (52 cards) and allows free open on custom presets using declarative patches", () => {
+    const customDef = structuredClone(MURLAN_PRESET);
+    customDef.deal.deckCut = { enabled: false, cutter: "seat_zero" };
+    customDef.roundRules.handArrange = { enabled: false, durationSeconds: 7 };
+    customDef.houseRules.push(
+      {
+        id: "includeJokers",
+        label: "Include Jokers",
+        description: "Toggle jokers",
+        controlType: "boolean",
+        defaultValue: true,
+        applyWhen: false,
+        patches: [{ op: "exclude_cards_by_tag", tag: "joker" }]
+      },
+      {
+        id: "forceThreeOfSpadesStart",
+        label: "Force 3♠",
+        description: "Toggle 3♠",
+        controlType: "boolean",
+        defaultValue: true,
+        patches: [
+          {
+            op: "set",
+            path: "turnOrder.firstRoundLeader.mustIncludeCard",
+            value: "$value"
+          }
+        ]
+      }
+    );
+
+    const noJokers = applyHouseRules(customDef, { includeJokers: false });
     const { state: s52 } = createMatch(noJokers.definition, PLAYERS, {
       matchId: "no-jokers",
       seed: 1
@@ -86,45 +141,41 @@ describe("Declarative Murlan house rules", () => {
       s52.players.some((p) => p.hand.some((c) => c.tags.includes("joker")))
     ).toBe(false);
 
-    const twoDecks = applyHouseRules(MURLAN_PRESET, {
-      decksCount: 2
-    });
-    const { state: s108 } = createMatch(twoDecks.definition, PLAYERS, {
-      matchId: "two-decks",
-      seed: 2
-    });
-    const total108 = s108.players.reduce((sum, p) => sum + p.hand.length, 0);
-    expect(total108).toBe(108);
-  });
-
-  it("allows free opening play when forceThreeOfSpadesStart=false", () => {
-    const { definition } = applyHouseRules(MURLAN_PRESET, {
+    const freeOpen = applyHouseRules(customDef, {
       forceThreeOfSpadesStart: false
     });
-    const { state } = createMatch(definition, PLAYERS, {
+    const { state: sOpen } = createMatch(freeOpen.definition, PLAYERS, {
       matchId: "free-open",
       seed: 7
     });
-
-    const leader = state.players[state.currentTurnIndex]!;
+    const leader = sOpen.players[sOpen.currentTurnIndex]!;
     const nonThree = leader.hand.find((c) => c.templateId !== "3_spades")!;
-    const res = applyIntent(state, {
+    const res = applyIntent(sOpen, {
       type: "play_cards",
       playerId: leader.playerId,
       cardIds: [nonThree.instanceId]
     });
     expect(res.ok).toBe(true);
+
+    const twoDecks = applyHouseRules(MURLAN_PRESET, { decksCount: 2 });
+    const { state: s108Raw } = createMatch(twoDecks.definition, PLAYERS, {
+      matchId: "two-decks",
+      seed: 2
+    });
+    const s108 = advanceMurlanPreRound(s108Raw);
+    const total108 = s108.players.reduce((sum, p) => sum + p.hand.length, 0);
+    expect(total108).toBe(108);
   });
 
-  it("supports soft pass when lockoutOnPass=false", () => {
+  it("supports soft pass by default in Murlan (lockoutOnPass=false)", () => {
     const { definition } = applyHouseRules(MURLAN_PRESET, {
-      lockoutOnPass: false,
-      forceThreeOfSpadesStart: false
+      lockoutOnPass: false
     });
-    const { state } = createMatch(definition, PLAYERS, {
+    const { state: rawState } = createMatch(definition, PLAYERS, {
       matchId: "soft-pass",
       seed: 12
     });
+    const state = advanceMurlanPreRound(rawState);
 
     const p0 = state.players[state.currentTurnIndex]!;
     const p1Idx = (state.currentTurnIndex + 1) % 4;
@@ -132,8 +183,9 @@ describe("Declarative Murlan house rules", () => {
     const p1 = state.players[p1Idx]!;
     const p2 = state.players[p2Idx]!;
 
-    // Set controlled hands so p0 plays 4, p1 passes, p2 plays 5, p3 passes, and p0/p1 can still bid!
+    // Set controlled hands so p0 plays 4, p1 passes, p2 plays 5, p3 plays 7, and p1 can still play!
     const custom = structuredClone(state);
+    custom.roundTurnNumber = 1;
     custom.players[state.currentTurnIndex]!.hand = [makeCard("4", 4, "spades")];
     custom.players[p1Idx]!.hand = [
       makeCard("6", 6, "hearts"),
@@ -154,16 +206,11 @@ describe("Declarative Murlan house rules", () => {
     expect(r1.ok).toBe(true);
     if (!r1.ok) return;
 
-    // p1 passes softly
-    const r2 = applyIntent(r1.state, {
-      type: "pass",
-      playerId: p1.playerId
-    });
+    const r2 = applyIntent(r1.state, { type: "pass", playerId: p1.playerId });
     expect(r2.ok).toBe(true);
     if (!r2.ok) return;
     expect(r2.state.players[p1Idx]!.hasPassed).toBe(false);
 
-    // p2 plays 5 -> resets passed list so p1 is eligible when turn wraps around
     const r3 = applyIntent(r2.state, {
       type: "play_cards",
       playerId: p2.playerId,
@@ -172,7 +219,6 @@ describe("Declarative Murlan house rules", () => {
     expect(r3.ok).toBe(true);
     if (!r3.ok) return;
 
-    // p3 plays 7
     const r4 = applyIntent(r3.state, {
       type: "play_cards",
       playerId: custom.players[p3Idx]!.playerId,
@@ -181,7 +227,6 @@ describe("Declarative Murlan house rules", () => {
     expect(r4.ok).toBe(true);
     if (!r4.ok) return;
 
-    // p0 already finished, so turn goes directly to p1 who previously passed!
     expect(r4.state.players[r4.state.currentTurnIndex]!.playerId).toBe(
       p1.playerId
     );
@@ -195,17 +240,19 @@ describe("Declarative Murlan house rules", () => {
 
   it("supports 1-round quick match with cardExchangeEnabled=false", () => {
     const { definition, applied } = applyHouseRules(MURLAN_PRESET, {
+      matchEndMode: "fixed_rounds",
       rounds: 1,
-      cardExchangeEnabled: false,
-      forceThreeOfSpadesStart: false
+      cardExchangeEnabled: false
     });
-    const { state } = createMatch(definition, PLAYERS.slice(0, 2), {
+    const { state: rawState } = createMatch(definition, PLAYERS.slice(0, 2), {
       matchId: "quick-1r",
       seed: 99,
       houseRulesApplied: applied
     });
+    const state = advanceMurlanPreRound(rawState);
 
     const custom = structuredClone(state);
+    custom.roundTurnNumber = 1;
     custom.players[0]!.hand = [makeCard("3", 3, "spades")];
     custom.players[1]!.hand = [makeCard("4", 4, "hearts")];
     custom.currentTurnIndex = 0;
@@ -228,6 +275,9 @@ describe("Declarative Murlan house rules", () => {
     ).toThrow();
     expect(() =>
       applyHouseRules(MURLAN_PRESET, { rounds: 99 })
+    ).toThrow();
+    expect(() =>
+      applyHouseRules(MURLAN_PRESET, { targetPoints: 500 })
     ).toThrow();
     expect(() =>
       applyHouseRules(MURLAN_PRESET, { bombsEnabled: "yes" })

@@ -71,6 +71,8 @@ export interface LoungeTableStageProps {
   tableSurfaceSlot?: ReactNode | undefined;
   /** Projected Poker HUD strip positioned in the open felt directly above the community cards */
   pokerHudSlot?: ReactNode | undefined;
+  /** Projected Trick HUD pill positioned cleanly above the 3D played cards */
+  trickHudSlot?: ReactNode | undefined;
   /** Integrated foreground playable hand framed by the 3D first-person hands */
   bottomHandSlot?: ReactNode | undefined;
   /** Unified translucent action dock integrated inside the bottom edge of the 3D stage */
@@ -121,6 +123,7 @@ export function LoungeTableStage({
   onWebGLFallback,
   tableSurfaceSlot,
   pokerHudSlot,
+  trickHudSlot,
   bottomHandSlot,
   bottomDockSlot,
   overlaySlot,
@@ -139,6 +142,12 @@ export function LoungeTableStage({
   });
   const pokerHudElRef = useRef<HTMLDivElement>(null);
   const lastPokerHudCoordRef = useRef<{ x: number; y: number; vis: boolean }>({
+    x: -1,
+    y: -1,
+    vis: false
+  });
+  const trickHudElRef = useRef<HTMLDivElement>(null);
+  const lastTrickHudCoordRef = useRef<{ x: number; y: number; vis: boolean }>({
     x: -1,
     y: -1,
     vis: false
@@ -258,6 +267,29 @@ export function LoungeTableStage({
     []
   );
 
+  const handleUpdateTrickHudAnchor = useCallback(
+    (xPct: number, yPct: number, visible: boolean) => {
+      const el = trickHudElRef.current;
+      if (!el) return;
+      const { w, h } = stageSizeRef.current;
+      const px = (Math.max(12, Math.min(88, xPct)) / 100) * w;
+      const py = Math.max(44, Math.min(h * 0.52, (yPct / 100) * h));
+      const prev = lastTrickHudCoordRef.current;
+      if (
+        prev.vis === visible &&
+        Math.abs(prev.x - px) < 0.5 &&
+        Math.abs(prev.y - py) < 0.5
+      ) {
+        return;
+      }
+      lastTrickHudCoordRef.current = { x: px, y: py, vis: visible };
+      el.style.opacity = visible ? "1" : "0";
+      el.style.visibility = visible ? "visible" : "hidden";
+      el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    },
+    []
+  );
+
   const handleWebGLUnavailable = useCallback(() => {
     setWebglFailed(true);
     onWebGLFallback?.();
@@ -276,7 +308,8 @@ export function LoungeTableStage({
         handCount: s.handCount,
         chipBet: s.chipBet,
         chipStack: s.chipStack,
-        lastActionNonce: s.lastActionNonce
+        lastActionNonce: s.lastActionNonce,
+        bombedNonce: s.bombedNonce
       })),
     [seats]
   );
@@ -340,6 +373,7 @@ export function LoungeTableStage({
               onUpdateAnchorElement={handleUpdateAnchor}
               onUpdateDrawPileAnchor={handleUpdateDrawPileAnchor}
               onUpdatePokerHudAnchor={handleUpdatePokerHudAnchor}
+              onUpdateTrickHudAnchor={handleUpdateTrickHudAnchor}
               onWebGLUnavailable={handleWebGLUnavailable}
             />
           </Suspense>
@@ -424,6 +458,30 @@ export function LoungeTableStage({
           }
         >
           {pokerHudSlot}
+        </div>
+      )}
+
+      {/* Projected Trick HUD pill anchored cleanly ABOVE the 3D played cards */}
+      {!isSelfView && trickHudSlot && (
+        <div
+          ref={trickHudElRef}
+          data-testid="lounge-trick-hud-anchor"
+          className={
+            webglFailed
+              ? "relative z-[24] flex justify-center pt-2"
+              : "pointer-events-none absolute left-0 top-0 z-[24] flex justify-center will-change-transform"
+          }
+          style={
+            webglFailed
+              ? undefined
+              : {
+                  opacity: 0,
+                  visibility: "hidden",
+                  transform: "translate3d(540px, 190px, 0) translate(-50%, -50%)"
+                }
+          }
+        >
+          {trickHudSlot}
         </div>
       )}
 

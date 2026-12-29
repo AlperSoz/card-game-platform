@@ -17,6 +17,7 @@ const COMBO_KINDS: Array<{ kind: ComboKind; label: string; hasMinLength: boolean
   { kind: "pair", label: "Pair", hasMinLength: false },
   { kind: "triple", label: "Triple", hasMinLength: false },
   { kind: "four_of_a_kind", label: "Four of a Kind", hasMinLength: false },
+  { kind: "flanked_triple", label: "Triple Bridge (4-5-5-5-6)", hasMinLength: false },
   { kind: "straight", label: "Straight", hasMinLength: true },
   { kind: "straight_flush", label: "Straight Flush", hasMinLength: true }
 ];
@@ -363,6 +364,7 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
                                 overrideComparison: e.target.value as
                                   | "strict_length_then_high"
                                   | "length_then_high"
+                                  | "step_by_one"
                               }))
                             }
                             className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)]"
@@ -372,6 +374,9 @@ export function PlayRulesTab({ draft, onChange }: PlayRulesTabProps) {
                             </option>
                             <option value="length_then_high">
                               Longer or Higher
+                            </option>
+                            <option value="step_by_one">
+                              Step by +1 Only
                             </option>
                           </select>
                         </div>

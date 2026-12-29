@@ -655,4 +655,41 @@ describe("@talo/protocol schemas", () => {
       }).success
     ).toBe(true);
   });
+
+  it("validates Murlan deck_cut, ready_hand, continue_round, and slamIntensity intents", () => {
+    const slamPlay = ClientGameIntentSchema.parse({
+      type: "play_cards",
+      cardIds: ["3_spades#1-1"],
+      slamIntensity: 0.85
+    });
+    expect(slamPlay.type).toBe("play_cards");
+    if (slamPlay.type === "play_cards") {
+      expect(slamPlay.slamIntensity).toBe(0.85);
+    }
+    expect(
+      ClientGameIntentSchema.safeParse({
+        type: "play_cards",
+        cardIds: ["3_spades#1-1"],
+        slamIntensity: 1.5
+      }).success
+    ).toBe(false);
+    expect(
+      ClientGameIntentSchema.safeParse({
+        type: "cut_deck",
+        cutIndex: 24
+      }).success
+    ).toBe(true);
+    expect(
+      ClientGameIntentSchema.safeParse({
+        type: "cut_deck",
+        cutIndex: 0
+      }).success
+    ).toBe(false);
+    expect(
+      ClientGameIntentSchema.safeParse({ type: "ready_hand" }).success
+    ).toBe(true);
+    expect(
+      ClientGameIntentSchema.safeParse({ type: "continue_round" }).success
+    ).toBe(true);
+  });
 });

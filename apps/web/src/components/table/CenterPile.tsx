@@ -14,7 +14,8 @@ import {
   formatSuitSymbol,
   getOpeningRequiredCardId,
   isBombCombo,
-  isDrawPileActive
+  isDrawPileActive,
+  orderPlayCardsForDisplay
 } from "../../lib/hand-utils.js";
 import { CARD_COLOR_PALETTE } from "../../config/themes.js";
 import { CardBack } from "../cards/CardBack.js";
@@ -27,6 +28,11 @@ interface CenterPileProps {
   isViewerTurn: boolean;
   lastActorSlot?: SeatSlot | "viewer" | null | undefined;
   compact3dMode?: boolean | undefined;
+  heldTrickWin?: {
+    cards: PlayerViewState["activeTrick"]["plays"][number]["cards"];
+    combo: PlayerViewState["activeTrick"]["plays"][number]["combo"];
+    winnerName: string;
+  } | null | undefined;
   onDrawCard: () => void;
 }
 
@@ -57,6 +63,7 @@ export function CenterPile({
   isViewerTurn,
   lastActorSlot = null,
   compact3dMode = false,
+  heldTrickWin = null,
   onDrawCard
 }: CenterPileProps) {
   const [tableCallout, setTableCallout] = useState<{
@@ -64,12 +71,14 @@ export function CenterPile({
     label: string;
     tone: "gold" | "crimson" | "sky";
   } | null>(null);
+  const [slamBurst, setSlamBurst] = useState<{ id: string; intensity: number } | null>(null);
   const [heldClearCards, setHeldClearCards] = useState<
     PlayerViewState["activeTrick"]["plays"][number]["cards"] | null
   >(null);
   const lastSeenEventCountRef = useRef<number>(recentEvents.length);
   const calloutTimerRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
+  const slamTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const newEvents = recentEvents.slice(lastSeenEventCountRef.current);
@@ -92,6 +101,17 @@ export function CenterPile({
           nextCallout = { label: "STRAIGHT FLUSH BOMB!", tone: "crimson" };
         } else if (ev.combo && ev.combo.overrideTier === 1) {
           nextCallout = { label: "BOMB! Four of a Kind", tone: "gold" };
+        }
+        if ((ev.slamIntensity ?? 0) >= 0.25) {
+          if (slamTimerRef.current !== null) {
+            window.clearTimeout(slamTimerRef.current);
+          }
+          const sid = `${Date.now()}-${Math.random()}`;
+          setSlamBurst({ id: sid, intensity: ev.slamIntensity ?? 0.7 });
+          slamTimerRef.current = window.setTimeout(() => {
+            slamTimerRef.current = null;
+            setSlamBurst((cur) => (cur?.id === sid ? null : cur));
+          }, 560);
         }
         clearCards = ev.cards;
       } else if (ev.type === "effect_triggered") {
@@ -144,6 +164,9 @@ export function CenterPile({
       }
       if (holdTimerRef.current !== null) {
         window.clearTimeout(holdTimerRef.current);
+      }
+      if (slamTimerRef.current !== null) {
+        window.clearTimeout(slamTimerRef.current);
       }
     };
   }, []);
@@ -268,7 +291,7 @@ export function CenterPile({
     }
 
     return (
-      <div className="pointer-events-auto relative mx-auto mb-4 flex w-full max-w-4xl -translate-y-4 flex-col items-center justify-end gap-1.5 pb-1">
+      <div className="pointer-events-auto relative mx-auto flex w-max max-w-[90vw] flex-col items-center justify-center gap-1">
         <div className="sr-only" aria-live="polite">
           {srTrickSummary}
         </div>
@@ -296,43 +319,55 @@ export function CenterPile({
         </AnimatePresence>
 
         <div className="flex flex-wrap items-center justify-center gap-1.5">
-          {latestPlay && isBombCombo(latestPlay.combo) && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow backdrop-blur-sm">
-              <Flame className="h-3 w-3" />
-              Bomb
-            </span>
-          )}
-          {latestPlay ? (
-            <span className="rounded-full border border-[var(--accent-primary)]/35 bg-[#12141a]/88 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
-              {formatComboLabel(latestPlay.combo)} ·{" "}
-              <span className="text-[var(--accent-primary)]">{lastPlayerName}</span>
-            </span>
-          ) : state.topPlayCard ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[#12141a]/88 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
-              {state.activeColor && (
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${CARD_COLOR_PALETTE[state.activeColor]?.dotClass ?? "bg-[var(--accent-primary)]"}`}
-                />
-              )}
-              <span>
-                {state.activeSuit ? formatSuitSymbol(state.activeSuit) : ""}{" "}
-                {state.activeColor ?? ""}
-                {state.pendingDrawPenalty > 0
-                  ? ` · +${state.pendingDrawPenalty} penalty`
-                  : ""}
-              </span>
+          {heldTrickWin ? (
+            <span
+              data-testid="trick-won-pill"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-primary)]/70 bg-[#12141a]/92 px-3 py-1 text-[11px] font-bold text-[var(--accent-hover)] shadow-lg backdrop-blur-md"
+            >
+              <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+              Trick Won by {heldTrickWin.winnerName}
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-primary)]/35 bg-[#12141a]/86 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
-              <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
-              <span>
-                {isViewerTurn
-                  ? viewerHoldsOpening && requiredOpeningId
-                    ? `Your lead — play ${formatCardTemplateHint(requiredOpeningId)}`
-                    : "Your lead — play any valid combo"
-                  : `Waiting for ${currentLeaderName}`}
-              </span>
-            </span>
+            <>
+              {latestPlay && isBombCombo(latestPlay.combo) && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow backdrop-blur-sm">
+                  <Flame className="h-3 w-3" />
+                  Bomb
+                </span>
+              )}
+              {latestPlay ? (
+                <span className="whitespace-nowrap rounded-full border border-[var(--accent-primary)]/35 bg-[#12141a]/88 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+                  {formatComboLabel(latestPlay.combo)} ·{" "}
+                  <span className="text-[var(--accent-primary)]">{lastPlayerName}</span>
+                </span>
+              ) : state.topPlayCard ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[#12141a]/88 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+                  {state.activeColor && (
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${CARD_COLOR_PALETTE[state.activeColor]?.dotClass ?? "bg-[var(--accent-primary)]"}`}
+                    />
+                  )}
+                  <span>
+                    {state.activeSuit ? formatSuitSymbol(state.activeSuit) : ""}{" "}
+                    {state.activeColor ?? ""}
+                    {state.pendingDrawPenalty > 0
+                      ? ` · +${state.pendingDrawPenalty} penalty`
+                      : ""}
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--accent-primary)]/35 bg-[#12141a]/86 px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
+                  <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
+                  <span>
+                    {isViewerTurn
+                      ? viewerHoldsOpening && requiredOpeningId
+                        ? `Your lead — play ${formatCardTemplateHint(requiredOpeningId)}`
+                        : "Your lead — play any valid combo"
+                      : `Waiting for ${currentLeaderName}`}
+                  </span>
+                </span>
+              )}
+            </>
           )}
 
           {partnerWonTrick && (
@@ -389,22 +424,46 @@ export function CenterPile({
       </AnimatePresence>
 
       {/* Climb-Combo Active Trick */}
-      {latestPlay ? (
+      {latestPlay || heldTrickWin ? (
+        (() => {
+          const shownCombo = latestPlay?.combo ?? heldTrickWin!.combo;
+          const shownRawCards = latestPlay?.cards ?? heldTrickWin!.cards;
+          const shownCards = orderPlayCardsForDisplay(
+            shownRawCards,
+            shownCombo,
+            definition
+          );
+          const shownLabelName = latestPlay
+            ? lastPlayerName
+            : heldTrickWin!.winnerName;
+          return (
         <div className="flex flex-col items-center gap-2.5">
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {isBombCombo(latestPlay.combo) && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow">
-                <Flame className="h-3 w-3" />
-                Bomb
+            {heldTrickWin && !latestPlay ? (
+              <span
+                data-testid="trick-won-pill"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-primary)]/70 bg-[var(--accent-primary)]/18 px-3 py-1 text-xs font-bold text-[var(--accent-hover)] shadow"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                Trick Won by {shownLabelName}
               </span>
+            ) : (
+              <>
+                {isBombCombo(shownCombo) && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow">
+                    <Flame className="h-3 w-3" />
+                    Bomb
+                  </span>
+                )}
+                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-3 py-1 text-xs font-semibold text-[var(--text-primary)]">
+                  {formatComboLabel(shownCombo)} ·{" "}
+                  <span className="text-[var(--accent-primary)]">
+                    {shownLabelName}
+                  </span>
+                </span>
+              </>
             )}
-            <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-3 py-1 text-xs font-semibold text-[var(--text-primary)]">
-              {formatComboLabel(latestPlay.combo)} ·{" "}
-              <span className="text-[var(--accent-primary)]">
-                {lastPlayerName}
-              </span>
-            </span>
-            {partnerWonTrick && (
+            {partnerWonTrick && latestPlay && (
               <span className="rounded-full border border-[var(--status-success)]/45 bg-[var(--status-success)]/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--status-success)]">
                 Partner leads trick
               </span>
@@ -417,8 +476,22 @@ export function CenterPile({
             )}
           </div>
 
-          <div className="relative flex min-h-32 w-full max-w-full items-center justify-center overflow-x-auto px-3 py-2">
-            {previousPlay && (
+          <div className="relative flex min-h-32 w-full max-w-full items-center justify-center overflow-visible px-3 py-2">
+            <AnimatePresence>
+              {slamBurst && (
+                <motion.div
+                  key={slamBurst.id}
+                  initial={{ scale: 0.45, opacity: 0.9 }}
+                  animate={{ scale: 2.2, opacity: 0 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.5, ease: "easeOut" }}
+                  className="pointer-events-none absolute h-28 w-44 rounded-full border-4 border-[var(--accent-primary)]/80 shadow-[0_0_40px_rgba(229,184,105,0.65)]"
+                  aria-hidden="true"
+                />
+              )}
+            </AnimatePresence>
+
+            {previousPlay && latestPlay && (
               <div
                 className="pointer-events-none absolute -translate-y-2 scale-90 opacity-25 blur-[0.5px]"
                 aria-hidden="true"
@@ -432,7 +505,11 @@ export function CenterPile({
                         : "-space-x-8 sm:-space-x-6"
                   }`}
                 >
-                  {previousPlay.cards.map((card) => (
+                  {orderPlayCardsForDisplay(
+                    previousPlay.cards,
+                    previousPlay.combo,
+                    definition
+                  ).map((card) => (
                     <PlayingCard
                       key={card.instanceId}
                       card={card}
@@ -445,29 +522,44 @@ export function CenterPile({
 
             <AnimatePresence mode="popLayout">
               <motion.div
-                key={`${state.turnNumber}-${latestPlay.cards.map((c) => c.instanceId).join("-")}`}
-                initial={{ opacity: 0, scale: 0.84, x: entryOffset.x, y: entryOffset.y }}
-                animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-                transition={{ type: "spring", stiffness: 360, damping: 26 }}
+                key={`${state.turnNumber}-${heldTrickWin && !latestPlay ? "hold-" : ""}${shownCards.map((c) => c.instanceId).join("-")}`}
+                initial={{
+                  opacity: 0,
+                  scale: slamBurst ? 1.32 : 0.84,
+                  x: entryOffset.x,
+                  y: entryOffset.y
+                }}
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  x: 0,
+                  y: 0
+                }}
+                transition={{
+                  type: "spring",
+                  stiffness: slamBurst ? 560 : 360,
+                  damping: slamBurst ? 20 : 26
+                }}
                 className={`relative z-10 flex w-fit items-center justify-center ${
-                  latestPlay.cards.length >= 10
+                  shownCards.length >= 10
                     ? "-space-x-9 sm:-space-x-6"
-                    : latestPlay.cards.length >= 6
+                    : shownCards.length >= 6
                       ? "-space-x-12 sm:-space-x-8"
                       : "-space-x-7 sm:-space-x-4"
                 }`}
               >
-                {latestPlay.cards.map((card, idx) => (
+                {shownCards.map((card, idx) => (
                   <div
                     key={card.instanceId}
                     className="shrink-0"
                     style={{
-                      transform: `rotate(${(idx - (latestPlay.cards.length - 1) / 2) * (latestPlay.cards.length >= 10 ? 1.2 : 2.5)}deg)`
+                      transform: `rotate(${(idx - (shownCards.length - 1) / 2) * (shownCards.length >= 10 ? 1.2 : 2.5)}deg)`
                     }}
                   >
                     <PlayingCard
                       card={card}
-                      size={latestPlay.cards.length >= 10 ? "sm" : "md"}
+                      size={shownCards.length >= 10 ? "sm" : "md"}
+                      highlighted={Boolean(heldTrickWin && !latestPlay)}
                     />
                   </div>
                 ))}
@@ -475,6 +567,8 @@ export function CenterPile({
             </AnimatePresence>
           </div>
         </div>
+          );
+        })()
       ) : drawPileActive || state.topPlayCard ? (
         /* Match-Top / Draw Pile Layout (Color Rush & Draw-Discard games) */
         <div className="flex flex-wrap items-center justify-center gap-6">
