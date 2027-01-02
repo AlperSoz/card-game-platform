@@ -1310,6 +1310,8 @@ export function BlackjackTable({
   ) : (
     <div
       className={`mx-auto flex w-full flex-col gap-1.5 px-3 shadow-xl ${
+        isMobileLandscape ? "max-h-[48dvh] overflow-y-auto" : ""
+      } ${
         is3d
           ? `${
               state.phase === "betting" ? "max-w-3xl" : "max-w-2xl"

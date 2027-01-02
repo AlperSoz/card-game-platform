@@ -18,6 +18,7 @@ import {
   orderPlayCardsForDisplay
 } from "../../lib/hand-utils.js";
 import { CARD_COLOR_PALETTE } from "../../config/themes.js";
+import { extractFreshEvents } from "../../lib/trick-pile-3d.js";
 import { CardBack } from "../cards/CardBack.js";
 import { PlayingCard } from "../cards/PlayingCard.js";
 
@@ -32,6 +33,7 @@ interface CenterPileProps {
   heldTrickWin?: {
     cards: PlayerViewState["activeTrick"]["plays"][number]["cards"];
     combo: PlayerViewState["activeTrick"]["plays"][number]["combo"];
+    winnerId?: string | undefined;
     winnerName: string;
   } | null | undefined;
   onDrawCard: () => void;
@@ -77,18 +79,17 @@ export const CenterPile = memo(function CenterPile({
   const [heldClearCards, setHeldClearCards] = useState<
     PlayerViewState["activeTrick"]["plays"][number]["cards"] | null
   >(null);
-  const lastSeenEventCountRef = useRef<number>(recentEvents.length);
+  const lastSeenEventRef = useRef<EngineEvent | null>(
+    recentEvents.length > 0 ? recentEvents[recentEvents.length - 1]! : null
+  );
   const calloutTimerRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const slamTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const newEvents = recentEvents.slice(lastSeenEventCountRef.current);
-    if (recentEvents.length < lastSeenEventCountRef.current) {
-      lastSeenEventCountRef.current = recentEvents.length;
-      return;
-    }
-    lastSeenEventCountRef.current = recentEvents.length;
+    const newEvents = extractFreshEvents(recentEvents, lastSeenEventRef.current);
+    lastSeenEventRef.current =
+      recentEvents.length > 0 ? recentEvents[recentEvents.length - 1]! : null;
     if (newEvents.length === 0) return;
 
     let nextCallout: { label: string; tone: "gold" | "crimson" | "sky" } | null =
@@ -441,6 +442,9 @@ export const CenterPile = memo(function CenterPile({
           const shownLabelName = latestPlay
             ? lastPlayerName
             : heldTrickWin!.winnerName;
+          const shownActorId =
+            latestPlay?.playerId ?? heldTrickWin?.winnerId ?? "none";
+          const shownPlayKey = `${state.roundNumber}-${shownActorId}-${shownCards.map((c) => c.instanceId).join("-")}`;
           return (
         <div className="flex flex-col items-center gap-2.5">
           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -527,7 +531,7 @@ export const CenterPile = memo(function CenterPile({
 
             <AnimatePresence mode="popLayout">
               <motion.div
-                key={`${state.turnNumber}-${heldTrickWin && !latestPlay ? "hold-" : ""}${shownCards.map((c) => c.instanceId).join("-")}`}
+                key={shownPlayKey}
                 initial={{
                   opacity: 0,
                   scale: slamBurst ? 1.32 : 0.84,

@@ -1540,6 +1540,8 @@ export function PokerTable({
   ) : (
     <div
       className={`px-3 py-2 shadow-xl ${
+        isMobileLandscape ? "max-h-[48dvh] overflow-y-auto" : ""
+      } ${
         is3d
           ? "rounded-xl border border-[var(--border-subtle)]/70 bg-[#0f1117]/88 backdrop-blur-md"
           : "rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95"

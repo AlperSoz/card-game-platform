@@ -58,25 +58,27 @@ export function RoundSummaryOverlay({
       data-testid="round-summary-overlay"
       initial={{ opacity: 0, scale: 0.94, y: 10 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      className="pointer-events-auto mx-auto w-full max-w-lg rounded-2xl border border-[var(--accent-primary)]/45 bg-[var(--bg-surface)]/96 p-5 shadow-2xl backdrop-blur-md"
+      className="pointer-events-auto mx-auto max-h-[min(100%,calc(100dvh-1.25rem))] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--accent-primary)]/45 bg-[var(--bg-surface)]/96 p-4 shadow-2xl backdrop-blur-md sm:p-5 [@media(max-height:520px)]:p-3"
     >
-      <div className="text-center">
-        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]">
-          <Trophy className="h-5 w-5" />
+      <div className="text-center [@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-center [@media(max-height:520px)]:gap-2.5 [@media(max-height:520px)]:text-left">
+        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] [@media(max-height:520px)]:mx-0 [@media(max-height:520px)]:h-7 [@media(max-height:520px)]:w-7">
+          <Trophy className="h-5 w-5 [@media(max-height:520px)]:h-3.5 [@media(max-height:520px)]:w-3.5" />
         </div>
-        <h2 className="mt-2 font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
-          Round {summary.roundNumber} Complete
-        </h2>
-        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-          {isTargetPoints
-            ? `First to ${targetPoints} points wins`
-            : `Round ${summary.roundNumber} of ${state.totalRounds}`}
-        </p>
+        <div>
+          <h2 className="mt-2 font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)] [@media(max-height:520px)]:mt-0 [@media(max-height:520px)]:text-sm">
+            Round {summary.roundNumber} Complete
+          </h2>
+          <p className="mt-0.5 text-[11px] text-[var(--text-muted)] [@media(max-height:520px)]:mt-0 [@media(max-height:520px)]:text-[10px]">
+            {isTargetPoints
+              ? `First to ${targetPoints} points wins`
+              : `Round ${summary.roundNumber} of ${state.totalRounds}`}
+          </p>
+        </div>
       </div>
 
       {/* Team Summary (2v2 / 3v3) */}
       {summary.teamEntries && summary.teamEntries.length >= 2 && (
-        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        <div className="mt-4 grid gap-2 sm:grid-cols-2 [@media(max-height:520px)]:mt-2 [@media(max-height:520px)]:grid-cols-2 [@media(max-height:520px)]:gap-1.5">
           {summary.teamEntries.map((team) => {
             const meta = getTeamMeta(team.teamId);
             const shownScore = Math.round(
@@ -88,7 +90,7 @@ export function RoundSummaryOverlay({
             return (
               <div
                 key={team.teamId}
-                className={`rounded-xl border px-3 py-2.5 ${
+                className={`rounded-xl border px-3 py-2.5 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 ${
                   team.placement === 1
                     ? meta?.ringClass ?? "border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/12"
                     : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70"
@@ -133,7 +135,7 @@ export function RoundSummaryOverlay({
       )}
 
       {/* Player Placements & Animated Points Count-Up */}
-      <ul className="mt-4 space-y-1.5">
+      <ul className="mt-4 space-y-1.5 [@media(max-height:520px)]:mt-2 [@media(max-height:520px)]:grid [@media(max-height:520px)]:grid-cols-2 [@media(max-height:520px)]:gap-1.5 [@media(max-height:520px)]:space-y-0">
         {summary.entries.map((entry) => {
           const shownScore = Math.round(
             entry.previousScore + entry.roundPoints * progress
@@ -151,7 +153,7 @@ export function RoundSummaryOverlay({
           return (
             <li
               key={entry.playerId}
-              className={`rounded-xl border px-3 py-2 ${
+              className={`rounded-xl border px-3 py-2 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 ${
                 entry.placement === 1
                   ? "border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/10"
                   : isViewer
@@ -208,13 +210,13 @@ export function RoundSummaryOverlay({
         })}
       </ul>
 
-      <div className="mt-4 flex items-center justify-center">
+      <div className="mt-4 flex items-center justify-center [@media(max-height:520px)]:mt-2.5">
         <button
           type="button"
           disabled={viewerReady || isSubmitting}
           data-testid="round-summary-continue-btn"
           onClick={onContinue}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-60 [@media(max-height:520px)]:py-1.5"
         >
           <span>{viewerReady ? "Waiting for others…" : "Continue"}</span>
           {!viewerReady && <ArrowRight className="h-3.5 w-3.5" />}

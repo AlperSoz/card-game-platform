@@ -69,48 +69,51 @@ export function MatchResultsOverlay({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5 backdrop-blur-md sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onReturnToLobby();
       }}
     >
       <motion.div
         ref={dialogRef}
+        data-testid="match-results-overlay"
         initial={{ opacity: 0, scale: 0.94, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] p-6 shadow-2xl sm:p-7"
+        className="max-h-[calc(100dvh-1.25rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] p-5 shadow-2xl sm:p-7 [@media(max-height:520px)]:p-3.5"
         role="dialog"
         aria-modal="true"
         aria-labelledby="match-results-title"
       >
-        <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)]">
-            <Trophy className="h-6 w-6" />
+        <div className="text-center [@media(max-height:520px)]:flex [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-center [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:text-left">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] [@media(max-height:520px)]:mx-0 [@media(max-height:520px)]:h-8 [@media(max-height:520px)]:w-8">
+            <Trophy className="h-6 w-6 [@media(max-height:520px)]:h-4 [@media(max-height:520px)]:w-4" />
           </div>
 
-          <h2
-            id="match-results-title"
-            className="mt-3 font-['Space_Grotesk'] text-2xl font-bold text-[var(--text-primary)]"
-          >
-            {winningTeam
-              ? `${winningTeam.name} Wins!`
-              : isSolo && winner
-                ? isNetProfit
-                  ? `Session Complete · ${formatCasinoScore(winner.score)}`
-                  : `Session Complete · ${formatChips(winner.score)} chips`
-                : winner
-                  ? `${winner.displayName} Wins!`
-                  : "Match Complete"}
-          </h2>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            {matchResult.presetName} ·{" "}
-            {matchResult.houseRulesApplied.matchEndMode === "target_points" &&
-            matchResult.houseRulesApplied.targetPoints !== undefined
-              ? `First to ${String(matchResult.houseRulesApplied.targetPoints)} pts · `
-              : ""}
-            {matchResult.roundsPlayed} {isCasino ? "hand" : "round"}
-            {matchResult.roundsPlayed === 1 ? "" : "s"} played
-          </p>
+          <div>
+            <h2
+              id="match-results-title"
+              className="mt-3 font-['Space_Grotesk'] text-2xl font-bold text-[var(--text-primary)] [@media(max-height:520px)]:mt-0 [@media(max-height:520px)]:text-base"
+            >
+              {winningTeam
+                ? `${winningTeam.name} Wins!`
+                : isSolo && winner
+                  ? isNetProfit
+                    ? `Session Complete · ${formatCasinoScore(winner.score)}`
+                    : `Session Complete · ${formatChips(winner.score)} chips`
+                  : winner
+                    ? `${winner.displayName} Wins!`
+                    : "Match Complete"}
+            </h2>
+            <p className="mt-1 text-xs text-[var(--text-muted)] [@media(max-height:520px)]:mt-0 [@media(max-height:520px)]:text-[11px]">
+              {matchResult.presetName} ·{" "}
+              {matchResult.houseRulesApplied.matchEndMode === "target_points" &&
+              matchResult.houseRulesApplied.targetPoints !== undefined
+                ? `First to ${String(matchResult.houseRulesApplied.targetPoints)} pts · `
+                : ""}
+              {matchResult.roundsPlayed} {isCasino ? "hand" : "round"}
+              {matchResult.roundsPlayed === 1 ? "" : "s"} played
+            </p>
+          </div>
         </div>
 
         {teamPlacements.length >= 2 && (
@@ -178,7 +181,7 @@ export function MatchResultsOverlay({
           </div>
         )}
 
-        <ul className="mt-5 space-y-2.5">
+        <ul className="mt-5 space-y-2.5 [@media(max-height:520px)]:mt-2.5 [@media(max-height:520px)]:space-y-1.5">
           {matchResult.placements.map((entry) => {
             const isViewer = entry.playerId === viewerPlayerId;
             const isFirst = entry.placement === 1;
@@ -186,7 +189,7 @@ export function MatchResultsOverlay({
             return (
               <li
                 key={entry.playerId}
-                className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 ${
+                className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-2 ${
                   isFirst
                     ? "border-[var(--accent-primary)]/60 bg-[var(--accent-primary)]/12"
                     : isViewer
@@ -313,12 +316,12 @@ export function MatchResultsOverlay({
           </div>
         )}
 
-        <div className="mt-5 flex flex-col gap-2.5">
+        <div className="mt-5 flex flex-col gap-2.5 [@media(max-height:520px)]:mt-3 [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:flex-wrap [@media(max-height:520px)]:gap-2">
           {onPlayAgain && (
             <button
               type="button"
               onClick={onPlayAgain}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)]"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:py-2"
             >
               <Play className="h-4 w-4 fill-current" />
               <span>
@@ -334,7 +337,7 @@ export function MatchResultsOverlay({
             <button
               type="button"
               onClick={onToggleRematchReady}
-              className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition ${
+              className={`flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:py-2 ${
                 viewerRematchReady
                   ? "border-[var(--status-success)]/50 bg-[var(--status-success)]/15 text-[var(--status-success)]"
                   : "border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-[var(--accent-contrast)]"
@@ -351,7 +354,7 @@ export function MatchResultsOverlay({
           <button
             type="button"
             onClick={onReturnToLobby}
-            className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+            className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold transition [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:py-2 ${
               onPlayAgain
                 ? "border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent-primary)]/50"
                 : "bg-[var(--accent-primary)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
@@ -365,7 +368,7 @@ export function MatchResultsOverlay({
             <button
               type="button"
               onClick={onReturnToBuilder}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-4 py-2.5 text-sm font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20"
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-4 py-2.5 text-sm font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/20 [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:py-2"
             >
               <Sparkles className="h-4 w-4" />
               <span>Return to Builder</span>

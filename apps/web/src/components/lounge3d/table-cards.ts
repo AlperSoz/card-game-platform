@@ -743,6 +743,8 @@ export function createLoungeTableCardsController(
     if (!entry.isSyntheticFaceDown && entry.tintHex !== tint) {
       entry.tintHex = tint;
       entry.faceMat.color.setHex(tint);
+      entry.faceMat.emissive.setHex(tint === 0xffffff ? 0x22201c : 0x000000);
+      entry.faceMat.emissiveIntensity = tint === 0xffffff ? 0.14 : 0.0;
     }
 
     // Never keep shadow planes peeking around upper stacked cards!
@@ -870,6 +872,7 @@ export function createLoungeTableCardsController(
         }
 
         const totalPlays = spec.plays.length;
+        let stackY = 0.010;
 
         spec.plays.forEach((play, playIdx) => {
           const isLatest = playIdx === totalPlays - 1;
@@ -887,7 +890,9 @@ export function createLoungeTableCardsController(
           const scatterX = isLatest ? 0 : (seedX - 0.5) * 0.86;
           const scatterZ = isLatest ? 0.04 : (seedZ - 0.5) * 0.50;
           const scatterYaw = isLatest ? 0 : (seedR - 0.5) * 1.36;
-          const baseY = 0.010 + playIdx * 0.012;
+          const baseY = stackY;
+          const cardStepY = isLatest ? 0.005 : 0.003;
+          stackY += Math.max(1, count) * cardStepY + 0.003;
 
           play.cards.forEach((card, cIdx) => {
             const key = `trick:${play.playKey}:${card.instanceId}`;
@@ -900,7 +905,7 @@ export function createLoungeTableCardsController(
 
             const target = {
               x: anchors.trickCenter.x + scatterX + t * spread + cJitterX,
-              y: baseY + cIdx * 0.006,
+              y: baseY + cIdx * cardStepY,
               z:
                 anchors.trickCenter.z +
                 scatterZ +
@@ -913,9 +918,13 @@ export function createLoungeTableCardsController(
 
             const existing = liveCards.get(key);
             if (existing) {
+              const xyMoved =
+                Math.abs(existing.toX - target.x) > 0.002 ||
+                Math.abs(existing.toZ - target.z) > 0.002 ||
+                Math.abs(existing.toYaw - target.yaw) > 0.005;
               retargetEntry(existing, target, {
-                duration: 0.24,
-                arcHeight: 0.04,
+                duration: xyMoved ? 0.24 : 0.14,
+                arcHeight: xyMoved ? 0.03 : 0,
                 withFeltShadow: playIdx === 0 && cIdx === 0,
                 tintHex: isLatest ? 0xffffff : 0x8a847a,
                 reducedMotion
@@ -1482,6 +1491,12 @@ export function createLoungeTableCardsController(
         if (!nextKeys.has(key)) {
           liveCards.delete(key);
           if (reducedMotion) {
+            disposeEntry(entry);
+          } else if (
+            key.startsWith("trick:") &&
+            spec?.mode === "trick_pile" &&
+            spec.plays.length > 0
+          ) {
             disposeEntry(entry);
           } else if (
             key.startsWith("pk:viewer-down:") &&

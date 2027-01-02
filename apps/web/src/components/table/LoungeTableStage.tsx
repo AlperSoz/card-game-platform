@@ -81,6 +81,8 @@ export interface LoungeTableStageProps {
   bottomDockSlot?: ReactNode | undefined;
   /** Optional overlay layer spanning the table surface */
   overlaySlot?: ReactNode | undefined;
+  /** Centered modal-like phase overlay (RoundSummary, DeckCut) bounded to the full stage */
+  modalOverlaySlot?: ReactNode | undefined;
   className?: string | undefined;
 }
 
@@ -129,6 +131,7 @@ export function LoungeTableStage({
   bottomHandSlot,
   bottomDockSlot,
   overlaySlot,
+  modalOverlaySlot,
   className = ""
 }: LoungeTableStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -549,28 +552,38 @@ export function LoungeTableStage({
         </div>
       )}
 
-      {/* Layer 3: Absolute non-stretching HUD/dropzone overlay */}
+      {/* Layer 3: Absolute non-stretching HUD/dropzone overlay bounded strictly above hand/dock */}
       {!isSelfView && tableSurfaceSlot && (
         <div
-          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col justify-end px-2 sm:px-4 ${
+          className={`pointer-events-none absolute inset-x-0 top-0 z-[25] flex flex-col items-center justify-center px-2 py-1.5 sm:px-4 sm:py-2 ${
             isMobileLandscape
               ? bottomHandSlot && bottomDockSlot
-                ? "pb-[160px]"
+                ? "bottom-[148px]"
                 : bottomHandSlot
-                  ? "pb-[132px]"
+                  ? "bottom-[104px]"
                   : bottomDockSlot
-                    ? "pb-[60px]"
-                    : "pb-2"
+                    ? "bottom-[58px]"
+                    : "bottom-1.5"
               : bottomHandSlot && bottomDockSlot
-                ? "pb-[252px] sm:pb-[274px] lg:pb-[282px]"
+                ? "bottom-[246px] sm:bottom-[268px] lg:bottom-[276px]"
                 : bottomHandSlot
-                  ? "pb-[164px] sm:pb-[176px] lg:pb-[184px]"
+                  ? "bottom-[158px] sm:bottom-[170px] lg:bottom-[178px]"
                   : bottomDockSlot
-                    ? "pb-[82px] sm:pb-[72px] lg:pb-[78px]"
-                    : "pb-2.5 sm:pb-4"
+                    ? "bottom-[78px] sm:bottom-[70px] lg:bottom-[74px]"
+                    : "bottom-2 sm:bottom-3"
           }`}
         >
           {tableSurfaceSlot}
+        </div>
+      )}
+
+      {/* Layer 3b: Centered modal-like phase overlays (RoundSummary, DeckCut) clear of Exit Fullscreen (z-40) */}
+      {!isSelfView && modalOverlaySlot && (
+        <div
+          data-testid="lounge-modal-overlay-slot"
+          className="pointer-events-none absolute inset-0 z-[32] flex items-center justify-center p-2 sm:p-4"
+        >
+          {modalOverlaySlot}
         </div>
       )}
 

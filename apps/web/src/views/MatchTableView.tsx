@@ -2,7 +2,8 @@ import {
   canBeatCombo,
   cardHasEffect,
   evaluateCombo,
-  getEligibleHighReturnCards
+  getEligibleHighReturnCards,
+  type EngineEvent
 } from "@talo/engine";
 import {
   Armchair,
@@ -66,6 +67,12 @@ import {
   getSeatAnchorStyle
 } from "../lib/table-layout.js";
 import { getTeamMeta } from "../lib/team-utils.js";
+import {
+  appendEventsToRoundPlays3d,
+  extractFreshEvents,
+  reconcileActiveTrickPlays3d,
+  type RoundPlayEntry3d
+} from "../lib/trick-pile-3d.js";
 import { useAppStore } from "../store/useAppStore.js";
 
 const BlackjackTable = lazy(() =>
@@ -244,24 +251,10 @@ export function MatchTableView() {
   const exchangeBannerTimerRef = useRef<number | null>(null);
   const lastShownExchangeKeyRef = useRef<string>("");
   const lastDealtRoundRef = useRef<number>(0);
-  const [heldClearPlays3d, setHeldClearPlays3d] = useState<
-    Array<{
-      playKey: string;
-      actorId: string;
-      cards: NonNullable<typeof matchState>["activeTrick"]["plays"][number]["cards"];
-    }> | null
-  >(null);
-  const [discardHistory3d, setDiscardHistory3d] = useState<
-    Array<{
-      playKey: string;
-      actorId: string;
-      cards: NonNullable<typeof matchState>["activeTrick"]["plays"][number]["cards"];
-    }>
-  >([]);
-  const lastDiscardLenRef = useRef<number>(recentEvents.length);
-  const lastDiscardRoundRef = useRef<string>("");
-  const lastSkipLenRef = useRef<number>(recentEvents.length);
-  const clearHoldTimerRef = useRef<number | null>(null);
+  const [roundPlays3d, setRoundPlays3d] = useState<RoundPlayEntry3d[]>([]);
+  const lastRoundKeyRef = useRef<string>("");
+  const lastSeenEventRef = useRef<EngineEvent | null>(null);
+  const playSeqRef = useRef<number>(0);
   const skipTimerRef = useRef<number | null>(null);
   const leaveDialogRef = useRef<HTMLDivElement>(null);
   const endSessionDialogRef = useRef<HTMLDivElement>(null);
@@ -283,42 +276,71 @@ export function MatchTableView() {
   }, [isSelfView]);
 
   useEffect(() => {
-    // Maintain a rolling scattered discard pile for Color Rush / match_top 3D!
-    const roundKey = displayState ? `${displayState.matchId}:${displayState.roundNumber}` : "";
-    if (roundKey && roundKey !== lastDiscardRoundRef.current) {
-      lastDiscardRoundRef.current = roundKey;
-      lastDiscardLenRef.current = recentEvents.length;
-      setDiscardHistory3d([]);
-    }
-    if (recentEvents.length < lastDiscardLenRef.current) {
-      lastDiscardLenRef.current = recentEvents.length;
-    } else if (recentEvents.length > lastDiscardLenRef.current) {
-      const freshPlays = recentEvents
-        .slice(lastDiscardLenRef.current)
-        .filter((ev) => ev.type === "cards_played");
-      lastDiscardLenRef.current = recentEvents.length;
-      if (freshPlays.length > 0) {
-        setDiscardHistory3d((prev) => {
-          const next = [...prev];
-          for (const ev of freshPlays) {
-            if (ev.type !== "cards_played") continue;
-            next.push({
-              playKey: `disc:${ev.playerId}:${ev.cards.map((c) => c.instanceId).join(",")}:${next.length}`,
-              actorId: ev.playerId,
-              cards: ev.cards
-            });
-          }
-          return next.slice(-8);
-        });
+    const roundKey = displayState
+      ? `${displayState.matchId}:${displayState.roundNumber}`
+      : "";
+    const isNewRound = Boolean(roundKey && roundKey !== lastRoundKeyRef.current);
+
+    let added: EngineEvent[];
+    if (isNewRound) {
+      lastRoundKeyRef.current = roundKey;
+      lastTrackedLastPlayedByRef.current = null;
+      lastTrickSnapshotRef.current = null;
+      setHeldTrickWin(null);
+      if (trickHoldTimerRef.current !== null) {
+        window.clearTimeout(trickHoldTimerRef.current);
+        trickHoldTimerRef.current = null;
+      }
+
+      // Only carry over events belonging to the newly started round (after last round_started/deck_cut)
+      let startIdx = -1;
+      for (let i = recentEvents.length - 1; i >= 0; i--) {
+        const ev = recentEvents[i]!;
+        if (ev.type === "round_started" || ev.type === "deck_cut") {
+          startIdx = i + 1;
+          break;
+        }
+      }
+      added = startIdx >= 0 ? recentEvents.slice(startIdx) : [];
+      lastSeenEventRef.current =
+        recentEvents.length > 0 ? recentEvents[recentEvents.length - 1]! : null;
+
+      setRoundPlays3d(() => {
+        const seeded = appendEventsToRoundPlays3d([], added, roundKey, playSeqRef);
+        if (
+          seeded.length === 0 &&
+          displayState?.topPlayCard &&
+          displayState.activeTrick.plays.length === 0
+        ) {
+          return [
+            {
+              playKey: `${roundKey}:top:${displayState.topPlayCard.instanceId}`,
+              actorId: displayState.currentTurnPlayerId ?? "",
+              cards: [displayState.topPlayCard]
+            }
+          ];
+        }
+        return seeded;
+      });
+    } else {
+      added = extractFreshEvents(recentEvents, lastSeenEventRef.current);
+      lastSeenEventRef.current =
+        recentEvents.length > 0 ? recentEvents[recentEvents.length - 1]! : null;
+      if (
+        added.some(
+          (ev) =>
+            ev.type === "cards_played" ||
+            ev.type === "round_started" ||
+            ev.type === "deck_cut"
+        )
+      ) {
+        setRoundPlays3d((prev) =>
+          appendEventsToRoundPlays3d(prev, added, roundKey, playSeqRef)
+        );
       }
     }
 
-    if (recentEvents.length < lastSkipLenRef.current) {
-      lastSkipLenRef.current = recentEvents.length;
-      return;
-    }
-    const added = recentEvents.slice(lastSkipLenRef.current);
-    lastSkipLenRef.current = recentEvents.length;
+    if (added.length === 0) return;
 
     // Detect Deck Cut / Deal triggers, Slam metadata, Bomb victim Eye-Pop & Trick-Clear Hold
     for (const ev of added) {
@@ -326,6 +348,11 @@ export function MatchTableView() {
         setDealAnimNonce((n) => n + 1);
       }
       if (ev.type === "cards_played") {
+        setHeldTrickWin(null);
+        if (trickHoldTimerRef.current !== null) {
+          window.clearTimeout(trickHoldTimerRef.current);
+          trickHoldTimerRef.current = null;
+        }
         if ((ev.slamIntensity ?? 0) > 0) {
           const sig = `${ev.playerId}:${ev.cards.map((c) => c.instanceId).join(",")}`;
           setSlamByPlaySig((prev) => ({ ...prev, [sig]: ev.slamIntensity! }));
@@ -372,20 +399,12 @@ export function MatchTableView() {
         if (lastTrickSnapshotRef.current) {
           const snap = lastTrickSnapshotRef.current;
           setHeldTrickWin(snap);
-          setHeldClearPlays3d([
-            {
-              playKey: `winhold:${snap.winnerId}:${snap.cards.map((c) => c.instanceId).join(",")}`,
-              actorId: snap.winnerId,
-              cards: snap.cards
-            }
-          ]);
           if (trickHoldTimerRef.current !== null) {
             window.clearTimeout(trickHoldTimerRef.current);
           }
           trickHoldTimerRef.current = window.setTimeout(() => {
             trickHoldTimerRef.current = null;
             setHeldTrickWin(null);
-            setHeldClearPlays3d(null);
           }, 1450);
         }
       }
@@ -417,33 +436,6 @@ export function MatchTableView() {
       }
     }
 
-    const didClear = added.some(
-      (ev) =>
-        ev.type === "effect_triggered" &&
-        (ev.effectType === "clear_pile" ||
-          ev.effectType === "burn_on_four_of_rank")
-    );
-    if (didClear) {
-      const lastPlayedEv = [...added]
-        .reverse()
-        .find((ev) => ev.type === "cards_played");
-      if (lastPlayedEv && lastPlayedEv.type === "cards_played") {
-        if (clearHoldTimerRef.current !== null) {
-          window.clearTimeout(clearHoldTimerRef.current);
-        }
-        setHeldClearPlays3d([
-          {
-            playKey: `hold:${lastPlayedEv.playerId}:${lastPlayedEv.cards.map((c) => c.instanceId).join(",")}`,
-            actorId: lastPlayedEv.playerId,
-            cards: lastPlayedEv.cards
-          }
-        ]);
-        clearHoldTimerRef.current = window.setTimeout(() => {
-          clearHoldTimerRef.current = null;
-          setHeldClearPlays3d(null);
-        }, 700);
-      }
-    }
     const skipEv = added.find(
       (ev) => ev.type === "effect_triggered" && ev.effectType === "skip_next"
     );
@@ -873,40 +865,6 @@ export function MatchTableView() {
       return { label, valid: true };
     }
 
-    if (definition.playRules.mode === "match_top") {
-      const matchRules = definition.playRules;
-      const top = displayState.topPlayCard;
-      const sameRank = chosen.every((c) => c.rank === chosen[0]!.rank);
-      if (chosen.length > 1 && (!matchRules.allowMultiSameRank || !sameRank)) {
-        return { label: "Select matching rank cards", valid: false };
-      }
-      const lead = chosen[0]!;
-      const isWild = cardHasEffect(lead, "wild");
-      const isPenaltyCounter =
-        displayState.pendingDrawPenalty > 0
-          ? lead.effects.some((e) => e.type === "force_draw" && e.stackable)
-          : true;
-      if (!isPenaltyCounter) {
-        return { label: `Draw +${displayState.pendingDrawPenalty} or stack`, valid: false };
-      }
-      if (!top || isWild) {
-        return { label: isWild ? "Wild ✓" : `${lead.rank}`, valid: true };
-      }
-      const suitMatch =
-        matchRules.matchBy.includes("suit") &&
-        lead.suit !== null &&
-        lead.suit === (displayState.activeSuit ?? top.suit);
-      const colorMatch =
-        matchRules.matchBy.includes("color") &&
-        lead.color !== null &&
-        lead.color === (displayState.activeColor ?? top.color);
-      const rankMatch =
-        matchRules.matchBy.includes("rank") && lead.rank === top.rank;
-      return suitMatch || colorMatch || rankMatch
-        ? { label: chosen.length > 1 ? `${chosen.length}× ${lead.rank}` : `Play ${lead.rank}`, valid: true }
-        : { label: "Doesn't match top card", valid: false };
-    }
-
     return null;
   }, [
     displayState,
@@ -917,47 +875,8 @@ export function MatchTableView() {
     openingRequiredCardId
   ]);
 
-  // Subtly dim unplayable cards in match_top (Color Rush / Crazy Eights) on viewer's turn
-  const dimmedCardIds = useMemo<string[]>(() => {
-    if (
-      !displayState ||
-      !isViewerTurn ||
-      !definition ||
-      definition.playRules.mode !== "match_top" ||
-      !displayState.topPlayCard
-    ) {
-      return [];
-    }
-    const matchRules = definition.playRules;
-    const top = displayState.topPlayCard;
-    const activeSuit = displayState.activeSuit ?? top.suit;
-    const activeColor = displayState.activeColor ?? top.color;
-    return sortedHand
-      .filter((card) => {
-        if (displayState.pendingDrawPenalty > 0) {
-          return !card.effects.some((e) => e.type === "force_draw" && e.stackable);
-        }
-        if (cardHasEffect(card, "wild")) return false;
-        const suitMatch =
-          matchRules.matchBy.includes("suit") &&
-          card.suit !== null &&
-          card.suit === activeSuit;
-        const colorMatch =
-          matchRules.matchBy.includes("color") &&
-          card.color !== null &&
-          card.color === activeColor;
-        const rankMatch =
-          matchRules.matchBy.includes("rank") && card.rank === top.rank;
-        return !(suitMatch || colorMatch || rankMatch);
-      })
-      .map((c) => c.instanceId);
-  }, [displayState, isViewerTurn, definition, sortedHand]);
-
   useEffect(() => {
     return () => {
-      if (clearHoldTimerRef.current !== null) {
-        window.clearTimeout(clearHoldTimerRef.current);
-      }
       if (skipTimerRef.current !== null) {
         window.clearTimeout(skipTimerRef.current);
       }
@@ -981,30 +900,28 @@ export function MatchTableView() {
       return null;
     }
     const isMatchTop = definition?.playRules.mode === "match_top";
-    const activePlays =
-      displayState.activeTrick.plays.length > 0
-        ? displayState.activeTrick.plays.map((p, idx) => {
-            const sig = `${p.playerId}:${p.cards.map((c) => c.instanceId).join(",")}`;
-            return {
-              playKey: `${displayState.roundNumber}:${idx}:${sig}`,
-              actorId: p.playerId,
-              cards: p.cards,
-              slamIntensity: slamByPlaySig[sig]
-            };
-          })
-        : heldClearPlays3d && heldClearPlays3d.length > 0
-          ? heldClearPlays3d
-          : isMatchTop && discardHistory3d.length > 0
-            ? discardHistory3d
-            : displayState.topPlayCard
-              ? [
-                  {
-                    playKey: `top:${displayState.topPlayCard.instanceId}`,
-                    actorId: displayState.currentTurnPlayerId ?? "",
-                    cards: [displayState.topPlayCard]
-                  }
-                ]
-              : [];
+    const roundKey = `${displayState.matchId}:${displayState.roundNumber}`;
+
+    let activePlays: RoundPlayEntry3d[];
+    if (displayState.phase === "deck_cut") {
+      activePlays = [];
+    } else {
+      activePlays = reconcileActiveTrickPlays3d(
+        roundPlays3d,
+        displayState.activeTrick.plays,
+        roundKey,
+        slamByPlaySig
+      );
+      if (isMatchTop && activePlays.length === 0 && displayState.topPlayCard) {
+        activePlays = [
+          {
+            playKey: `${roundKey}:top:${displayState.topPlayCard.instanceId}`,
+            actorId: displayState.currentTurnPlayerId ?? "",
+            cards: [displayState.topPlayCard]
+          }
+        ];
+      }
+    }
     return {
       mode: "trick_pile" as const,
       plays: activePlays,
@@ -1029,8 +946,7 @@ export function MatchTableView() {
     effectiveView,
     displayState,
     isCasinoMode,
-    heldClearPlays3d,
-    discardHistory3d,
+    roundPlays3d,
     definition?.playRules.mode,
     isViewerTurn,
     slamByPlaySig,
@@ -1221,12 +1137,22 @@ export function MatchTableView() {
     ? room?.spectators.find((s) => s.playerId === session?.playerId)
     : undefined;
 
+  const isModalOverlayPhase =
+    displayState.phase === "deck_cut" ||
+    (displayState.phase === "round_summary" && showRoundSummaryPanel);
+  const hideHandForPhase =
+    displayState.phase === "deck_cut" || displayState.phase === "round_summary";
+
   return (
     <div
       data-fullscreen={isMatchFullscreen ? "true" : undefined}
       className={
         isMatchFullscreen
-          ? "talo-match-shell flex h-[100dvh] w-full max-w-full flex-col overflow-hidden bg-[var(--bg-canvas)] p-0"
+          ? `talo-match-shell flex h-[100dvh] w-full max-w-full flex-col bg-[var(--bg-canvas)] p-0 ${
+              effectiveView === "lounge-3d"
+                ? "overflow-hidden"
+                : "overflow-y-auto overflow-x-clip"
+            }`
           : "talo-match-shell flex min-h-[calc(100vh-2.75rem)] w-full max-w-full flex-col justify-between overflow-x-clip bg-[var(--bg-canvas)] px-2 pb-2 pt-2 sm:min-h-[calc(100vh-3.5rem)] sm:px-6 sm:pb-3 sm:pt-3"
       }
     >
@@ -1606,7 +1532,11 @@ export function MatchTableView() {
       {exchangeBanner && (
         <div
           data-testid="public-exchange-banner"
-          className="mx-auto mt-2 flex w-full max-w-2xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-primary)]/50 bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl backdrop-blur-md"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-primary)]/50 bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl backdrop-blur-md ${
+            isMatchFullscreen
+              ? "fixed left-1/2 top-2.5 z-[34] w-[min(92vw,42rem)] -translate-x-1/2"
+              : "mx-auto mt-2 w-full max-w-2xl"
+          }`}
         >
           <div className="min-w-0">
             <p className="font-['Space_Grotesk'] text-xs font-bold uppercase tracking-wider text-[var(--accent-primary)]">
@@ -1786,21 +1716,31 @@ export function MatchTableView() {
                     )
                   ) : undefined
                 }
-                tableSurfaceSlot={
+                modalOverlaySlot={
                   displayState.phase === "deck_cut" && !isSpectator ? (
-                    <div className="pointer-events-auto mx-auto">
-                      <DeckCutOverlay
-                        state={displayState}
-                        isSubmitting={isSubmittingIntent}
-                        onCutDeck={(cutIndex) =>
-                          void submitIntent({ type: "cut_deck", cutIndex })
-                        }
-                      />
-                    </div>
-                  ) : displayState.phase === "hand_arrange" && !isSpectator ? (
+                    <DeckCutOverlay
+                      state={displayState}
+                      isSubmitting={isSubmittingIntent}
+                      onCutDeck={(cutIndex) =>
+                        void submitIntent({ type: "cut_deck", cutIndex })
+                      }
+                    />
+                  ) : displayState.phase === "round_summary" &&
+                    showRoundSummaryPanel ? (
+                    <RoundSummaryOverlay
+                      state={displayState}
+                      isSubmitting={isSubmittingIntent}
+                      onContinue={() =>
+                        void submitIntent({ type: "continue_round" })
+                      }
+                    />
+                  ) : undefined
+                }
+                tableSurfaceSlot={
+                  displayState.phase === "hand_arrange" && !isSpectator ? (
                     <div
                       data-testid="hand-arrange-banner"
-                      className="pointer-events-auto mx-auto flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[var(--accent-primary)]/45 bg-[#12141a]/92 px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md"
+                      className="pointer-events-auto mx-auto flex max-h-[min(100%,calc(100dvh-1.25rem))] flex-wrap items-center justify-center gap-3 overflow-y-auto rounded-2xl border border-[var(--accent-primary)]/45 bg-[#12141a]/92 px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md [@media(max-height:520px)]:gap-2 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1.5"
                     >
                       <span className="font-semibold text-[var(--text-primary)]">
                         Arrange your hand before Round {displayState.roundNumber} starts
@@ -1818,18 +1758,8 @@ export function MatchTableView() {
                         {viewerArrangeReady ? "Ready ✓" : "Ready to Play"}
                       </button>
                     </div>
-                  ) : displayState.phase === "round_summary" && showRoundSummaryPanel ? (
-                    <div className="pointer-events-auto mx-auto">
-                      <RoundSummaryOverlay
-                        state={displayState}
-                        isSubmitting={isSubmittingIntent}
-                        onContinue={() =>
-                          void submitIntent({ type: "continue_round" })
-                        }
-                      />
-                    </div>
                   ) : !isSpectator && displayState.phase === "card_exchange" ? (
-                    <div className="pointer-events-auto mx-auto">
+                    <div className="pointer-events-auto flex max-h-full w-full justify-center">
                       <CardExchangePanel
                         state={displayState}
                         selectedCardIds={selectedCardIds}
@@ -1846,7 +1776,7 @@ export function MatchTableView() {
                   ) : undefined
                 }
                 bottomHandSlot={
-                  !isSpectator ? (
+                  !isSpectator && !hideHandForPhase ? (
                     <div className="pointer-events-none flex w-full max-w-5xl flex-col items-center gap-1">
                       <PlayerHand
                         cards={sortedHand}
@@ -1854,14 +1784,17 @@ export function MatchTableView() {
                         sortMode={handSortMode}
                         colorOnly={isColorOnly}
                         firstPersonMode
-                        hideSortBar={isMobileLandscape && displayState.phase === "playing"}
+                        hideSortBar={
+                          isMobileLandscape &&
+                          (displayState.phase === "playing" ||
+                            displayState.phase === "card_exchange")
+                        }
                         compactLandscape={isMobileLandscape}
                         collapsed={isMobileLandscape && mobileHandCollapsed}
                         onPeekChange={setIsPeekingHand}
                         openingRequiredCardId={openingRequiredCardId}
                         highlightedCardIds={exchangeHighestIds}
                         highlightBadge="Highest"
-                        dimmedCardIds={dimmedCardIds}
                         disabledCardIds={exchangeDisabledIds}
                         onToggleCard={(cardId) => {
                           if (isMobileLandscape && mobileHandCollapsed) {
@@ -1988,7 +1921,31 @@ export function MatchTableView() {
               })}
 
               <div className="table-felt table-felt-rim relative mx-auto flex min-h-[210px] w-full max-w-4xl items-center justify-center rounded-[48px] px-4 py-5 sm:min-h-[260px] sm:rounded-[112px]">
-                {displayState.phase === "deck_cut" && !isSpectator ? (
+                {isModalOverlayPhase && (isMatchFullscreen || isMobileLandscape) ? (
+                  <div
+                    data-testid="classic-modal-overlay-slot"
+                    className="fixed inset-0 z-[35] flex items-center justify-center bg-black/50 p-2.5 sm:p-4"
+                  >
+                    {displayState.phase === "deck_cut" && !isSpectator ? (
+                      <DeckCutOverlay
+                        state={displayState}
+                        isSubmitting={isSubmittingIntent}
+                        onCutDeck={(cutIndex) =>
+                          void submitIntent({ type: "cut_deck", cutIndex })
+                        }
+                      />
+                    ) : displayState.phase === "round_summary" &&
+                      showRoundSummaryPanel ? (
+                      <RoundSummaryOverlay
+                        state={displayState}
+                        isSubmitting={isSubmittingIntent}
+                        onContinue={() =>
+                          void submitIntent({ type: "continue_round" })
+                        }
+                      />
+                    ) : null}
+                  </div>
+                ) : displayState.phase === "deck_cut" && !isSpectator ? (
                   <DeckCutOverlay
                     state={displayState}
                     isSubmitting={isSubmittingIntent}
@@ -2022,13 +1979,15 @@ export function MatchTableView() {
                     </button>
                   </div>
                 ) : displayState.phase === "round_summary" && showRoundSummaryPanel ? (
-                  <RoundSummaryOverlay
-                    state={displayState}
-                    isSubmitting={isSubmittingIntent}
-                    onContinue={() =>
-                      void submitIntent({ type: "continue_round" })
-                    }
-                  />
+                  <div className="max-h-[calc(100dvh-9rem)] w-full max-w-lg overflow-y-auto">
+                    <RoundSummaryOverlay
+                      state={displayState}
+                      isSubmitting={isSubmittingIntent}
+                      onContinue={() =>
+                        void submitIntent({ type: "continue_round" })
+                      }
+                    />
+                  </div>
                 ) : !isSpectator && displayState.phase === "card_exchange" ? (
                   <CardExchangePanel
                     state={displayState}
@@ -2092,7 +2051,7 @@ export function MatchTableView() {
                 )}
               </div>
             </div>
-          ) : effectiveView !== "lounge-3d" ? (
+          ) : effectiveView !== "lounge-3d" && !hideHandForPhase ? (
             <div className="mx-auto flex w-full min-w-0 max-w-6xl max-w-full flex-col items-center gap-2">
               {displayState.phase === "playing" && (
                 <div className="w-full max-w-3xl">
@@ -2119,7 +2078,6 @@ export function MatchTableView() {
                 openingRequiredCardId={openingRequiredCardId}
                 highlightedCardIds={exchangeHighestIds}
                 highlightBadge="Highest"
-                dimmedCardIds={dimmedCardIds}
                 disabledCardIds={exchangeDisabledIds}
                 onToggleCard={toggleCardSelection}
                 onSetSelectedCardIds={setSelectedCardIds}
@@ -2171,7 +2129,7 @@ export function MatchTableView() {
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+            className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
             ref={leaveDialogRef}
             role="dialog"
             aria-modal="true"
@@ -2244,7 +2202,7 @@ export function MatchTableView() {
           <motion.div
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
+            className="max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-2xl"
             ref={endSessionDialogRef}
             role="dialog"
             aria-modal="true"
