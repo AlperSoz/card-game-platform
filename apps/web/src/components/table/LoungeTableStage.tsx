@@ -1,6 +1,6 @@
 import type { CardInstance } from "@talo/engine";
 import type { AvatarConfig } from "@talo/protocol";
-import { UserRound } from "lucide-react";
+import { Smartphone, UserRound } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -25,6 +25,8 @@ import type {
 import type { TableScalePresetId } from "../lounge3d/scene-layout.js";
 import type { FeltSlotMode } from "../lounge3d/table-and-room.js";
 import type { LoungeTableCardsSpec } from "../lounge3d/table-cards.js";
+import { useEffectiveTableView } from "../../hooks/useEffectiveTableView.js";
+import { useAppStore } from "../../store/useAppStore.js";
 import {
   LoungeSeatOverlay,
   type LoungeSeatViewModel
@@ -153,6 +155,10 @@ export function LoungeTableStage({
     vis: false
   });
   const [webglFailed, setWebglFailed] = useState(false);
+  const { isPortraitPhone, isMobileLandscape, isNarrowMobile } =
+    useEffectiveTableView();
+  const isMatchFullscreen = useAppStore((s) => s.isMatchFullscreen);
+  const setTableViewPreference = useAppStore((s) => s.setTableViewPreference);
   const pillRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const returnFromSelfBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -194,10 +200,13 @@ export function LoungeTableStage({
       const el = pillRefs.current.get(id);
       if (!el) return;
       const { w, h } = stageSizeRef.current;
-      // Height-aware clamp so outer Blackjack pills + revealedContent NEVER clip at y = 0 or sides!
-      const minPy = Math.max(36, (el.offsetHeight || 40) + 10);
-      const px = (Math.max(10, Math.min(90, xPct)) / 100) * w;
-      const py = Math.max(minPy, Math.min(h * 0.72, (yPct / 100) * h));
+      const isNarrow = w < 640;
+      const minPy = Math.max(isNarrow ? 28 : 36, (el.offsetHeight || (isNarrow ? 28 : 40)) + 8);
+      const halfPillW = (el.offsetWidth || (isNarrow ? 84 : 112)) / 2;
+      const edgePad = isNarrow ? 6 : 12;
+      const rawPx = (xPct / 100) * w;
+      const px = Math.max(halfPillW + edgePad, Math.min(w - halfPillW - edgePad, rawPx));
+      const py = Math.max(minPy, Math.min(h * (isNarrow ? 0.62 : 0.72), (yPct / 100) * h));
 
       const prev = lastCoordsRef.current.get(id);
       if (
@@ -273,7 +282,7 @@ export function LoungeTableStage({
       if (!el) return;
       const { w, h } = stageSizeRef.current;
       const px = (Math.max(12, Math.min(88, xPct)) / 100) * w;
-      const py = Math.max(44, Math.min(h * 0.52, (yPct / 100) * h));
+      const py = Math.max(44, Math.min(h * 0.65, (yPct / 100) * h));
       const prev = lastTrickHudCoordRef.current;
       if (
         prev.vis === visible &&
@@ -321,12 +330,66 @@ export function LoungeTableStage({
 
   const backdrop = getLoungeBackdropForContext(feltId, isCasino);
 
+  // Portrait phones: gate 3D behind a crisp Rotate-to-Landscape prompt (zero WebGL GPU cost while portrait)
+  if (isPortraitPhone) {
+    return (
+      <div
+        ref={stageRef}
+        data-table-view="lounge-3d-rotate"
+        data-testid="lounge-rotate-landscape-prompt"
+        data-lounge-backdrop={backdrop.id}
+        className={`lounge-stage relative mx-auto flex h-[min(70dvh,500px)] min-h-[340px] w-full max-w-6xl flex-col items-center justify-center overflow-hidden rounded-xl border border-[var(--accent-primary)]/35 px-6 text-center shadow-2xl ${className}`}
+      >
+        <img
+          src={backdrop.imageUrl}
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-25"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(ellipse 85% 75% at 50% 45%, rgba(16,18,24,0.78) 0%, rgba(10,11,14,0.96) 100%)"
+          }}
+        />
+        <div className="relative z-10 flex max-w-xs flex-col items-center gap-3.5">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 text-[var(--accent-primary)] shadow-lg">
+            <Smartphone className="h-8 w-8 rotate-90 transition-transform duration-700" />
+          </div>
+          <h2 className="font-['Space_Grotesk'] text-lg font-bold text-[var(--text-primary)]">
+            Rotate to Landscape for 3D Lounge
+          </h2>
+          <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+            Turn your phone sideways to see all seated players, chips, and full-size cards around the 3D table.
+          </p>
+          <button
+            type="button"
+            onClick={() => setTableViewPreference("classic")}
+            className="mt-1 inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-hover)]"
+          >
+            Switch to Classic View
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={stageRef}
       data-table-view="lounge-3d"
+      data-mobile-landscape={isMobileLandscape ? "true" : undefined}
+      data-fullscreen={isMatchFullscreen ? "true" : undefined}
       data-lounge-backdrop={backdrop.id}
-      className={`lounge-stage relative mx-auto h-[640px] w-full max-w-6xl overflow-hidden rounded-2xl border border-[var(--border-subtle)]/70 shadow-2xl lg:h-[685px] xl:h-[710px] ${className}`}
+      className={`lounge-stage relative mx-auto w-full overflow-hidden shadow-2xl ${
+        isMatchFullscreen
+          ? "h-full min-h-0 flex-1 max-w-none rounded-none border-0"
+          : isMobileLandscape
+            ? "h-full min-h-0 max-w-6xl flex-1 rounded-xl border border-[var(--border-subtle)]/70"
+            : "h-[min(80dvh,640px)] min-h-[500px] max-w-6xl rounded-xl border border-[var(--border-subtle)]/70 sm:h-[640px] sm:rounded-2xl lg:h-[685px] xl:h-[710px]"
+      } ${className}`}
     >
       {/* Layer 1: Lazy-loaded Real Three.js 3D Room, Table, Blender GLB Chairs/Characters, FP Hands, Cards & Chips */}
       {!webglFailed ? (
@@ -428,6 +491,7 @@ export function LoungeTableStage({
           seats={seats}
           registerPillRef={registerPillRef}
           fallbackMode={webglFailed}
+          hoverOnlyPills={isMobileLandscape || isNarrowMobile}
         />
       )}
 
@@ -488,14 +552,22 @@ export function LoungeTableStage({
       {/* Layer 3: Absolute non-stretching HUD/dropzone overlay */}
       {!isSelfView && tableSurfaceSlot && (
         <div
-          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col justify-end px-3 sm:px-4 ${
-            bottomHandSlot && bottomDockSlot
-              ? "pb-[274px] lg:pb-[282px]"
-              : bottomHandSlot
-                ? "pb-[168px] lg:pb-[174px]"
-                : bottomDockSlot
-                  ? "pb-[72px] lg:pb-[78px]"
-                  : "pb-3 sm:pb-4"
+          className={`pointer-events-none absolute inset-0 z-[25] flex flex-col justify-end px-2 sm:px-4 ${
+            isMobileLandscape
+              ? bottomHandSlot && bottomDockSlot
+                ? "pb-[160px]"
+                : bottomHandSlot
+                  ? "pb-[132px]"
+                  : bottomDockSlot
+                    ? "pb-[60px]"
+                    : "pb-2"
+              : bottomHandSlot && bottomDockSlot
+                ? "pb-[252px] sm:pb-[274px] lg:pb-[282px]"
+                : bottomHandSlot
+                  ? "pb-[164px] sm:pb-[176px] lg:pb-[184px]"
+                  : bottomDockSlot
+                    ? "pb-[82px] sm:pb-[72px] lg:pb-[78px]"
+                    : "pb-2.5 sm:pb-4"
           }`}
         >
           {tableSurfaceSlot}
@@ -505,15 +577,23 @@ export function LoungeTableStage({
       {/* Layer 4: Integrated First-Person Hand + Unified Translucent In-Stage Action Dock */}
       {!isSelfView && (bottomHandSlot || bottomDockSlot) && (
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-[29] flex flex-col items-center justify-end gap-1.5 px-2 pb-2 sm:px-4 sm:pb-2.5"
+          className={`pointer-events-none absolute inset-x-0 bottom-0 z-[29] flex flex-col items-center justify-end ${
+            isMobileLandscape
+              ? "gap-0.5 px-2 pb-1"
+              : "gap-1 px-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] sm:gap-1.5 sm:px-4 sm:pb-2.5"
+          }`}
           style={{
             background:
-              "linear-gradient(to top, rgba(10,10,14,0.88) 0%, rgba(10,10,14,0.48) 55%, transparent 100%)"
+              "linear-gradient(to top, rgba(10,10,14,0.92) 0%, rgba(10,10,14,0.52) 55%, transparent 100%)"
           }}
         >
-          {bottomHandSlot}
+          {bottomHandSlot && (
+            <div className="relative z-0 flex w-full justify-center">
+              {bottomHandSlot}
+            </div>
+          )}
           {bottomDockSlot && (
-            <div className="pointer-events-auto w-full max-w-5xl">
+            <div className="pointer-events-auto relative z-10 w-full max-w-5xl">
               {bottomDockSlot}
             </div>
           )}

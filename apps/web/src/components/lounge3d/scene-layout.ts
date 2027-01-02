@@ -72,35 +72,35 @@ export interface LoungeCameraConfig {
 }
 
 /**
- * Elevated first-person camera framing shared across Murlan, Color Rush,
- * Blackjack, and Texas Hold'em tables with 1–4 opponents on the compact table.
+ * Zoomed-out first-person camera framing shared across Murlan, Color Rush,
+ * Blackjack, and Texas Hold'em tables with 1–3 opponents so side seats and
+ * the full walnut rim stay comfortably inside the viewport.
  */
 export const LOUNGE_CAMERA_CONFIG: LoungeCameraConfig = {
-  position: [0, 1.98, 3.38],
-  lookAt: [0, 0.14, -0.45],
-  fov: 40,
-  near: 0.1,
-  far: 45
+  position: [0, 2.38, 4.18],
+  lookAt: [0, 0.10, -0.35],
+  fov: 43,
+  near: 0.25,
+  far: 32
 };
 
 /**
- * Seated wide-lens camera used for crowded 5+ opponent (6-player full horseshoe) tables.
- * Kept close & low enough to feel seated at the table edge instead of standing far back.
+ * Wide seated camera used for crowded 4–5 opponent (5–6 player horseshoe) tables.
  */
 export const LOUNGE_WIDE_CAMERA_CONFIG: LoungeCameraConfig = {
-  position: [0, 2.22, 4.30],
-  lookAt: [0, 0.24, -0.34],
-  fov: 51,
-  near: 0.1,
-  far: 45
+  position: [0, 2.62, 4.92],
+  lookAt: [0, 0.14, -0.26],
+  fov: 52,
+  near: 0.25,
+  far: 32
 };
 
 export const LOUNGE_BLACKJACK_CAMERA_CONFIG: LoungeCameraConfig = {
-  position: [0, 2.14, 3.82],
-  lookAt: [0, 0.14, -0.34],
-  fov: 44,
-  near: 0.1,
-  far: 45
+  position: [0, 2.48, 4.46],
+  lookAt: [0, 0.08, -0.28],
+  fov: 46,
+  near: 0.25,
+  far: 32
 };
 
 /**
@@ -110,8 +110,8 @@ export const LOUNGE_SELF_VIEW_CAMERA_CONFIG: LoungeCameraConfig = {
   position: [0, 1.46, -1.35],
   lookAt: [0, 0.62, 1.60],
   fov: 41,
-  near: 0.1,
-  far: 45
+  near: 0.25,
+  far: 32
 };
 
 export function getCameraConfigForSeatCount(
@@ -126,6 +126,109 @@ export function getCameraConfigForSeatCount(
     return LOUNGE_WIDE_CAMERA_CONFIG;
   }
   return LOUNGE_CAMERA_CONFIG;
+}
+
+/**
+ * Adapts a base camera preset smoothly for narrow/portrait viewports (phones & narrow splits).
+ * Pulls back in Z and lifts in Y rather than using extreme fisheye FOV so every seated
+ * character remains in view and cards on the felt stay centered above mobile docks.
+ */
+export function computeResponsiveCameraConfig(
+  base: LoungeCameraConfig,
+  aspect: number,
+  options?: {
+    isSelfView?: boolean | undefined;
+    opponentCount?: number | undefined;
+    mode?: "standard" | "blackjack" | undefined;
+    isShortLandscape?: boolean | undefined;
+  }
+): LoungeCameraConfig {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.25 ? aspect : 1.6;
+  if (options?.isSelfView) {
+    if (safeAspect >= 0.9) return base;
+    const f = Math.max(0, Math.min(1, (0.9 - safeAspect) / 0.45));
+    return {
+      ...base,
+      position: [base.position[0], base.position[1] + f * 0.28, base.position[2] - f * 0.85],
+      fov: Math.min(58, base.fov + f * 10)
+    };
+  }
+  if (safeAspect >= 1.35) {
+    // On wide short mobile landscape (e.g. 844×390, aspect ~2.5–2.64), zoom IN
+    // to trim unused side-wall space so characters, table, and cards read much larger.
+    if (options?.isShortLandscape) {
+      const wideBoost = Math.max(0, Math.min(1, (safeAspect - 1.65) / 1.0));
+      return {
+        position: [
+          base.position[0],
+          Number((base.position[1] - 0.04 - wideBoost * 0.06).toFixed(3)),
+          Number((base.position[2] - 0.06 - wideBoost * 0.20).toFixed(3))
+        ],
+        lookAt: [
+          base.lookAt[0],
+          Number((base.lookAt[1] - 0.09).toFixed(3)),
+          base.lookAt[2]
+        ],
+        fov: Math.max(39, Number((base.fov - 1.5 - wideBoost * 2.5).toFixed(2))),
+        near: base.near,
+        far: base.far
+      };
+    }
+    return base;
+  }
+  const opponentCount = options?.opponentCount ?? 3;
+  const isCrowded = opponentCount >= 4;
+  const isBlackjack = options?.mode === "blackjack";
+
+  // On portrait/narrow viewports (aspect < 1.0), solve distance from exact horizontal FOV
+  // so every seated character + chair arc stays inside the frame above mobile docks.
+  if (safeAspect < 1.0) {
+    const targetFov = Math.min(64, Math.max(base.fov + 8, isCrowded ? 64 : 62));
+    const tanHalfVFov = Math.tan((targetFov * Math.PI) / 360);
+    const tanHalfHFov = tanHalfVFov * safeAspect;
+    // Horseshoe half-width including chair edges & breathing margin
+    const halfWidth = isCrowded
+      ? 3.35
+      : isBlackjack
+        ? 3.05
+        : opponentCount <= 1
+          ? 2.15
+          : opponentCount === 2
+            ? 2.55
+            : 2.85;
+    const desiredDist = halfWidth / Math.max(0.18, tanHalfHFov);
+    // Keep camera elevated (~28–30° pitch) and pull back smoothly along Z
+    const yPos = Math.max(base.position[1], Number((desiredDist * 0.44).toFixed(3)));
+    const zPos = Math.max(base.position[2], Number((desiredDist * 0.86 - 0.3).toFixed(3)));
+    return {
+      position: [base.position[0], yPos, zPos],
+      // Slightly lower lookAt Y shifts table + characters UP into the visible space above bottom docks
+      lookAt: [base.lookAt[0], isCrowded ? -0.42 : -0.38, -0.18],
+      fov: targetFov,
+      near: base.near,
+      far: base.far
+    };
+  }
+
+  const narrowFactor = Math.max(0, Math.min(1, (1.35 - safeAspect) / 0.35));
+  const zPull = narrowFactor * (isCrowded ? 1.15 : 0.95);
+  const yLift = narrowFactor * (isCrowded ? 0.65 : 0.55);
+  const fovBoost = Math.min(10, narrowFactor * 8);
+  return {
+    position: [
+      base.position[0],
+      Number((base.position[1] + yLift).toFixed(3)),
+      Number((base.position[2] + zPull).toFixed(3))
+    ],
+    lookAt: [
+      base.lookAt[0],
+      Number((base.lookAt[1] - narrowFactor * 0.12).toFixed(3)),
+      Number((base.lookAt[2] + narrowFactor * 0.08).toFixed(3))
+    ],
+    fov: Math.min(62, Number((base.fov + fovBoost).toFixed(2))),
+    near: base.near,
+    far: base.far
+  };
 }
 
 export interface FeltAnchor {
@@ -178,11 +281,11 @@ export function getScaledFeltAnchors(
     pokerMuck: pt(0.56, -0.70),
     pokerHud: pt(0, -0.44),
     pokerCommunitySlots: [
-      { x: -0.63, z: Number((0.02 * sz).toFixed(3)) },
-      { x: -0.315, z: Number((0.02 * sz).toFixed(3)) },
+      { x: -0.76, z: Number((0.02 * sz).toFixed(3)) },
+      { x: -0.38, z: Number((0.02 * sz).toFixed(3)) },
       { x: 0, z: Number((0.02 * sz).toFixed(3)) },
-      { x: 0.315, z: Number((0.02 * sz).toFixed(3)) },
-      { x: 0.63, z: Number((0.02 * sz).toFixed(3)) }
+      { x: 0.38, z: Number((0.02 * sz).toFixed(3)) },
+      { x: 0.76, z: Number((0.02 * sz).toFixed(3)) }
     ],
     trickCenter: pt(0, -0.18),
     trickHud: pt(0, -0.66),

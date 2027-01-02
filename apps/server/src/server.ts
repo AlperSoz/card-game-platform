@@ -121,7 +121,8 @@ export async function createServer(
         imgSrc: ["'self'", "data:", "blob:"],
         connectSrc: ["'self'", "ws:", "wss:", "http:", "https:"],
         objectSrc: ["'none'"],
-        frameAncestors: ["'none'"]
+        frameAncestors: ["'none'"],
+        upgradeInsecureRequests: null
       }
     },
     crossOriginEmbedderPolicy: false

@@ -15,6 +15,7 @@ import {
   TABLE_FELTS,
   type TableFeltTheme
 } from "../../config/themes.js";
+import type { GraphicsQualityPreference } from "../../config/graphics.js";
 import { useEffectiveTableView } from "../../hooks/useEffectiveTableView.js";
 import { useFocusTrap } from "../../hooks/useFocusTrap.js";
 import { useAppStore } from "../../store/useAppStore.js";
@@ -126,11 +127,16 @@ export function ThemePickerDrawer() {
   const setAvatarSlot = useAppStore((s) => s.setAvatarSlot);
   const resetAvatarToDefault = useAppStore((s) => s.resetAvatarToDefault);
   const setTableViewPreference = useAppStore((s) => s.setTableViewPreference);
+  const graphicsQuality = useAppStore((s) => s.graphicsQuality);
+  const setGraphicsQuality = useAppStore((s) => s.setGraphicsQuality);
   const resetThemeToDefault = useAppStore((s) => s.resetThemeToDefault);
 
   const [activeAvatarSlot, setActiveAvatarSlot] = useState<AvatarSlot>("outfit");
-  const [previewMode, setPreviewMode] = useState<"3d" | "2d">("3d");
   const { effectiveView, isNarrowMobile } = useEffectiveTableView();
+  // Default avatar turntable to lightweight 2D on phones to avoid spinning up a second WebGL context
+  const [previewMode, setPreviewMode] = useState<"3d" | "2d">(() =>
+    isNarrowMobile ? "2d" : "3d"
+  );
 
   const catalogById = new Map<string, CosmeticCatalogItem>(
     cosmeticCatalog.map((item) => [item.id, item])
@@ -255,14 +261,21 @@ export function ThemePickerDrawer() {
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={isNarrowMobile}
                     aria-pressed={effectiveView === "lounge-3d"}
-                    onClick={() => setTableViewPreference("lounge-3d")}
+                    onClick={() => {
+                      setTableViewPreference("lounge-3d");
+                      if (isNarrowMobile) {
+                        const orient = screen.orientation as
+                          | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
+                          | undefined;
+                        orient?.lock?.("landscape")?.catch?.(() => {});
+                      }
+                    }}
                     className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                       effectiveView === "lounge-3d"
                         ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/15 text-[var(--accent-primary)] ring-1 ring-[var(--accent-primary)]/40"
                         : "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 text-[var(--text-muted)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
-                    } disabled:cursor-not-allowed disabled:opacity-65`}
+                    }`}
                   >
                     <Armchair className="h-3.5 w-3.5" />
                     <span>3D Lounge</span>
@@ -283,9 +296,52 @@ export function ThemePickerDrawer() {
                 </div>
                 {isNarrowMobile && (
                   <p className="mt-1.5 text-[10px] text-[var(--text-muted)]">
-                    Classic Top-Down stays active on narrow mobile screens for clear 27-card hands.
+                    3D Lounge plays in landscape (horizontal) on phones for full-table framing and crisp cards.
                   </p>
                 )}
+
+                {/* 3D Graphics Quality selector */}
+                <div className="mt-3">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      3D Graphics Quality
+                    </span>
+                  </div>
+                  <div
+                    className="grid grid-cols-4 gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/60 p-1"
+                    role="group"
+                    aria-label="3D Graphics Quality"
+                  >
+                    {(
+                      [
+                        { id: "auto", label: "Auto" },
+                        { id: "high", label: "High" },
+                        { id: "balanced", label: "Balanced" },
+                        { id: "performance", label: "Perf" }
+                      ] as const satisfies ReadonlyArray<{
+                        id: GraphicsQualityPreference;
+                        label: string;
+                      }>
+                    ).map((opt) => {
+                      const active = graphicsQuality === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setGraphicsQuality(opt.id)}
+                          className={`rounded-lg px-1.5 py-1.5 text-[10px] font-semibold transition ${
+                            active
+                              ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </section>
 
               {/* Avatar & Wardrobe */}
@@ -335,7 +391,7 @@ export function ThemePickerDrawer() {
 
                 {/* Live Interactive 3D Avatar Turntable (or 2D Portrait toggle) */}
                 <div className="mt-2.5">
-                  {previewMode === "3d" && !isNarrowMobile ? (
+                  {previewMode === "3d" ? (
                     <Suspense
                       fallback={
                         <div className="flex h-[200px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70">

@@ -22,6 +22,7 @@ import { useEffect, useRef, useState } from "react";
 import type { HouseRuleValue } from "@talo/engine";
 import { TURN_TIMER_OPTIONS, type BotDifficulty } from "@talo/protocol";
 import { AvatarPortrait } from "../components/avatar/AvatarPortrait.js";
+import { preloadLoungeGlbAssets } from "../components/lounge3d/glb-assets.js";
 import { HouseRulesPanel } from "../components/lobby/HouseRulesPanel.js";
 import { PendingJoinRequestsBanner } from "../components/lobby/PendingJoinRequestsBanner.js";
 import { RoomChatPanel } from "../components/social/RoomChatPanel.js";
@@ -61,6 +62,7 @@ export function RoomLobbyView() {
 
   useEffect(() => {
     setChatOpen(true);
+    preloadLoungeGlbAssets();
     return () => setChatOpen(false);
   }, [setChatOpen]);
 

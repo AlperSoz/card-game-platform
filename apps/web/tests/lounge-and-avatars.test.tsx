@@ -14,6 +14,7 @@ import {
   updateSeatActorAnimation
 } from "../src/components/lounge3d/character-builder.js";
 import {
+  computeResponsiveCameraConfig,
   get3DSeatPlacements,
   getAutoTableScaleForSeatCount,
   getCameraConfigForSeatCount,
@@ -47,9 +48,11 @@ import {
   decomposeBankrollColumns,
   decomposeChips
 } from "../src/components/lounge3d/table-chips.js";
+import { ActionBar } from "../src/components/table/ActionBar.js";
 import { CenterPile } from "../src/components/table/CenterPile.js";
 import { LoungeSeatOverlay } from "../src/components/table/LoungeSeatOverlay.js";
 import { LoungeTableStage } from "../src/components/table/LoungeTableStage.js";
+import { resolveGraphicsQualityTier } from "../src/config/graphics.js";
 import { getLoungeBackdropForContext } from "../src/config/themes.js";
 import {
   resolveEffectiveTableView,
@@ -123,15 +126,78 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
   });
 
   it("resolves responsive 3D Lounge defaults accurately", () => {
-    // Narrow mobile (<768px) always stays Classic
+    // Narrow mobile (<768px) defaults to Classic under "auto", but honors explicit 3D Lounge opt-in
     expect(resolveEffectiveTableView("auto", false, false)).toBe("classic");
-    expect(resolveEffectiveTableView("lounge-3d", false, false)).toBe("classic");
+    expect(resolveEffectiveTableView("lounge-3d", false, false)).toBe("lounge-3d");
     // Tablet (768–1023px) defaults Classic, opts in to 3D
     expect(resolveEffectiveTableView("auto", true, false)).toBe("classic");
     expect(resolveEffectiveTableView("lounge-3d", true, false)).toBe("lounge-3d");
     // Desktop (>=1024px) defaults 3D Lounge, toggles cleanly to Classic
     expect(resolveEffectiveTableView("auto", true, true)).toBe("lounge-3d");
     expect(resolveEffectiveTableView("classic", true, true)).toBe("classic");
+  });
+
+  it("computes zoomed-out portrait camera framing and graphics quality tiers", () => {
+    const desktop = computeResponsiveCameraConfig(LOUNGE_CAMERA_CONFIG, 1.6, {
+      opponentCount: 3
+    });
+    expect(desktop).toEqual(LOUNGE_CAMERA_CONFIG);
+
+    const mobile = computeResponsiveCameraConfig(LOUNGE_CAMERA_CONFIG, 0.65, {
+      opponentCount: 5
+    });
+    expect(mobile.position[2]).toBeGreaterThan(LOUNGE_CAMERA_CONFIG.position[2]);
+    expect(mobile.position[1]).toBeGreaterThan(LOUNGE_CAMERA_CONFIG.position[1]);
+    expect(mobile.fov).toBeLessThanOrEqual(64);
+    expect(mobile.fov).toBeGreaterThan(LOUNGE_CAMERA_CONFIG.fov);
+
+    expect(
+      resolveGraphicsQualityTier("auto", { viewportWidth: 390, viewportHeight: 844, isCoarsePointer: true, hardwareConcurrency: 4 })
+    ).toBe("performance");
+    expect(
+      resolveGraphicsQualityTier("auto", { viewportWidth: 844, viewportHeight: 390, isCoarsePointer: true, hardwareConcurrency: 8 })
+    ).toBe("performance");
+    expect(
+      resolveGraphicsQualityTier("auto", { viewportWidth: 1024, viewportHeight: 768, isCoarsePointer: false, hardwareConcurrency: 8 })
+    ).toBe("balanced");
+    expect(
+      resolveGraphicsQualityTier("auto", { viewportWidth: 1440, viewportHeight: 900, isCoarsePointer: false, hardwareConcurrency: 12 })
+    ).toBe("high");
+    expect(resolveGraphicsQualityTier("high", { viewportWidth: 390, viewportHeight: 844 })).toBe("high");
+  });
+
+  it("gates 3D Lounge on portrait phones behind a Rotate-to-Landscape prompt with Classic fallback", () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    const origClientW = Object.getOwnPropertyDescriptor(document.documentElement, "clientWidth");
+    const origPref = useAppStore.getState().tableViewPreference;
+    try {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+      Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, value: 390 });
+      useAppStore.setState({ tableViewPreference: "lounge-3d" });
+
+      render(
+        <LoungeTableStage
+          feltId="obsidian-gold"
+          cardBackId="talo-gold-filigree"
+          seats={[]}
+        />
+      );
+      expect(screen.getByTestId("lounge-rotate-landscape-prompt")).toBeInTheDocument();
+      expect(screen.queryByTestId("lounge-3d-canvas")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: /Switch to Classic View/i }));
+      expect(useAppStore.getState().tableViewPreference).toBe("classic");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origW });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: origH });
+      if (origClientW) {
+        Object.defineProperty(document.documentElement, "clientWidth", origClientW);
+      } else {
+        delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+      }
+      useAppStore.setState({ tableViewPreference: origPref });
+    }
   });
 
   it("computes seated 3D oval placements and reserves top-center for Blackjack dealer", () => {
@@ -481,7 +547,7 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
     useAppStore.setState({ isThemeDrawerOpen: false });
   });
 
-  it("forces Classic Top-Down on narrow mobile (<768px) even when lounge-3d is preferred, and switches live on desktop resize", () => {
+  it("allows 3D Lounge opt-in on narrow mobile (<768px) and stays Classic under auto", () => {
     const originalInnerWidth = window.innerWidth;
     const originalClientWidth = Object.getOwnPropertyDescriptor(
       document.documentElement,
@@ -537,9 +603,14 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
 
       render(<ViewProbe />);
       const probe = screen.getByTestId("view-probe");
-      expect(probe).toHaveAttribute("data-effective", "classic");
-      expect(probe).toHaveAttribute("data-can-3d", "false");
+      expect(probe).toHaveAttribute("data-effective", "lounge-3d");
+      expect(probe).toHaveAttribute("data-can-3d", "true");
       expect(probe).toHaveAttribute("data-narrow", "true");
+
+      act(() => {
+        useAppStore.setState({ tableViewPreference: "auto" });
+      });
+      expect(probe).toHaveAttribute("data-effective", "classic");
 
       act(() => {
         setViewportWidth(1440);
@@ -809,9 +880,9 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
   });
 
   it("verifies v8 seated 6P camera, two-hand FP hold, BJ hole emissiveMap sync, customActors hygiene, and LoungeSeatOverlay a11y", () => {
-    // 1. Seated 6P wide camera & tightened 5-opponent horseshoe
-    expect(LOUNGE_WIDE_CAMERA_CONFIG.position[1]).toBeLessThanOrEqual(2.26);
-    expect(LOUNGE_WIDE_CAMERA_CONFIG.position[2]).toBeLessThanOrEqual(4.35);
+    // 1. Zoomed-out 6P wide camera & tightened 5-opponent horseshoe
+    expect(LOUNGE_WIDE_CAMERA_CONFIG.position[1]).toBeLessThanOrEqual(2.8);
+    expect(LOUNGE_WIDE_CAMERA_CONFIG.position[2]).toBeLessThanOrEqual(5.2);
     expect(LOUNGE_WIDE_CAMERA_CONFIG.fov).toBeGreaterThanOrEqual(48);
 
     const fiveSeats = get3DSeatPlacements(5);
@@ -942,10 +1013,42 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
     });
     textures.dispose();
 
-    // 5. LoungeSeatOverlay initializes hidden (tabIndex=-1), renders FOLD tag, closes dialog on Escape
+    // 5a. Desktop default (hoverOnlyPills=false): pill visible by default, while revealContentOnHoverOnly hides bet badge until hover/tap
+    const desktopPills = new Map<string, HTMLDivElement>();
+    const desktopView = render(
+      <LoungeSeatOverlay
+        registerPillRef={(id, el) => {
+          if (el) desktopPills.set(id, el);
+        }}
+        seats={[
+          {
+            id: "s-desk",
+            displayName: "Bot Nova",
+            avatar: DEFAULT_AVATAR_CONFIG,
+            isCurrentTurn: false,
+            primaryMetric: "960",
+            handCount: 0,
+            revealContentOnHoverOnly: true,
+            revealedContent: <span data-testid="desk-bet-pill">Bet 40</span>
+          }
+        ]}
+      />
+    );
+    const deskWrap = desktopView.container.querySelector("[data-seat-pill='s-desk']") as HTMLDivElement;
+    expect(deskWrap.getAttribute("data-pill-visible")).toBe("true");
+    expect(screen.queryByTestId("desk-bet-pill")).toBeNull();
+    const deskHitbox = desktopView.container.querySelector("[data-seat-hitbox='s-desk']") as HTMLElement;
+    fireEvent.mouseEnter(deskHitbox);
+    expect(screen.getByTestId("desk-bet-pill")).toHaveTextContent("Bet 40");
+    fireEvent.mouseLeave(deskHitbox);
+    expect(screen.queryByTestId("desk-bet-pill")).toBeNull();
+    desktopView.unmount();
+
+    // 5b. Mobile (hoverOnlyPills=true): initializes hidden (tabIndex=-1), reveals pill & revealedContent on hitbox hover/tap, renders FOLD tag, closes dialog on Escape
     const pills = new Map<string, HTMLDivElement>();
     const { container } = render(
       <LoungeSeatOverlay
+        hoverOnlyPills
         registerPillRef={(id, el) => {
           if (el) pills.set(id, el);
         }}
@@ -959,17 +1062,40 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
             primaryMetric: "980",
             inlineTag: "FOLD",
             handCount: 0,
-            secondarySummary: "Stack 980 · folded"
+            secondarySummary: "Stack 980 · folded",
+            revealedContent: <span data-testid="mate-bet-pill">Bet 50</span>
           }
         ]}
       />
     );
     const pillWrap = container.querySelector("[data-seat-pill='s-fold']") as HTMLDivElement;
     expect(pillWrap.style.visibility).toBe("hidden");
+    expect(pillWrap.getAttribute("data-pill-visible")).toBe("false");
+    expect(screen.queryByTestId("mate-bet-pill")).toBeNull();
+    const hitbox = container.querySelector("[data-seat-hitbox='s-fold']") as HTMLElement;
+    expect(hitbox).not.toBeNull();
+    expect(hitbox.tabIndex).toBe(-1);
     const pillBtn = pillWrap.querySelector("button")!;
     expect(pillBtn.tabIndex).toBe(-1);
     expect(screen.getByText("FOLD")).toBeInTheDocument();
-    // Simulate first projection revealing the pill before interacting
+
+    // Hovering the character hitbox reveals both pill and revealedContent; leaving hides both
+    fireEvent.mouseEnter(hitbox);
+    expect(pillWrap.getAttribute("data-pill-visible")).toBe("true");
+    expect(screen.getByTestId("mate-bet-pill")).toHaveTextContent("Bet 50");
+    fireEvent.mouseLeave(hitbox);
+    expect(pillWrap.getAttribute("data-pill-visible")).toBe("false");
+    expect(screen.queryByTestId("mate-bet-pill")).toBeNull();
+
+    // Tapping the hitbox toggles visibility and Escape closes it
+    fireEvent.click(hitbox);
+    expect(pillWrap.getAttribute("data-pill-visible")).toBe("true");
+    expect(screen.getByTestId("mate-bet-pill")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(pillWrap.getAttribute("data-pill-visible")).toBe("false");
+    expect(screen.queryByTestId("mate-bet-pill")).toBeNull();
+
+    // Simulate first projection revealing the pill before opening detail dialog
     pillWrap.style.visibility = "visible";
     pillWrap.style.opacity = "1";
     pillBtn.tabIndex = 0;
@@ -2084,5 +2210,156 @@ describe("3D Lounge, Noir Animals & AvatarPortrait", () => {
     );
     expect(cardsSrc).not.toContain(".jpg");
     expect(previewSrc).not.toContain(".jpg");
+  });
+
+  it("v17: zooms IN on short wide mobile landscape, supports ActionBar embedded sort controls, and hides permanent center Hold'em pills behind hover-pot & Info toggle", () => {
+    // 1. Short wide mobile landscape zooms IN to trim side walls & enlarge characters/cards
+    const landscapeCam = computeResponsiveCameraConfig(LOUNGE_CAMERA_CONFIG, 2.6, {
+      opponentCount: 5,
+      isShortLandscape: true
+    });
+    expect(landscapeCam.position[2]).toBeLessThan(LOUNGE_CAMERA_CONFIG.position[2]);
+    expect(landscapeCam.fov).toBeLessThan(LOUNGE_CAMERA_CONFIG.fov);
+
+    // 2. ActionBar embeddedSortControls renders inline sort pills & fires callbacks
+    const onSort = vi.fn();
+    render(
+      <ActionBar
+        embedded3d
+        state={{
+          matchId: "m-sort",
+          presetId: "murlan",
+          presetName: "Murlan",
+          phase: "playing",
+          roundNumber: 1,
+          totalRounds: 3,
+          turnNumber: 1,
+          direction: 1,
+          currentTurnPlayerId: "p1",
+          viewerPlayerId: "p1",
+          viewerHand: [],
+          players: [
+            { playerId: "p1", displayName: "You", seatIndex: 0, handCount: 5, score: 0, hasPassed: false, finishedPlacement: null, roundPlacements: [], isActive: true, teamId: null }
+          ],
+          activeTrick: { plays: [], combo: null, leadPlayerId: null, passCount: 0 },
+          topPlayCard: null,
+          activeSuit: null,
+          activeColor: null,
+          drawPileCount: 0,
+          discardPileCount: 0,
+          pendingDrawPenalty: 0,
+          hasDrawnThisTurn: false,
+          pendingExchanges: [],
+          scoringMode: "points",
+          sessionEndMode: "rounds",
+          teams: []
+        } as unknown as Parameters<typeof ActionBar>[0]["state"]}
+        definition={null}
+        selectedCount={2}
+        isSubmitting={false}
+        embeddedSortControls={{
+          sortMode: "rank_asc",
+          colorOnly: false,
+          onChangeSortMode: onSort,
+          onClearSelection: () => {}
+        }}
+        onPlay={() => {}}
+        onPass={() => {}}
+        onDraw={() => {}}
+      />
+    );
+    expect(screen.getByTestId("actionbar-sort-controls")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Suit" }));
+    expect(onSort).toHaveBeenCalledWith("suit");
+
+    // 3. 3D PokerTable hides permanent Blinds/Pot pills until Info toggle or pot chip hover/click
+    render(
+      <PokerTable
+        state={{
+          matchId: "m-pk-clean",
+          presetId: "texas_holdem",
+          presetName: "Texas Hold'em",
+          phase: "playing",
+          roundNumber: 1,
+          totalRounds: 10,
+          turnNumber: 1,
+          direction: 1,
+          currentTurnPlayerId: "p1",
+          viewerPlayerId: "p1",
+          viewerHand: [],
+          players: [
+            { playerId: "p1", displayName: "You", seatIndex: 0, handCount: 2, score: 0, hasPassed: false, finishedPlacement: null, roundPlacements: [], isActive: true, teamId: null },
+            { playerId: "p2", displayName: "Bot Nova", seatIndex: 1, handCount: 2, score: 0, hasPassed: false, finishedPlacement: null, roundPlacements: [], isActive: true, teamId: null }
+          ],
+          activeTrick: { plays: [], combo: null, leadPlayerId: null, passCount: 0 },
+          topPlayCard: null,
+          activeSuit: null,
+          activeColor: null,
+          pendingDrawPenalty: 0,
+          hasDrawnThisTurn: false,
+          drawPileCount: 40,
+          pendingExchanges: [],
+          teams: [],
+          casino: {
+            pot: 50,
+            seats: [
+              { playerId: "p1", chips: 980, currentBet: 20, totalBetThisHand: 20, isEliminated: false, lastAction: null },
+              { playerId: "p2", chips: 970, currentBet: 30, totalBetThisHand: 30, isEliminated: false, lastAction: null }
+            ],
+            settlement: null,
+            endAfterCurrentHand: false,
+            poker: {
+              format: "cash",
+              streetName: "PRE-FLOP",
+              communityCards: [],
+              dealerButtonIndex: 0,
+              smallBlindPlayerId: "p2",
+              bigBlindPlayerId: "p1",
+              smallBlind: 10,
+              bigBlind: 20,
+              currentSmallBlind: 10,
+              currentBigBlind: 20,
+              currentAnte: 0,
+              blindLevelIndex: 0,
+              handsUntilNextBlindLevel: null,
+              currentBetToMatch: 30,
+              minRaiseDelta: 20,
+              potTotal: 50,
+              pots: [{ amount: 50, eligiblePlayerIds: ["p1", "p2"] }],
+              foldedPlayerIds: [],
+              allInPlayerIds: [],
+              actedPlayerIdsThisStreet: [],
+              lastFullBetToMatch: 30,
+              revealedHands: {},
+              startingChips: 1000,
+              buyInPolicy: "fixed",
+              buyInBoundsByPlayer: {}
+            }
+          }
+        } as unknown as Parameters<typeof PokerTable>[0]["state"]}
+        room={null}
+        isSubmitting={false}
+        tableViewMode="lounge-3d"
+        onSubmitIntent={async () => true}
+      />
+    );
+
+    expect(screen.queryByTestId("poker-info-popover")).toBeNull();
+    expect(screen.queryByTestId("poker-pot-tooltip")).toBeNull();
+    expect(screen.queryByText("Blinds 10/20")).toBeNull();
+
+    // Hovering center pot chips reveals Pot tooltip
+    const hotspot = screen.getByTestId("poker-pot-hotspot");
+    fireEvent.mouseEnter(hotspot);
+    expect(screen.getByTestId("poker-pot-tooltip")).toHaveTextContent("Pot 50");
+    fireEvent.mouseLeave(hotspot);
+    expect(screen.queryByTestId("poker-pot-tooltip")).toBeNull();
+
+    // Corner Info toggle reveals street, blinds & pot popover
+    fireEvent.click(screen.getByTestId("poker-info-toggle"));
+    const popover = screen.getByTestId("poker-info-popover");
+    expect(popover).toHaveTextContent("PRE-FLOP");
+    expect(popover).toHaveTextContent("Blinds 10/20");
+    expect(popover).toHaveTextContent("50");
   });
 });

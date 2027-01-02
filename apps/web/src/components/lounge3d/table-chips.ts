@@ -4,7 +4,7 @@ import {
   Euler,
   Group,
   InstancedMesh,
-  LinearFilter,
+  LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -145,26 +145,27 @@ function createChipTopTexture(
   if (typeof document === "undefined") {
     return new Texture();
   }
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext("2d");
   if (!ctx) return new Texture();
 
-  const cx = size / 2;
-  const cy = size / 2;
+  ctx.scale(0.5, 0.5);
+  const cx = 256;
+  const cy = 256;
 
   ctx.fillStyle = denom.bodyHex;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, 512, 512);
 
   // Subtle clay outer edge darkening
-  const grad = ctx.createRadialGradient(cx, cy, size * 0.25, cx, cy, size * 0.52);
+  const grad = ctx.createRadialGradient(cx, cy, 512 * 0.25, cx, cy, 512 * 0.52);
   grad.addColorStop(0, "rgba(255,255,255,0.08)");
   grad.addColorStop(0.75, "rgba(0,0,0,0)");
   grad.addColorStop(1, "rgba(0,0,0,0.28)");
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
+  ctx.fillRect(0, 0, 512, 512);
 
   // Crisp 8-spot molded clay edge inlays with thin dark borders
   for (let i = 0; i < 8; i++) {
@@ -218,7 +219,8 @@ function createChipTopTexture(
 
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
-  tex.minFilter = LinearFilter;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
   tex.anisotropy = Math.max(1, Math.min(8, maxAnisotropy));
   tex.needsUpdate = true;
   return tex;
@@ -231,32 +233,34 @@ function createChipEdgeTexture(
   if (typeof document === "undefined") {
     return new Texture();
   }
-  const w = 512;
-  const h = 64;
+  const w = 256;
+  const h = 32;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext("2d");
   if (!ctx) return new Texture();
 
+  ctx.scale(0.5, 0.5);
   ctx.fillStyle = denom.bodyHex;
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, 0, 512, 64);
 
   // Subtle top/bottom bevel shadow strips on the clay edge
   ctx.fillStyle = "rgba(0,0,0,0.22)";
-  ctx.fillRect(0, 0, w, 6);
-  ctx.fillRect(0, h - 6, w, 6);
+  ctx.fillRect(0, 0, 512, 6);
+  ctx.fillRect(0, 58, 512, 6);
 
   for (let i = 0; i < 8; i++) {
-    const x = Math.round((i / 8) * w);
+    const x = Math.round((i / 8) * 512);
     ctx.fillStyle = "rgba(0,0,0,0.32)";
-    ctx.fillRect(x, 0, 30, h);
+    ctx.fillRect(x, 0, 30, 64);
     ctx.fillStyle = denom.stripeHex;
-    ctx.fillRect(x + 3, 0, 24, h);
+    ctx.fillRect(x + 3, 0, 24, 64);
   }
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
-  tex.minFilter = LinearFilter;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
   tex.anisotropy = Math.max(1, Math.min(8, maxAnisotropy));
   tex.needsUpdate = true;
   return tex;
@@ -304,8 +308,8 @@ export function createLoungeTableChipsController(
   group.add(staticLayer);
   group.add(flightLayer);
 
-  // Larger, thicker physical casino chips (~1.3x presence vs v2)
-  const chipGeo = new CylinderGeometry(0.082, 0.082, 0.019, 24);
+  // Larger, thicker physical casino chips (~1.3x presence vs v2), optimized radial segments + felt contact shadows
+  const chipGeo = new CylinderGeometry(0.082, 0.082, 0.019, 18);
   const shadowGeo = new PlaneGeometry(0.26, 0.26);
   const shadowMat = new MeshBasicMaterial({
     map: textures?.cardShadowMap ?? null,
@@ -377,7 +381,7 @@ export function createLoungeTableChipsController(
         colOffZ + Math.cos(idx * 2.3) * 0.004
       );
       chip.rotation.y = idx * 0.45;
-      chip.castShadow = true;
+      chip.castShadow = false;
       chip.receiveShadow = true;
       stack.add(chip);
     });
@@ -401,7 +405,7 @@ export function createLoungeTableChipsController(
     );
     inst.count = 0;
     inst.frustumCulled = false;
-    inst.castShadow = true;
+    inst.castShadow = false;
     inst.receiveShadow = true;
     bankrollInstLayer.add(inst);
     bankrollInstByDenom.set(denom.value, inst);

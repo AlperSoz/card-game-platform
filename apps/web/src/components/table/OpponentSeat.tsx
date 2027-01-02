@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { PublicPlayerView } from "@talo/engine";
 import type { AvatarConfig, TableReaction, TurnDeadline } from "@talo/protocol";
 import { Award, Ban, Bot, WifiOff } from "lucide-react";
@@ -35,7 +36,7 @@ export function getDisplayInitials(displayName: string): string {
   return displayName.trim().slice(0, 2).toUpperCase() || "?";
 }
 
-export function OpponentSeat({
+export const OpponentSeat = memo(function OpponentSeat({
   player,
   isCurrentTurn,
   isConnected,
@@ -234,4 +235,4 @@ export function OpponentSeat({
       </div>
     </div>
   );
-}
+});

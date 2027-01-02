@@ -14,7 +14,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
   PlaneGeometry,
@@ -65,8 +64,15 @@ export interface LoungeRoomHandle {
   setBackdropMood: (moodId: LoungeBackdropId) => void;
   setActiveSeatLight: (x: number, z: number, active: boolean) => void;
   setSelfViewLight: (active: boolean) => void;
-  updateLampGlow: (elapsed: number, reducedMotion: boolean) => void;
+  setCameraCutaway: (hideRearWall: boolean, hideCeiling: boolean) => void;
+  updateLampGlow: (elapsed: number, reducedMotion: boolean) => boolean;
+  getLightCount: () => number;
   dispose: () => void;
+}
+
+export interface CreateLoungeRoomOptions {
+  shadowMapSize?: number | undefined;
+  enableTurnSpot?: boolean | undefined;
 }
 
 /**
@@ -76,20 +82,30 @@ export interface LoungeRoomHandle {
 export function createLoungeRoom(
   initialMoodId: LoungeBackdropId,
   textures?: ProceduralTextureSet,
-  glbAssets?: LoungeGlbAssets | null
+  glbAssets?: LoungeGlbAssets | null,
+  options?: CreateLoungeRoomOptions
 ): LoungeRoomHandle {
+  const shadowMapSize = options?.shadowMapSize ?? 1024;
+  const enableTurnSpot = options?.enableTurnSpot ?? true;
   const group = new Group();
 
   // Mount real 3D Blender room (walls, brass screens, sconces, backlit bar & bottles, coffered beams)
   const roomArchGroup = new Group();
   const barGlowMats: MeshStandardMaterial[] = [];
   const sconceGlowMats: MeshStandardMaterial[] = [];
+  const rearWallObjects: Object3D[] = [];
+  const ceilingObjects: Object3D[] = [];
 
   if (glbAssets?.loungeRoom) {
     const roomMesh = cloneSharedGlb(glbAssets.loungeRoom, {
       cloneMaterials: true
     });
     roomMesh.traverse((obj) => {
+      if (obj.name.includes("Front") && (obj.parent === roomMesh || obj.name.startsWith("Wall_Front") || obj.name.startsWith("Baseboard_Front") || obj.name.startsWith("Dado_Front") || obj.name.startsWith("Front") || obj.name.startsWith("DecoScreen_Front") || obj.name.startsWith("Sconce_Front"))) {
+        rearWallObjects.push(obj);
+      } else if (obj.name.startsWith("Ceiling_")) {
+        ceilingObjects.push(obj);
+      }
       if (obj instanceof Mesh) {
         obj.receiveShadow = true;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -191,6 +207,12 @@ export function createLoungeRoom(
     { rTop: 0.38, rBot: 0.38, h: 0.13, y: -0.18, ribs: 8 }
   ];
 
+  const totalRibs = tiers.reduce((acc, t) => acc + t.ribs, 0);
+  const ribGeo = new CylinderGeometry(0.01, 0.01, 1, 6);
+  const ribInst = new InstancedMesh(ribGeo, brassMat, totalRibs);
+  const ribMat4 = new Matrix4();
+  let ribIdx = 0;
+
   for (const tier of tiers) {
     const glass = new Mesh(
       new CylinderGeometry(tier.rTop, tier.rBot, tier.h, 24, 1, true),
@@ -217,18 +239,17 @@ export function createLoungeRoom(
 
     for (let i = 0; i < tier.ribs; i++) {
       const ang = (i / tier.ribs) * Math.PI * 2;
-      const rib = new Mesh(
-        new CylinderGeometry(0.01, 0.01, tier.h + 0.02, 6),
-        brassMat
-      );
-      rib.position.set(
+      ribMat4.makeScale(1, tier.h + 0.02, 1);
+      ribMat4.setPosition(
         Math.cos(ang) * (tier.rBot + 0.018),
         tier.y,
         Math.sin(ang) * (tier.rBot + 0.018)
       );
-      lampGroup.add(rib);
+      ribInst.setMatrixAt(ribIdx++, ribMat4);
     }
   }
+  ribInst.instanceMatrix.needsUpdate = true;
+  lampGroup.add(ribInst);
 
   const diffuser = new Mesh(new CircleGeometry(0.38, 24), frostedGlassMat);
   diffuser.rotation.x = Math.PI / 2;
@@ -237,75 +258,60 @@ export function createLoungeRoom(
 
   group.add(lampGroup);
 
-  // Balanced moody PBR lighting rig (no phase overexposure or chalky velvet blow-out)
-  const hemiLight = new HemisphereLight(0xffe1b5, 0x161216, 0.52);
+  // Consolidated moody PBR lighting rig (6 active lights, or 7 with turnSpot — zero dead intensity=0 lights!)
+  const hemiLight = new HemisphereLight(0xffe1b5, 0x1a151b, 0.56);
   group.add(hemiLight);
 
-  const pendantSpot = new SpotLight(0xffe2a8, 11.5, 18, Math.PI * 0.44, 0.72, 1.35);
+  const pendantSpot = new SpotLight(0xffe2a8, 12.0, 18, Math.PI * 0.46, 0.72, 1.35);
   pendantSpot.position.set(0, 2.8, -0.38);
   pendantSpot.target.position.set(0, 0, -0.1);
   pendantSpot.castShadow = true;
-  pendantSpot.shadow.mapSize.width = 1024;
-  pendantSpot.shadow.mapSize.height = 1024;
-  pendantSpot.shadow.bias = -0.0004;
-  pendantSpot.shadow.radius = 3;
+  pendantSpot.shadow.mapSize.width = shadowMapSize;
+  pendantSpot.shadow.mapSize.height = shadowMapSize;
+  pendantSpot.shadow.bias = -0.0002;
+  pendantSpot.shadow.normalBias = 0.035;
+  pendantSpot.shadow.radius = 2.5;
   group.add(pendantSpot);
   group.add(pendantSpot.target);
 
-  const frontFill = new PointLight(0xf3d4a0, 1.6, 12, 1.6);
+  // frontFill & backRim smoothly reposition for Self-View instead of mounting 3 permanently-dark PointLights
+  const frontFill = new PointLight(0xf3d4a0, 1.85, 13, 1.55);
   frontFill.position.set(0, 1.75, 3.0);
   group.add(frontFill);
 
-  const backRim = new PointLight(0xe5b869, 4.4, 14, 1.4);
-  backRim.position.set(0, 2.1, -3.9);
+  const backRim = new PointLight(0xe5b869, 4.8, 14, 1.4);
+  backRim.position.set(0, 2.15, -3.8);
   group.add(backRim);
 
-  // Subtle warm side back-rim lights so dark characters (Panther, Doberman) pop from dark chairs
-  const leftRim = new PointLight(0xedc984, 2.6, 10, 1.5);
-  leftRim.position.set(-2.9, 1.75, -2.5);
-  group.add(leftRim);
+  // Merged side rim + sconce accent lights keeping dark characters (Panther, Doberman) crisply separated
+  const leftAccentLight = new PointLight(0xedc984, 3.4, 12, 1.45);
+  leftAccentLight.position.set(-2.7, 1.82, -3.35);
+  group.add(leftAccentLight);
 
-  const rightRim = new PointLight(0xedc984, 2.6, 10, 1.5);
-  rightRim.position.set(2.9, 1.75, -2.5);
-  group.add(rightRim);
+  const rightAccentLight = new PointLight(0xedc984, 3.4, 12, 1.45);
+  rightAccentLight.position.set(2.7, 1.82, -3.35);
+  group.add(rightAccentLight);
 
-  const leftSconceLight = new PointLight(0xd99b4f, 2.6, 11, 1.5);
-  leftSconceLight.position.set(-2.3, 1.85, -4.6);
-  group.add(leftSconceLight);
+  let turnSpot: SpotLight | null = null;
+  if (enableTurnSpot) {
+    turnSpot = new SpotLight(0xffcf73, 0, 10, Math.PI * 0.18, 0.78, 1.25);
+    turnSpot.position.set(0, 2.7, -0.2);
+    turnSpot.target.position.set(0, 0.56, -1.6);
+    group.add(turnSpot);
+    group.add(turnSpot.target);
+  }
 
-  const rightSconceLight = new PointLight(0xd99b4f, 2.6, 11, 1.5);
-  rightSconceLight.position.set(2.3, 1.85, -4.6);
-  group.add(rightSconceLight);
-
-  // Warm key/wall lights activated smoothly in Self-View so viewer's chair & rear wall glow warmly!
-  const selfFillLight = new PointLight(0xffe0aa, 0, 12, 1.4);
-  selfFillLight.position.set(0.6, 1.65, -0.4);
-  group.add(selfFillLight);
-
-  const rearWallSconceL = new PointLight(0xd99b4f, 0, 10, 1.5);
-  rearWallSconceL.position.set(-1.5, 1.85, 3.8);
-  group.add(rearWallSconceL);
-
-  const rearWallSconceR = new PointLight(0xd99b4f, 0, 10, 1.5);
-  rearWallSconceR.position.set(1.5, 1.85, 3.8);
-  group.add(rearWallSconceR);
-
-  // Subtle tighter active-turn accent spotlight (max 3.8 so fabrics never bleach!)
-  const turnSpot = new SpotLight(0xffcf73, 0, 10, Math.PI * 0.18, 0.78, 1.25);
-  turnSpot.position.set(0, 2.7, -0.2);
-  turnSpot.target.position.set(0, 0.56, -1.6);
-  group.add(turnSpot);
-  group.add(turnSpot.target);
-
+  let lightCount = 6 + (turnSpot ? 1 : 0);
   let targetTurnIntensity = 0;
   let targetSelfLight = 0;
+  let selfBlend = 0;
 
   const setBackdropMood = (moodId: LoungeBackdropId) => {
     const isVelvet = moodId === "velvet-salon";
-    const sconceHex = isVelvet ? 0xd98766 : 0xd99b4f;
+    const sconceHex = isVelvet ? 0xe09f7a : 0xedc984;
     const barTint = isVelvet ? 0xe0aa8e : 0xffdcb0;
-    leftSconceLight.color.setHex(sconceHex);
-    rightSconceLight.color.setHex(sconceHex);
+    leftAccentLight.color.setHex(sconceHex);
+    rightAccentLight.color.setHex(sconceHex);
     for (const m of barGlowMats) {
       m.emissive.setHex(barTint);
       m.color.setHex(barTint);
@@ -317,10 +323,28 @@ export function createLoungeRoom(
   };
   setBackdropMood(initialMoodId);
 
+  let rearHidden = false;
+  let ceilingHidden = false;
+  const setCameraCutaway = (hideRearWall: boolean, hideCeiling: boolean) => {
+    if (hideRearWall !== rearHidden) {
+      rearHidden = hideRearWall;
+      for (const obj of rearWallObjects) {
+        obj.visible = !hideRearWall;
+      }
+    }
+    if (hideCeiling !== ceilingHidden) {
+      ceilingHidden = hideCeiling;
+      for (const obj of ceilingObjects) {
+        obj.visible = !hideCeiling;
+      }
+    }
+  };
+
   return {
     group,
     setBackdropMood,
     setActiveSeatLight(x: number, z: number, active: boolean) {
+      if (!turnSpot) return;
       turnSpot.target.position.set(x, 0.52, z);
       turnSpot.position.set(x * 0.62, 2.65, z * 0.55 + 0.5);
       targetTurnIntensity = active ? 3.8 : 0;
@@ -328,19 +352,42 @@ export function createLoungeRoom(
     setSelfViewLight(active: boolean) {
       targetSelfLight = active ? 1 : 0;
     },
-    updateLampGlow(elapsed: number, reducedMotion: boolean) {
-      // Subtle ambient shimmer on chandelier diffuser only (zero crossed vertical glare planes!)
+    setCameraCutaway,
+    updateLampGlow(elapsed: number, reducedMotion: boolean): boolean {
       frostedGlassMat.emissiveIntensity = reducedMotion
         ? 0.72
         : 0.72 + Math.sin(elapsed * 2.0) * 0.04;
-      turnSpot.intensity +=
-        (targetTurnIntensity - turnSpot.intensity) * (reducedMotion ? 1 : 0.08);
-      const selfLerp = reducedMotion ? 1 : 0.12;
-      selfFillLight.intensity += (targetSelfLight * 2.2 - selfFillLight.intensity) * selfLerp;
-      rearWallSconceL.intensity += (targetSelfLight * 2.8 - rearWallSconceL.intensity) * selfLerp;
-      rearWallSconceR.intensity += (targetSelfLight * 2.8 - rearWallSconceR.intensity) * selfLerp;
+      let isAnimating = false;
+      if (turnSpot) {
+        const diff = targetTurnIntensity - turnSpot.intensity;
+        if (Math.abs(diff) > 0.02) {
+          turnSpot.intensity += diff * (reducedMotion ? 1 : 0.08);
+          isAnimating = true;
+        } else {
+          turnSpot.intensity = targetTurnIntensity;
+        }
+      }
+      const selfDiff = targetSelfLight - selfBlend;
+      if (Math.abs(selfDiff) > 0.005) {
+        selfBlend += selfDiff * (reducedMotion ? 1 : 0.14);
+        isAnimating = true;
+      } else {
+        selfBlend = targetSelfLight;
+      }
+      frontFill.intensity = 1.85 + selfBlend * 0.95;
+      frontFill.position.set(
+        selfBlend * 0.4,
+        1.75 - selfBlend * 0.05,
+        3.0 - selfBlend * 3.5
+      );
+      backRim.position.set(0, 2.15 - selfBlend * 0.25, -3.8 + selfBlend * 7.5);
+      return isAnimating;
+    },
+    getLightCount() {
+      return lightCount;
     },
     dispose() {
+      lightCount = 0;
       pendantSpot.shadow.map?.dispose();
       disposeObjectTree(roomArchGroup, {
         disposeGeometries: !glbAssets?.loungeRoom
@@ -391,7 +438,10 @@ export function createLoungeTable(
     bumpScale: 0.004,
     roughness: 0.96,
     metalness: 0.0,
-    envMapIntensity: 0.08
+    envMapIntensity: 0.08,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2
   });
   const initialToken = ++feltLoadToken;
   let feltTex: Texture | null = loader.load(
@@ -455,15 +505,14 @@ export function createLoungeTable(
   group.add(outerWood);
 
   // Plush pebbled espresso-leather armrest bolster
-  const leatherRailMat = new MeshPhysicalMaterial({
+  const leatherRailMat = new MeshStandardMaterial({
     color: 0x2a1d17,
     bumpMap: textures?.leatherBump ?? null,
     bumpScale: 0.014,
     roughnessMap: textures?.leatherRoughness ?? null,
-    roughness: 0.52,
-    metalness: 0.05,
-    clearcoat: 0.18,
-    clearcoatRoughness: 0.58
+    roughness: 0.44,
+    metalness: 0.08,
+    envMapIntensity: 0.65
   });
   const leatherRail = new Mesh(
     new TorusGeometry(1, railThickness * 0.44, 18, 88),
@@ -528,7 +577,7 @@ export function createLoungeTable(
 
   const pokerBoardSlotsGroup = new Group();
   pokerBoardSlotsGroup.visible = false;
-  const slotOutlineGeo = makeSlotOutlineGeo(0.295, 0.415);
+  const slotOutlineGeo = makeSlotOutlineGeo(0.365, 0.515);
   const slotLineMat = new LineBasicMaterial({
     color: 0xe5b869,
     transparent: true,
@@ -545,13 +594,13 @@ export function createLoungeTable(
   // 2) Color Rush / Crazy Eights framed Draw & Discard boxes + subtle Wild color ring
   const matchTopSlotsGroup = new Group();
   matchTopSlotsGroup.visible = false;
-  const drawBoxGeo = makeSlotOutlineGeo(0.38, 0.52);
+  const drawBoxGeo = makeSlotOutlineGeo(0.44, 0.61);
   const drawBox = new LineSegments(drawBoxGeo, slotLineMat);
   drawBox.rotation.x = -Math.PI / 2;
   drawBox.position.set(anchors.drawPile.x, surfaceY + 0.002, anchors.drawPile.z);
   matchTopSlotsGroup.add(drawBox);
 
-  const discardBoxGeo = makeSlotOutlineGeo(0.42, 0.56);
+  const discardBoxGeo = makeSlotOutlineGeo(0.48, 0.65);
   const discardBox = new LineSegments(discardBoxGeo, slotLineMat);
   discardBox.rotation.x = -Math.PI / 2;
   discardBox.position.set(anchors.trickCenter.x, surfaceY + 0.002, anchors.trickCenter.z);
@@ -675,12 +724,11 @@ export function createLoungeTable(
   );
   shoeGroup.rotation.y = -0.45;
   shoeGroup.scale.setScalar(0.86);
-  const shoeMat = new MeshPhysicalMaterial({
+  const shoeMat = new MeshStandardMaterial({
     color: 0x1a1d24,
-    roughness: 0.18,
-    metalness: 0.25,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12
+    roughness: 0.14,
+    metalness: 0.35,
+    envMapIntensity: 1.15
   });
   const shoeBody = new Mesh(
     new RoundedBoxGeometry(0.24, 0.14, 0.44, 3, 0.016),
@@ -840,15 +888,14 @@ export function createSharedLoungeChairFactory(
   textures?: ProceduralTextureSet,
   glbAssets?: LoungeGlbAssets | null
 ): SharedChairFactory {
-  const leatherMat = new MeshPhysicalMaterial({
+  const leatherMat = new MeshStandardMaterial({
     color: 0x261a14,
     bumpMap: textures?.leatherBump ?? null,
     bumpScale: 0.022,
     roughnessMap: textures?.leatherRoughness ?? null,
-    roughness: 0.62,
-    metalness: 0.04,
-    clearcoat: 0.06,
-    clearcoatRoughness: 0.72
+    roughness: 0.58,
+    metalness: 0.05,
+    envMapIntensity: 0.45
   });
   const walnutMat = new MeshStandardMaterial({
     color: 0x4b2c1a,

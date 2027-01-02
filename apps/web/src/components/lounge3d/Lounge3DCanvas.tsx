@@ -16,6 +16,11 @@ import {
 } from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
+  getGraphicsTierConfig,
+  type GraphicsQualityPreference,
+  type GraphicsQualityTier
+} from "../../config/graphics.js";
+import {
   getCardBack,
   getLoungeBackdropForContext,
   getTableFelt,
@@ -23,6 +28,7 @@ import {
   type CardFaceId,
   type TableFeltId
 } from "../../config/themes.js";
+import { useAppStore } from "../../store/useAppStore.js";
 import {
   buildProceduralSeatActor,
   updateSeatActorAnimation,
@@ -40,6 +46,7 @@ import {
 } from "./glb-assets.js";
 import { createProceduralTextureSet } from "./procedural-textures.js";
 import {
+  computeResponsiveCameraConfig,
   get3DSeatPlacements,
   getAutoTableScaleForSeatCount,
   getCameraConfigForSeatCount,
@@ -170,6 +177,29 @@ interface MountedSeatEntry {
   chair: Group;
 }
 
+export interface Lounge3DMetricsSnapshot {
+  fps: number;
+  frameTimeMs: number;
+  calls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  lights: number;
+  qualityTier: GraphicsQualityTier;
+  dpr: number;
+  mountMs: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  camX: number;
+  isIdle: boolean;
+}
+
+declare global {
+  interface Window {
+    __TALO_3D_METRICS__?: Lounge3DMetricsSnapshot;
+  }
+}
+
 const EMPTY_CHIP_ANIMS: readonly LoungeChipFlightRequest[] = [];
 
 function avatarSignature(avatar: AvatarConfig, isDealer?: boolean): string {
@@ -179,17 +209,17 @@ function avatarSignature(avatar: AvatarConfig, isDealer?: boolean): string {
 function getFpLightProfile(
   base: string | undefined,
   isBlackjack = false
-): { fill: number; rim: number } {
+): number {
   const mult = isBlackjack ? 0.72 : 1.0;
   switch (base) {
     case "base-warm-ivory":
     case "base-cool-porcelain":
-      return { fill: 0.24 * mult, rim: 0.14 * mult };
+      return 0.22 * mult;
     case "base-golden-olive":
     case "base-amber-bronze":
-      return { fill: 0.38 * mult, rim: 0.22 * mult };
+      return 0.34 * mult;
     default:
-      return { fill: 0.64 * mult, rim: 0.40 * mult };
+      return 0.56 * mult;
   }
 }
 
@@ -234,6 +264,9 @@ export default function Lounge3DCanvas({
     resolveExplicitTableScaleFromUrl() ??
     getAutoTableScaleForSeatCount(nonDealerSeatCount);
   const prefersReducedMotion = usePrefersReducedMotion();
+  const graphicsQualityPref: GraphicsQualityPreference = useAppStore(
+    (s) => s.graphicsQuality
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const seatsRef = useRef(seats);
@@ -317,6 +350,7 @@ export default function Lounge3DCanvas({
     syncHeldCards: () => void;
     updateCardBacks: (url: string) => void;
     updateCameraTarget: () => void;
+    markDirty: (withShadow?: boolean) => void;
     requestRender: () => void;
   } | null>(null);
 
@@ -324,11 +358,19 @@ export default function Lounge3DCanvas({
     const container = containerRef.current;
     if (!container) return;
 
+    const mountStartMs = performance.now();
+    const initWidth = Math.max(container.clientWidth, 300);
+    const initHeight = Math.max(container.clientHeight, 260);
+    const tierConfig = getGraphicsTierConfig(graphicsQualityPref, {
+      viewportWidth: typeof window !== "undefined" ? window.innerWidth : initWidth,
+      viewportHeight: typeof window !== "undefined" ? window.innerHeight : initHeight
+    });
+
     let renderer: WebGLRenderer;
     try {
       renderer = new WebGLRenderer({
-        antialias: true,
-        powerPreference: "high-performance",
+        antialias: tierConfig.antialias,
+        powerPreference: tierConfig.tier === "performance" ? "default" : "high-performance",
         alpha: false
       });
     } catch {
@@ -343,30 +385,37 @@ export default function Lounge3DCanvas({
     renderer.domElement.addEventListener("webglcontextlost", handleContextLost);
 
     let scheduleRenderFn: (() => void) | null = null;
+    let currentDpr = Math.min(window.devicePixelRatio || 1, tierConfig.maxDpr);
+    let shadowDirty = true;
+    let anchorsDirty = true;
+    let activeUntilMs = performance.now() + 1800;
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(currentDpr);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.toneMapping = ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
+    renderer.toneMappingExposure = 0.96;
     renderer.domElement.className = "block h-full w-full";
+    renderer.domElement.style.touchAction = "pan-y";
     renderer.domElement.setAttribute("aria-hidden", "true");
     container.appendChild(renderer.domElement);
 
     const scene = new Scene();
     scene.background = new Color("#0c0b0e");
-    // Soft warm speakeasy depth fog blending back bar & screens organically
-    scene.fog = new FogExp2(0x0d0b0e, 0.044);
+    const roomFog = new FogExp2(0x0d0b0e, 0.042);
+    scene.fog = roomFog;
 
     const pmrem = new PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRT = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.16;
+    scene.environmentIntensity = 0.20;
     roomEnv.dispose();
 
-    const width = Math.max(container.clientWidth, 320);
-    const height = Math.max(container.clientHeight, 260);
+    const width = initWidth;
+    const height = initHeight;
     renderer.setSize(width, height);
 
     const dims = getTableDimensions(effectiveScaleId);
@@ -377,16 +426,25 @@ export default function Lounge3DCanvas({
       layoutModeRef.current === "blackjack" || reserveTopCenterForDealer
         ? "blackjack"
         : "standard";
-    const initCam = isSelfViewRef.current
+    const initAspect = width / height;
+    const initWinW =
+      typeof window !== "undefined" ? window.innerWidth : container.clientWidth;
+    const initWinH =
+      typeof window !== "undefined" ? window.innerHeight : height;
+    let isCompactMobile = initWinW < 1024 || initWinH <= 520;
+    const initShortLandscape = initWinH <= 520 && initAspect > 1.0;
+    const baseInitCam = isSelfViewRef.current
       ? LOUNGE_SELF_VIEW_CAMERA_CONFIG
       : getCameraConfigForSeatCount(initialNonDealerCount, initMode);
+    const initCam = computeResponsiveCameraConfig(baseInitCam, initAspect, {
+      isSelfView: isSelfViewRef.current,
+      opponentCount: initialNonDealerCount,
+      mode: initMode,
+      isShortLandscape: initShortLandscape
+    });
 
-    const initAspect = width / height;
-    const initAspectBoost = isSelfViewRef.current
-      ? 0
-      : Math.min(8, Math.max(0, (1.35 - initAspect) * 20));
     const camera = new PerspectiveCamera(
-      initCam.fov + initAspectBoost,
+      initCam.fov,
       initAspect,
       initCam.near,
       initCam.far
@@ -395,28 +453,24 @@ export default function Lounge3DCanvas({
     camera.lookAt(...initCam.lookAt);
     scene.add(camera);
 
-    // Skin-luminance-adaptive warm fill + rim lights (natural ivory hands + crisp dark fur!)
-    const initFpLights = getFpLightProfile(
+    // Single warm camera-attached fill light (hidden on portrait & short mobile landscape)
+    const hideFpForCompact =
+      initAspect < 0.95 ||
+      (typeof window !== "undefined" ? window.innerHeight : height) <= 500;
+    const initFpFill = getFpLightProfile(
       viewerAvatarRef.current?.base,
       initMode === "blackjack"
     );
     const fpHandLight = new PointLight(
       0xffdfb0,
-      isSelfViewRef.current || fpHandsModeRef.current === "hidden" ? 0 : initFpLights.fill,
+      isSelfViewRef.current || hideFpForCompact || fpHandsModeRef.current === "hidden"
+        ? 0
+        : initFpFill,
       1.6,
       1.7
     );
     fpHandLight.position.set(0, 0.34, -0.28);
     camera.add(fpHandLight);
-
-    const fpRimLight = new PointLight(
-      0xffc985,
-      isSelfViewRef.current || fpHandsModeRef.current === "hidden" ? 0 : initFpLights.rim,
-      1.4,
-      1.6
-    );
-    fpRimLight.position.set(0, -0.02, -0.82);
-    camera.add(fpRimLight);
 
     const textures = createProceduralTextureSet();
     const initialMood = getLoungeBackdropForContext(
@@ -425,18 +479,28 @@ export default function Lounge3DCanvas({
     ).id;
     const felt = getTableFelt(feltRef.current);
     const cardBackUrl = getCardBack(cardBackRef.current).imageUrl;
-    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy?.() ?? 4;
+    const maxAnisotropy = Math.min(
+      tierConfig.maxAnisotropy,
+      renderer.capabilities.getMaxAnisotropy?.() ?? 4
+    );
 
     let activeGlbAssets: LoungeGlbAssets | null = getCachedLoungeGlbAssets();
     let room: LoungeRoomHandle = createLoungeRoom(
       initialMood,
       textures,
-      activeGlbAssets
+      activeGlbAssets,
+      {
+        shadowMapSize: tierConfig.shadowMapSize,
+        enableTurnSpot: tierConfig.enableTurnSpot
+      }
     );
     scene.add(room.group);
 
     const table = createLoungeTable(felt.imageUrl, textures, dims, {
-      onTextureLoaded: () => scheduleRenderFn?.()
+      onTextureLoaded: () => {
+        activeUntilMs = Math.max(activeUntilMs, performance.now() + 250);
+        scheduleRenderFn?.();
+      }
     });
     table.setTableProps({
       feltSlotMode: feltSlotModeRef.current,
@@ -454,6 +518,8 @@ export default function Lounge3DCanvas({
       {
         dimensions: dims,
         maxAnisotropy,
+        texWidth: tierConfig.cardTexW,
+        texHeight: tierConfig.cardTexH,
         onEmblemsUpdated: () => {
           fpHands?.setHeldCards(
             heldCards3dRef.current ?? [],
@@ -461,9 +527,13 @@ export default function Lounge3DCanvas({
             maxAnisotropy,
             cardsCtrl.getEmblemImages()
           );
+          activeUntilMs = Math.max(activeUntilMs, performance.now() + 250);
           scheduleRenderFn?.();
         },
-        onTextureLoaded: () => scheduleRenderFn?.()
+        onTextureLoaded: () => {
+          activeUntilMs = Math.max(activeUntilMs, performance.now() + 250);
+          scheduleRenderFn?.();
+        }
       }
     );
     scene.add(cardsCtrl.group);
@@ -475,7 +545,11 @@ export default function Lounge3DCanvas({
       ? createFirstPersonHandsRig(viewerAvatarRef.current, activeGlbAssets, textures)
       : null;
     if (fpHands) {
-      fpHands.setMode(isSelfViewRef.current ? "hidden" : fpHandsModeRef.current);
+      fpHands.setMode(
+        isSelfViewRef.current || hideFpForCompact
+          ? "hidden"
+          : fpHandsModeRef.current
+      );
       fpHands.setPeeking(isPeekingRef.current);
       fpHands.setWideCamera(initialNonDealerCount >= 4);
       fpHands.setFanCardCount(fanCardCountRef.current);
@@ -509,15 +583,17 @@ export default function Lounge3DCanvas({
       0.1,
       anchors.drawPile.z
     );
+    // Position Poker pot hover hotspot directly over the center pot chips
     const pokerHudWorld = new Vector3(
-      anchors.pokerHud.x,
-      0.05,
-      anchors.pokerHud.z
+      anchors.pokerPot.x,
+      0.08,
+      anchors.pokerPot.z
     );
+    // Position trick cards hover hotspot directly over the center played cards
     const trickHudWorld = new Vector3(
-      anchors.trickHud.x,
-      0.06,
-      anchors.trickHud.z
+      anchors.trickCenter.x,
+      0.08,
+      anchors.trickCenter.z
     );
 
     const currentCamTarget = {
@@ -527,7 +603,7 @@ export default function Lounge3DCanvas({
       lx: initCam.lookAt[0],
       ly: initCam.lookAt[1],
       lz: initCam.lookAt[2],
-      fov: initCam.fov + initAspectBoost
+      fov: initCam.fov
     };
 
     const resolveChipAnchor = (ref: ChipAnchorRef): FeltAnchor => {
@@ -547,33 +623,72 @@ export default function Lounge3DCanvas({
       return anchors.pokerPot;
     };
 
+    const pointer = { targetX: 0, targetY: 0, currentX: 0, currentY: 0 };
+    const dragLook = {
+      active: false,
+      startX: 0,
+      startY: 0,
+      targetYaw: 0,
+      targetPitch: 0,
+      yaw: 0,
+      pitch: 0
+    };
+
     const updateCameraTarget = () => {
       const nonDealerCount = seatsRef.current.filter((s) => !s.isDealer).length;
       const effectiveMode =
         layoutModeRef.current === "blackjack" || reserveTopCenterForDealer
           ? "blackjack"
           : "standard";
-      const targetCam = isSelfViewRef.current
+      const aspect = camera.aspect || 1.6;
+      const winW =
+        typeof window !== "undefined" ? window.innerWidth : container.clientWidth;
+      const winH =
+        typeof window !== "undefined" ? window.innerHeight : container.clientHeight;
+      isCompactMobile = winW < 1024 || winH <= 520;
+      if (isCompactMobile) {
+        pointer.targetX = 0;
+        pointer.targetY = 0;
+        pointer.currentX = 0;
+        pointer.currentY = 0;
+        dragLook.active = false;
+        dragLook.targetYaw = 0;
+        dragLook.targetPitch = 0;
+        dragLook.yaw = 0;
+        dragLook.pitch = 0;
+      }
+      const isShortLandscape = winH <= 520 && aspect > 1.0;
+      const baseTarget = isSelfViewRef.current
         ? LOUNGE_SELF_VIEW_CAMERA_CONFIG
         : getCameraConfigForSeatCount(nonDealerCount, effectiveMode);
-      const aspect = camera.aspect || 1.6;
-      const aspectBoost =
-        isSelfViewRef.current ? 0 : Math.min(8, Math.max(0, (1.35 - aspect) * 20));
+      const targetCam = computeResponsiveCameraConfig(baseTarget, aspect, {
+        isSelfView: isSelfViewRef.current,
+        opponentCount: nonDealerCount,
+        mode: effectiveMode,
+        isShortLandscape
+      });
       currentCamTarget.px = targetCam.position[0];
       currentCamTarget.py = targetCam.position[1];
       currentCamTarget.pz = targetCam.position[2];
       currentCamTarget.lx = targetCam.lookAt[0];
       currentCamTarget.ly = targetCam.lookAt[1];
       currentCamTarget.lz = targetCam.lookAt[2];
-      currentCamTarget.fov = targetCam.fov + aspectBoost;
-      const fpProfile = getFpLightProfile(
-        viewerAvatarRef.current?.base,
-        effectiveMode === "blackjack"
-      );
-      const fpVisible = !isSelfViewRef.current && fpHandsModeRef.current !== "hidden";
-      fpHandLight.intensity = fpVisible ? fpProfile.fill : 0;
-      fpRimLight.intensity = fpVisible ? fpProfile.rim : 0;
+      currentCamTarget.fov = targetCam.fov;
+      const compactFpHidden = aspect < 0.95 || winH <= 500;
+      const fpVisible =
+        !isSelfViewRef.current &&
+        !compactFpHidden &&
+        fpHandsModeRef.current !== "hidden";
+      fpHandLight.intensity = fpVisible
+        ? getFpLightProfile(
+            viewerAvatarRef.current?.base,
+            effectiveMode === "blackjack"
+          )
+        : 0;
+      fpHands?.setMode(fpVisible ? fpHandsModeRef.current : "hidden");
       room.setSelfViewLight(isSelfViewRef.current);
+      anchorsDirty = true;
+      activeUntilMs = Math.max(activeUntilMs, performance.now() + 900);
     };
 
     const syncHeldCards = () => {
@@ -873,6 +988,7 @@ export default function Lounge3DCanvas({
 
     syncSeats();
     syncViewerSelfRig();
+    const mountMs = Number((performance.now() - mountStartMs).toFixed(1));
     sceneApiRef.current = {
       room,
       table,
@@ -886,6 +1002,11 @@ export default function Lounge3DCanvas({
       syncHeldCards,
       updateCardBacks,
       updateCameraTarget,
+      markDirty: (withShadow = false) => {
+        anchorsDirty = true;
+        if (withShadow) shadowDirty = true;
+        activeUntilMs = Math.max(activeUntilMs, performance.now() + 900);
+      },
       requestRender: () => scheduleRenderFn?.()
     };
 
@@ -896,19 +1017,21 @@ export default function Lounge3DCanvas({
         if (disposed || !loaded) return;
         activeGlbAssets = loaded;
 
-        // Swap room architecture
         const oldRoom = room;
         room = createLoungeRoom(
           getLoungeBackdropForContext(feltRef.current, isCasinoRef.current).id,
           textures,
-          activeGlbAssets
+          activeGlbAssets,
+          {
+            shadowMapSize: tierConfig.shadowMapSize,
+            enableTurnSpot: tierConfig.enableTurnSpot
+          }
         );
         room.setSelfViewLight(isSelfViewRef.current);
         scene.remove(oldRoom.group);
         scene.add(room.group);
         oldRoom.dispose();
 
-        // Upgrade first-person hands rig to sculpted GLB meshes
         if (fpHands) {
           camera.remove(fpHands.group);
           fpHands.dispose();
@@ -920,7 +1043,14 @@ export default function Lounge3DCanvas({
             activeGlbAssets,
             textures
           );
-          fpHands.setMode(isSelfViewRef.current ? "hidden" : fpHandsModeRef.current);
+          const compactNow =
+            (camera.aspect || 1.6) < 0.95 ||
+            (typeof window !== "undefined" ? window.innerHeight : container.clientHeight) <= 500;
+          fpHands.setMode(
+            isSelfViewRef.current || compactNow
+              ? "hidden"
+              : fpHandsModeRef.current
+          );
           fpHands.setPeeking(isPeekingRef.current);
           fpHands.setWideCamera(
             seatsRef.current.filter((s) => !s.isDealer).length >= 4
@@ -935,7 +1065,6 @@ export default function Lounge3DCanvas({
           camera.add(fpHands.group);
         }
 
-        // Swap shared chair factory & rebuild actors with sculpted GLB meshes
         const oldChairFactory = chairFactory;
         chairFactory = createSharedLoungeChairFactory(textures, activeGlbAssets);
         if (sceneApiRef.current) {
@@ -945,38 +1074,35 @@ export default function Lounge3DCanvas({
         syncSeats(true);
         syncViewerSelfRig(true);
         oldChairFactory.dispose();
+        shadowDirty = true;
+        anchorsDirty = true;
+        activeUntilMs = Math.max(activeUntilMs, performance.now() + 1200);
         scheduleRenderFn?.();
       });
     }
 
-    const pointer = { targetX: 0, targetY: 0, currentX: 0, currentY: 0 };
-    const dragLook = {
-      active: false,
-      startX: 0,
-      startY: 0,
-      targetYaw: 0,
-      targetPitch: 0,
-      yaw: 0,
-      pitch: 0
-    };
     const handlePointerMove = (e: PointerEvent) => {
-      if (reducedMotionRef.current) return;
+      if (reducedMotionRef.current || isCompactMobile) return;
       if (dragLook.active) {
         const dx = (e.clientX - dragLook.startX) / 260;
         const dy = (e.clientY - dragLook.startY) / 260;
         dragLook.targetYaw = Math.max(-0.45, Math.min(0.45, dx));
         dragLook.targetPitch = Math.max(-0.16, Math.min(0.16, dy));
+        activeUntilMs = Math.max(activeUntilMs, performance.now() + 700);
         return;
       }
+      if (e.pointerType && e.pointerType !== "mouse") return;
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
       pointer.targetX = Math.max(-1, Math.min(1, nx));
       pointer.targetY = Math.max(-1, Math.min(1, ny));
+      activeUntilMs = Math.max(activeUntilMs, performance.now() + 650);
     };
     const handlePointerDown = (e: PointerEvent) => {
-      if (reducedMotionRef.current) return;
+      if (reducedMotionRef.current || isCompactMobile) return;
+      if (e.pointerType && e.pointerType !== "mouse") return;
       if (e.button !== 0 && e.button !== 2) return;
       const t = e.target as HTMLElement | null;
       if (
@@ -990,18 +1116,29 @@ export default function Lounge3DCanvas({
       dragLook.active = true;
       dragLook.startX = e.clientX;
       dragLook.startY = e.clientY;
+      activeUntilMs = Math.max(activeUntilMs, performance.now() + 900);
       container.style.cursor = "grabbing";
     };
     const handlePointerUp = () => {
       dragLook.active = false;
       dragLook.targetYaw = 0;
       dragLook.targetPitch = 0;
+      pointer.targetX = 0;
+      pointer.targetY = 0;
       container.style.cursor = "";
+    };
+    const handlePointerLeave = () => {
+      if (!dragLook.active) {
+        pointer.targetX = 0;
+        pointer.targetY = 0;
+        activeUntilMs = Math.max(activeUntilMs, performance.now() + 650);
+      }
     };
     const handleContextMenu = (e: MouseEvent) => {
       if (dragLook.active) e.preventDefault();
     };
     container.addEventListener("pointerdown", handlePointerDown);
+    container.addEventListener("pointerleave", handlePointerLeave);
     container.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     window.addEventListener("pointerup", handlePointerUp);
@@ -1020,9 +1157,25 @@ export default function Lounge3DCanvas({
     ro.observe(container);
 
     const smoothCam = { ...currentCamTarget };
+    const lastProjCam = {
+      px: Number.NaN,
+      py: Number.NaN,
+      pz: Number.NaN,
+      qx: Number.NaN,
+      qy: Number.NaN,
+      qz: Number.NaN,
+      qw: Number.NaN,
+      fov: Number.NaN
+    };
     let rafId = 0;
     let isHidden = typeof document !== "undefined" ? document.hidden : false;
     let lastTime = performance.now();
+    let lastShadowUpdateMs = 0;
+    let lastRenderedAtMs = 0;
+    let emaFrameMs = 16.7;
+    let framesSinceMetrics = 0;
+    let metricsWindowStartMs = performance.now();
+    let lastDprAdjustMs = performance.now();
     const startTime = lastTime;
 
     const animate = (now: number) => {
@@ -1035,16 +1188,46 @@ export default function Lounge3DCanvas({
       } else {
         rafId = window.requestAnimationFrame(animate);
       }
+
+      const reducedMotion = reducedMotionRef.current;
+      const isSceneActive =
+        !reducedMotion &&
+        (dragLook.active ||
+          now < activeUntilMs ||
+          shakeTraumaRef.current > 0.005 ||
+          Math.abs(currentCamTarget.px - smoothCam.px) > 0.004 ||
+          Math.abs(currentCamTarget.py - smoothCam.py) > 0.004 ||
+          Math.abs(currentCamTarget.pz - smoothCam.pz) > 0.004 ||
+          Math.abs(currentCamTarget.fov - smoothCam.fov) > 0.05 ||
+          Math.abs(pointer.targetX - pointer.currentX) > 0.006 ||
+          Math.abs(pointer.targetY - pointer.currentY) > 0.006);
+
+      const targetFps = isSceneActive
+        ? tierConfig.activeFpsCap
+        : tierConfig.idleFpsCap;
+      const minFrameGapMs = reducedMotion ? 0 : 1000 / Math.max(10, targetFps);
+      if (!reducedMotion && !anchorsDirty && now - lastRenderedAtMs < minFrameGapMs * 0.92) {
+        return;
+      }
+      lastRenderedAtMs = now;
+
+      const renderWorkStart = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       const elapsed = (now - startTime) / 1000;
-      const reducedMotion = reducedMotionRef.current;
 
       let activeEntry: MountedSeatEntry | null = null;
+      let anyActorBurstAnim = false;
       for (const entry of mounted.values()) {
         if (entry.spec.isCurrentTurn) {
           activeEntry = entry;
-          break;
+        }
+        if (
+          entry.rig.flickProgress > 0.005 ||
+          entry.rig.passProgress > 0.005 ||
+          entry.rig.shockProgress > 0.005
+        ) {
+          anyActorBurstAnim = true;
         }
       }
 
@@ -1057,7 +1240,9 @@ export default function Lounge3DCanvas({
       } else {
         room.setActiveSeatLight(0, -1.5, false);
       }
-      room.updateLampGlow(elapsed, reducedMotion);
+      if (room.updateLampGlow(elapsed, reducedMotion) || anyActorBurstAnim) {
+        activeUntilMs = Math.max(activeUntilMs, now + 200);
+      }
 
       const camLerp = reducedMotion ? 1 : Math.min(1, dt * 4);
       smoothCam.px += (currentCamTarget.px - smoothCam.px) * camLerp;
@@ -1070,6 +1255,7 @@ export default function Lounge3DCanvas({
         smoothCam.fov += (currentCamTarget.fov - smoothCam.fov) * camLerp;
         camera.fov = smoothCam.fov;
         camera.updateProjectionMatrix();
+        anchorsDirty = true;
       }
 
       pointer.currentX +=
@@ -1080,11 +1266,10 @@ export default function Lounge3DCanvas({
       dragLook.pitch +=
         (dragLook.targetPitch - dragLook.pitch) * Math.min(1, dt * 5.5);
       const turnBiasX =
-        !reducedMotion && !isSelfViewRef.current && activeEntry
+        !reducedMotion && !isSelfViewRef.current && !isCompactMobile && activeEntry
           ? activeEntry.placement.x * 0.05
           : 0;
 
-      // Smoothly decay slam / bomb camera shake trauma
       let shakeX = 0;
       let shakeY = 0;
       if (shakeTraumaRef.current > 0.005 && !reducedMotion) {
@@ -1096,30 +1281,39 @@ export default function Lounge3DCanvas({
         shakeTraumaRef.current = 0;
       }
 
+      const disableLookOffset =
+        reducedMotion || isSelfViewRef.current || isCompactMobile;
       camera.position.set(
         smoothCam.px +
           shakeX +
-          (reducedMotion || isSelfViewRef.current
+          (disableLookOffset
             ? 0
-            : pointer.currentX * 0.30 - dragLook.yaw * 0.65 + turnBiasX * 0.4),
+            : pointer.currentX * 0.28 - dragLook.yaw * 0.65 + turnBiasX * 0.4),
         smoothCam.py +
           shakeY -
-          (reducedMotion || isSelfViewRef.current
+          (disableLookOffset
             ? 0
-            : pointer.currentY * 0.09 - dragLook.pitch * 0.38),
+            : pointer.currentY * 0.08 - dragLook.pitch * 0.38),
         smoothCam.pz
       );
       camera.lookAt(
         smoothCam.lx +
-          (reducedMotion || isSelfViewRef.current
+          (disableLookOffset
             ? 0
-            : pointer.currentX * 0.36 - dragLook.yaw * 0.95 + turnBiasX),
+            : pointer.currentX * 0.34 - dragLook.yaw * 0.95 + turnBiasX),
         smoothCam.ly -
-          (reducedMotion || isSelfViewRef.current
+          (disableLookOffset
             ? 0
-            : pointer.currentY * 0.15 - dragLook.pitch * 0.55),
+            : pointer.currentY * 0.14 - dragLook.pitch * 0.55),
         smoothCam.lz
       );
+
+      // Hide rear (+Z) wall & ceiling when portrait camera pulls outside room bounds so view stays unobstructed
+      room.setCameraCutaway(
+        !isSelfViewRef.current && camera.position.z > 4.2,
+        !isSelfViewRef.current && camera.position.y > 3.05
+      );
+      roomFog.density = !isSelfViewRef.current && camera.position.z > 5.0 ? 0.026 : 0.042;
 
       cardsCtrl.tick(dt, reducedMotion);
       chipsCtrl.tick(dt, reducedMotion);
@@ -1140,7 +1334,6 @@ export default function Lounge3DCanvas({
         );
       }
 
-      const cb = anchorCbRef.current;
       for (const entry of mounted.values()) {
         let lookYaw = 0;
         let lookPitch = 0;
@@ -1170,76 +1363,157 @@ export default function Lounge3DCanvas({
           dt,
           elapsed
         );
+      }
 
+      // Skip redundant DOM projection math when camera & anchor states are stationary
+      const camMoved =
+        anchorsDirty ||
+        Math.abs(camera.position.x - lastProjCam.px) > 0.0015 ||
+        Math.abs(camera.position.y - lastProjCam.py) > 0.0015 ||
+        Math.abs(camera.position.z - lastProjCam.pz) > 0.0015 ||
+        Math.abs(camera.quaternion.x - lastProjCam.qx) > 0.0005 ||
+        Math.abs(camera.quaternion.y - lastProjCam.qy) > 0.0005 ||
+        Math.abs(camera.quaternion.z - lastProjCam.qz) > 0.0005 ||
+        Math.abs(camera.quaternion.w - lastProjCam.qw) > 0.0005 ||
+        Math.abs(camera.fov - lastProjCam.fov) > 0.02;
+
+      if (camMoved || anyActorBurstAnim) {
+        lastProjCam.px = camera.position.x;
+        lastProjCam.py = camera.position.y;
+        lastProjCam.pz = camera.position.z;
+        lastProjCam.qx = camera.quaternion.x;
+        lastProjCam.qy = camera.quaternion.y;
+        lastProjCam.qz = camera.quaternion.z;
+        lastProjCam.qw = camera.quaternion.w;
+        lastProjCam.fov = camera.fov;
+        anchorsDirty = false;
+
+        const cb = anchorCbRef.current;
         if (cb) {
-          entry.rig.nameplateAnchor.getWorldPosition(scratchWorld);
-          scratchWorld.project(camera);
-          const xPct = (scratchWorld.x * 0.5 + 0.5) * 100;
-          const yPct = (-scratchWorld.y * 0.5 + 0.5) * 100;
-          cb(
-            entry.spec.id,
-            xPct,
-            yPct,
-            scratchWorld.z >= -1 && scratchWorld.z <= 1
-          );
+          for (const entry of mounted.values()) {
+            entry.rig.nameplateAnchor.getWorldPosition(scratchWorld);
+            scratchWorld.project(camera);
+            cb(
+              entry.spec.id,
+              (scratchWorld.x * 0.5 + 0.5) * 100,
+              (-scratchWorld.y * 0.5 + 0.5) * 100,
+              scratchWorld.z >= -1 && scratchWorld.z <= 1
+            );
+          }
+        }
+
+        const drawCb = drawPileCbRef.current;
+        if (drawCb) {
+          const showDraw =
+            tableCardsRef.current?.mode === "trick_pile" &&
+            (tableCardsRef.current.drawPileCount ?? 0) > 0;
+          if (showDraw) {
+            scratchWorld.copy(drawPileWorld).project(camera);
+            drawCb(
+              (scratchWorld.x * 0.5 + 0.5) * 100,
+              (-scratchWorld.y * 0.5 + 0.5) * 100,
+              scratchWorld.z >= -1 && scratchWorld.z <= 1
+            );
+          } else {
+            drawCb(0, 0, false);
+          }
+        }
+
+        const pokerHudCb = pokerHudCbRef.current;
+        if (pokerHudCb) {
+          const showPokerHud =
+            feltSlotModeRef.current === "poker" && !isSelfViewRef.current;
+          if (showPokerHud) {
+            scratchWorld.copy(pokerHudWorld).project(camera);
+            pokerHudCb(
+              (scratchWorld.x * 0.5 + 0.5) * 100,
+              (-scratchWorld.y * 0.5 + 0.5) * 100,
+              scratchWorld.z >= -1 && scratchWorld.z <= 1
+            );
+          } else {
+            pokerHudCb(0, 0, false);
+          }
+        }
+
+        const trickHudCb = trickHudCbRef.current;
+        if (trickHudCb) {
+          const showTrickHud =
+            (feltSlotModeRef.current === "trick_pile" ||
+              feltSlotModeRef.current === "match_top") &&
+            !isSelfViewRef.current;
+          if (showTrickHud) {
+            scratchWorld.copy(trickHudWorld).project(camera);
+            trickHudCb(
+              (scratchWorld.x * 0.5 + 0.5) * 100,
+              (-scratchWorld.y * 0.5 + 0.5) * 100,
+              scratchWorld.z >= -1 && scratchWorld.z <= 1
+            );
+          } else {
+            trickHudCb(0, 0, false);
+          }
         }
       }
 
-      // Project clickable Draw Pile overlay anchor when active
-      const drawCb = drawPileCbRef.current;
-      if (drawCb) {
-        const showDraw =
-          tableCardsRef.current?.mode === "trick_pile" &&
-          (tableCardsRef.current.drawPileCount ?? 0) > 0;
-        if (showDraw) {
-          scratchWorld.copy(drawPileWorld).project(camera);
-          drawCb(
-            (scratchWorld.x * 0.5 + 0.5) * 100,
-            (-scratchWorld.y * 0.5 + 0.5) * 100,
-            scratchWorld.z >= -1 && scratchWorld.z <= 1
-          );
-        } else {
-          drawCb(0, 0, false);
-        }
-      }
-
-      // Project Poker HUD strip cleanly in open felt ABOVE the 5 community cards
-      const pokerHudCb = pokerHudCbRef.current;
-      if (pokerHudCb) {
-        const showPokerHud =
-          feltSlotModeRef.current === "poker" && !isSelfViewRef.current;
-        if (showPokerHud) {
-          scratchWorld.copy(pokerHudWorld).project(camera);
-          pokerHudCb(
-            (scratchWorld.x * 0.5 + 0.5) * 100,
-            (-scratchWorld.y * 0.5 + 0.5) * 100,
-            scratchWorld.z >= -1 && scratchWorld.z <= 1
-          );
-        } else {
-          pokerHudCb(0, 0, false);
-        }
-      }
-
-      // Project Trick HUD pill cleanly ABOVE the 3D played cards
-      const trickHudCb = trickHudCbRef.current;
-      if (trickHudCb) {
-        const showTrickHud =
-          (feltSlotModeRef.current === "trick_pile" ||
-            feltSlotModeRef.current === "match_top") &&
-          !isSelfViewRef.current;
-        if (showTrickHud) {
-          scratchWorld.copy(trickHudWorld).project(camera);
-          trickHudCb(
-            (scratchWorld.x * 0.5 + 0.5) * 100,
-            (-scratchWorld.y * 0.5 + 0.5) * 100,
-            scratchWorld.z >= -1 && scratchWorld.z <= 1
-          );
-        } else {
-          trickHudCb(0, 0, false);
-        }
+      // Throttled manual shadow-map updates: only re-render shadows when dirty or actors actively animate
+      if (
+        shadowDirty ||
+        ((anyActorBurstAnim || isSceneActive) &&
+          now - lastShadowUpdateMs >= tierConfig.shadowIntervalMs)
+      ) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+        lastShadowUpdateMs = now;
       }
 
       renderer.render(scene, camera);
+
+      const renderMs = performance.now() - renderWorkStart;
+      emaFrameMs = emaFrameMs * 0.88 + renderMs * 0.12;
+      framesSinceMetrics += 1;
+
+      // One-way emergency DPR step-down only under sustained severe load (prevents periodic resize flicker)
+      if (
+        !reducedMotion &&
+        isSceneActive &&
+        now - lastDprAdjustMs >= 4000 &&
+        emaFrameMs > 34 &&
+        currentDpr > tierConfig.minDpr + 0.01
+      ) {
+        currentDpr = Math.max(tierConfig.minDpr, Number((currentDpr - 0.15).toFixed(2)));
+        renderer.setPixelRatio(currentDpr);
+        lastDprAdjustMs = now;
+      }
+
+      // Publish live diagnostics ~once per second
+      const metricsElapsed = now - metricsWindowStartMs;
+      if (metricsElapsed >= 650 || reducedMotion) {
+        const fps =
+          metricsElapsed > 0
+            ? Math.round((framesSinceMetrics * 1000) / metricsElapsed)
+            : 0;
+        const snapshot: Lounge3DMetricsSnapshot = {
+          fps,
+          frameTimeMs: Number(emaFrameMs.toFixed(2)),
+          calls: renderer.info.render.calls,
+          triangles: renderer.info.render.triangles,
+          geometries: renderer.info.memory.geometries,
+          textures: renderer.info.memory.textures,
+          lights: room.getLightCount() + (fpHandLight.intensity > 0 ? 1 : 0),
+          qualityTier: tierConfig.tier,
+          dpr: currentDpr,
+          mountMs,
+          viewportWidth: container.clientWidth,
+          viewportHeight: container.clientHeight,
+          camX: Number(camera.position.x.toFixed(3)),
+          isIdle: !isSceneActive
+        };
+        if (typeof window !== "undefined") {
+          window.__TALO_3D_METRICS__ = snapshot;
+        }
+        container.dataset.metrics = JSON.stringify(snapshot);
+        framesSinceMetrics = 0;
+        metricsWindowStartMs = now;
+      }
     };
 
     const requestSingleFrame = () => {
@@ -1268,6 +1542,7 @@ export default function Lounge3DCanvas({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       renderer.domElement.removeEventListener("webglcontextlost", handleContextLost);
       container.removeEventListener("pointerdown", handlePointerDown);
+      container.removeEventListener("pointerleave", handlePointerLeave);
       container.removeEventListener("contextmenu", handleContextMenu);
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerUp);
@@ -1283,8 +1558,6 @@ export default function Lounge3DCanvas({
       }
       camera.remove(fpHandLight);
       fpHandLight.dispose();
-      camera.remove(fpRimLight);
-      fpRimLight.dispose();
       if (viewerSelfRig) {
         viewerSelfLayer.remove(viewerSelfRig.rig.root);
         viewerSelfLayer.remove(viewerSelfRig.chair);
@@ -1308,7 +1581,7 @@ export default function Lounge3DCanvas({
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [reserveTopCenterForDealer, tableLayoutMode, effectiveScaleId]);
+  }, [reserveTopCenterForDealer, tableLayoutMode, effectiveScaleId, graphicsQualityPref]);
 
   // Live hot-swap felt texture, room mood & table props
   useEffect(() => {
@@ -1324,6 +1597,7 @@ export default function Lounge3DCanvas({
     });
     api.table.setBlackjackBetHighlight(isBlackjackBetDragOver);
     api.table.setWildColorHex(wildColorHex);
+    api.markDirty(true);
     api.requestRender();
   }, [
     feltId,
@@ -1345,6 +1619,7 @@ export default function Lounge3DCanvas({
     }
     api.updateCameraTarget();
     api.syncViewerSelfRig();
+    api.markDirty(true);
     api.requestRender();
   }, [viewerAvatar]);
 
@@ -1396,8 +1671,11 @@ export default function Lounge3DCanvas({
 
   // Live hot-swap seats & equipped cosmetics
   useEffect(() => {
-    sceneApiRef.current?.syncSeats();
-    sceneApiRef.current?.requestRender();
+    const api = sceneApiRef.current;
+    if (!api) return;
+    api.syncSeats();
+    api.markDirty(true);
+    api.requestRender();
   }, [seats]);
 
   // Keep WebGL animation loop synced with reactive prefers-reduced-motion preference
@@ -1408,8 +1686,11 @@ export default function Lounge3DCanvas({
 
   // Live update 3D cards & chip stacks/animations
   useEffect(() => {
-    sceneApiRef.current?.syncCardsAndChips();
-    sceneApiRef.current?.requestRender();
+    const api = sceneApiRef.current;
+    if (!api) return;
+    api.syncCardsAndChips();
+    api.markDirty(false);
+    api.requestRender();
   }, [tableCards, viewerBetChips, viewerStackChips, dealerSeatId, potChips, chipAnimations]);
 
   return (

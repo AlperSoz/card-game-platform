@@ -151,6 +151,22 @@ export function getCachedLoungeGlbAssets(): LoungeGlbAssets | null {
 }
 
 /**
+ * Schedules a non-blocking background preload of Blender `.glb` prototypes
+ * (e.g. when entering a lobby) so 3D Lounge mounts without a fallback-to-GLB rebuild hitch.
+ */
+export function preloadLoungeGlbAssets(): void {
+  if (cachedAssets || cachedPromise || !canUseGlbLoader()) return;
+  const run = () => {
+    void loadLoungeGlbAssets();
+  };
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+    (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(run, { timeout: 1500 });
+  } else {
+    globalThis.setTimeout(run, 120);
+  }
+}
+
+/**
  * Clones a cached GLB scene tree while SHARING GPU `BufferGeometry` buffers across instances.
  * Materials are cloned only when requested (for per-seat dynamic cosmetic recoloring).
  */

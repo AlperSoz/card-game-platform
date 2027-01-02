@@ -31,6 +31,7 @@ import type {
   TableFeltId,
   TableViewMode
 } from "../../config/themes.js";
+import { useEffectiveTableView } from "../../hooks/useEffectiveTableView.js";
 import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion.js";
 import { useTableShortcuts } from "../../hooks/useTableShortcuts.js";
 import { playSoundEffect } from "../../lib/sound.js";
@@ -126,6 +127,8 @@ export function BlackjackTable({
   onSubmitIntent
 }: BlackjackTableProps) {
   const sound = useAppStore((s) => s.sound);
+  const isMatchFullscreen = useAppStore((s) => s.isMatchFullscreen);
+  const { isMobileLandscape } = useEffectiveTableView();
   const prefersReducedMotion = usePrefersReducedMotion();
   const casino = state.casino;
   const bj = casino?.blackjack;
@@ -145,6 +148,7 @@ export function BlackjackTable({
   const [chipAnims3d, setChipAnims3d] = useState<LoungeChipFlightRequest[]>([]);
   const [chipTrickNonce, setChipTrickNonce] = useState<number>(0);
   const [revealedDealerCount, setRevealedDealerCount] = useState<number>(99);
+  const [revealedMateBetId, setRevealedMateBetId] = useState<string | null>(null);
   const pendingAutoBetRef = useRef<number | null>(null);
   const revealTimersRef = useRef<number[]>([]);
   const flightTimersRef = useRef<number[]>([]);
@@ -593,6 +597,7 @@ export function BlackjackTable({
         secondarySummary: `Stack ${formatChips(seat?.chips ?? 0)}${seat?.lastAction ? ` · ${seat.lastAction}` : ""}`,
         turnDeadline,
         reaction: activeReactions[player.playerId],
+        revealContentOnHoverOnly: true,
         revealedContent:
           hands.length > 0 ? (
             <div className="mt-0.5 flex flex-wrap justify-center gap-1">
@@ -623,6 +628,12 @@ export function BlackjackTable({
                         : "PUSH"}
                   </span>
                 )}
+            </div>
+          ) : state.phase === "betting" && seat && seat.currentBet > 0 ? (
+            <div className="mt-0.5 flex flex-wrap justify-center gap-1">
+              <span className="rounded border border-[var(--accent-primary)]/45 bg-[#12141a]/92 px-1.5 py-0 font-mono text-[9px] font-semibold leading-tight text-[var(--accent-primary)] backdrop-blur-sm">
+                Bet {formatChips(seat.currentBet)}
+              </span>
             </div>
           ) : undefined
       };
@@ -755,10 +766,21 @@ export function BlackjackTable({
       state.phase === "playing" &&
       state.currentTurnPlayerId === player.playerId;
 
+    const isBetRevealed = revealedMateBetId === player.playerId;
+
     return (
       <div
         key={player.playerId}
-        className={`relative flex min-w-[172px] max-w-[216px] flex-col items-center gap-1 rounded-2xl border px-3 py-1.5 transition ${
+        onMouseEnter={() => setRevealedMateBetId(player.playerId)}
+        onMouseLeave={() =>
+          setRevealedMateBetId((c) => (c === player.playerId ? null : c))
+        }
+        onClick={() =>
+          setRevealedMateBetId((c) =>
+            c === player.playerId ? null : player.playerId
+          )
+        }
+        className={`group relative flex min-w-[172px] max-w-[216px] flex-col items-center gap-1 rounded-2xl border px-3 py-1.5 transition ${
           isTurn
             ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]/95 shadow-[0_0_20px_rgba(229,184,105,0.22)]"
             : "border-[var(--border-subtle)] bg-[var(--bg-surface)]/88"
@@ -801,8 +823,16 @@ export function BlackjackTable({
                 </div>
                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-primary)]">
                   <span>{formatBjValue(hand.value)}</span>
-                  <span className="opacity-50">·</span>
-                  <span className="text-[var(--accent-primary)]">
+                  <span
+                    className={
+                      isBetRevealed
+                        ? "inline text-[var(--accent-primary)]"
+                        : "hidden text-[var(--accent-primary)] group-hover:inline"
+                    }
+                  >
+                    <span className="mr-1 text-[var(--text-primary)] opacity-50">
+                      ·
+                    </span>
                     {formatChips(hand.bet)}
                   </span>
                 </span>
@@ -815,7 +845,24 @@ export function BlackjackTable({
               <span>Sitting out</span>
             ) : state.phase === "betting" ? (
               seat?.currentBet ? (
-                <ChipStack amount={seat.currentBet} size="xs" />
+                <>
+                  <span
+                    className={
+                      isBetRevealed ? "hidden" : "inline group-hover:hidden"
+                    }
+                  >
+                    Bet placed
+                  </span>
+                  <span
+                    className={
+                      isBetRevealed
+                        ? "inline-flex"
+                        : "hidden group-hover:inline-flex"
+                    }
+                  >
+                    <ChipStack amount={seat.currentBet} size="xs" />
+                  </span>
+                </>
               ) : (
                 <span>Betting…</span>
               )
@@ -1074,6 +1121,161 @@ export function BlackjackTable({
   );
 
   const is3d = tableViewMode === "lounge-3d";
+  const isCompact3dDock = is3d && isMobileLandscape;
+
+  const renderViewerHandStatus = (compact: boolean) => (
+    <>
+      {state.phase === "hand_settlement" &&
+      casino.settlement &&
+      isRevealingDealer ? (
+        <button
+          type="button"
+          onClick={() => {
+            clearRevealTimers();
+            setRevealedDealerCount(bj.dealerVisibleCards.length);
+          }}
+          className={`pointer-events-auto rounded-full border border-[var(--accent-primary)]/45 bg-[#12141a]/92 font-semibold text-[var(--accent-hover)] shadow-xl backdrop-blur-md transition hover:border-[var(--accent-primary)] ${
+            compact ? "px-2.5 py-0.5 text-[10px]" : "px-4 py-1 text-xs"
+          }`}
+        >
+          Dealer drawing… (Skip)
+        </button>
+      ) : state.phase === "hand_settlement" && casino.settlement ? (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className={`pointer-events-auto flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-full border border-[var(--accent-primary)]/65 bg-[#101218]/95 text-center shadow-2xl backdrop-blur-md ${
+            compact ? "px-2.5 py-0.5" : "px-4 py-1"
+          }`}
+        >
+          <p
+            className={`font-['Space_Grotesk'] font-bold text-[#F6D38B] ${
+              compact ? "text-[11px]" : "text-xs sm:text-sm"
+            }`}
+          >
+            {casino.settlement.headline}
+          </p>
+          {viewerSettlement && viewerHands.length === 0 && (
+            <p
+              className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                viewerSettlement.netDelta > 0
+                  ? "border-[var(--status-success)]/50 bg-[var(--status-success)]/15 text-[var(--status-success)]"
+                  : viewerSettlement.netDelta < 0
+                    ? "border-[var(--status-danger)]/50 bg-[var(--status-danger)]/15 text-[var(--status-danger)]"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--text-primary)]"
+              }`}
+            >
+              {viewerSettlement.netDelta > 0
+                ? `+${formatChips(viewerSettlement.netDelta)} chips`
+                : viewerSettlement.netDelta < 0
+                  ? `${formatChips(viewerSettlement.netDelta)} chips`
+                  : "Push"}
+            </p>
+          )}
+        </motion.div>
+      ) : null}
+
+      {!isSpectator && (
+        <div
+          className={`pointer-events-auto relative flex flex-wrap items-center justify-center ${
+            compact ? "gap-1.5" : "gap-2"
+          }`}
+        >
+          <SeatReactionBubble
+            reaction={activeReactions[state.viewerPlayerId]}
+            className="-top-8 right-0"
+          />
+          {viewerHands.length > 0 ? (
+            viewerHands.map((hand, idx) => {
+              const isActive = isViewerTurn && idx === activeHandIdx;
+              return (
+                <div
+                  key={hand.handId}
+                  className={`inline-flex items-center gap-1.5 rounded-full border backdrop-blur-md transition ${
+                    compact ? "px-2 py-0.5" : "px-3 py-1"
+                  } ${
+                    isActive
+                      ? "border-[var(--accent-primary)] bg-[#14171f]/95 shadow-[0_0_16px_rgba(229,184,105,0.28)]"
+                      : "border-[var(--border-subtle)]/80 bg-[#12141a]/92"
+                  }`}
+                >
+                  <span
+                    className={`font-mono font-bold text-[var(--text-primary)] ${
+                      compact ? "text-[11px]" : "text-xs"
+                    }`}
+                  >
+                    {formatBjValue(hand.value)}
+                  </span>
+                  <span className="opacity-35" aria-hidden="true">
+                    ·
+                  </span>
+                  <ChipBadge amount={hand.bet} size="sm" />
+                  {hand.isDoubled && (
+                    <span className="rounded bg-[var(--accent-primary)]/20 px-1 py-0.5 text-[9px] font-bold uppercase text-[var(--accent-primary)]">
+                      2×
+                    </span>
+                  )}
+                  {hand.outcome && !isRevealingDealer && (
+                    <span
+                      className={`rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${getOutcomeBadgeStyle(hand.outcome)}`}
+                    >
+                      {hand.outcome === "blackjack"
+                        ? `BJ +${formatChips(hand.netDelta ?? 0)}`
+                        : hand.outcome === "win"
+                          ? `Win +${formatChips(hand.netDelta ?? 0)}`
+                          : hand.outcome === "push"
+                            ? "Push"
+                            : `-${formatChips(Math.abs(hand.netDelta ?? hand.bet))}`}
+                    </span>
+                  )}
+                </div>
+              );
+            })
+          ) : compact ? null : (
+            <span className="rounded-full bg-black/68 px-3 py-1 text-[11px] text-[var(--text-muted)] backdrop-blur-sm">
+              {viewerSeat?.isEliminated
+                ? "Not enough chips remaining for the minimum bet."
+                : state.phase === "betting"
+                  ? isCoarsePointer
+                    ? "Tap chips below to build your bet and deal."
+                    : "Click or drag chips onto the felt in front of you to deal."
+                  : "Waiting for next hand…"}
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  const renderChipTrickButton = () => (
+    <button
+      type="button"
+      disabled={isSelfView || prefersReducedMotion}
+      onClick={() => {
+        if (prefersReducedMotion || isSelfView) return;
+        playSoundEffect("chip", sound);
+        setChipTrickNonce((n) => n + 1);
+      }}
+      title={
+        prefersReducedMotion
+          ? "Reduced motion active"
+          : isSelfView
+            ? "Return to table to perform chip trick"
+            : "Chip trick (K)"
+      }
+      aria-label={
+        prefersReducedMotion
+          ? "Chip trick disabled (reduced motion active)"
+          : isSelfView
+            ? "Chip trick disabled in Self View"
+            : "Perform chip trick (K)"
+      }
+      className="shrink-0 whitespace-nowrap rounded-full border border-[var(--border-subtle)] bg-[#12141a]/88 px-2.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] backdrop-blur-md transition hover:border-[var(--accent-primary)]/50 hover:text-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-65"
+    >
+      Chip Trick
+    </button>
+  );
+
   const blackjackActionDock = isSpectator ? (
     <div
       className={`mx-auto flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs shadow-xl ${
@@ -1116,26 +1318,40 @@ export function BlackjackTable({
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <ChipBadge
             amount={viewerSeat?.chips ?? 0}
             label="Stack"
-            size="md"
+            size={isCompact3dDock ? "sm" : "md"}
             tone="gold"
           />
-          <span className="text-xs text-[var(--text-muted)]">
-            Limits {formatChips(minBet)}–{formatChips(bj.maxBet)}
-          </span>
+          {(!isCompact3dDock || state.phase === "betting") && (
+            <span className="text-xs text-[var(--text-muted)]">
+              Limits {formatChips(minBet)}–{formatChips(bj.maxBet)}
+            </span>
+          )}
           {turnDeadline?.playerId === state.viewerPlayerId && (
             <TurnTimerBadge deadline={turnDeadline} variant="bar" />
           )}
         </div>
-        <span className="text-xs font-medium text-[var(--text-muted)]">
-          {bjRules?.dealerHitsSoft17
-            ? "Dealer hits soft 17"
-            : "Dealer stands on soft 17"}
-          {" · "}3:2 Blackjack
-        </span>
+        {isCompact3dDock ? (
+          <>
+            <div
+              data-testid="bj-dock-hand-status"
+              className="flex flex-wrap items-center justify-center gap-1.5"
+            >
+              {renderViewerHandStatus(true)}
+            </div>
+            {renderChipTrickButton()}
+          </>
+        ) : (
+          <span className="text-xs font-medium text-[var(--text-muted)]">
+            {bjRules?.dealerHitsSoft17
+              ? "Dealer hits soft 17"
+              : "Dealer stands on soft 17"}
+            {" · "}3:2 Blackjack
+          </span>
+        )}
       </div>
 
       {state.phase === "betting" && !viewerSeat?.isEliminated ? (
@@ -1334,7 +1550,7 @@ export function BlackjackTable({
                 (viewerSeat?.isEliminated ?? false)
               }
               onClick={() => void onSubmitIntent({ type: "next_hand" })}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-65"
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-65 sm:min-h-0"
             >
               <span>Next Hand</span>
               <ArrowRight className="h-4 w-4" />
@@ -1358,7 +1574,7 @@ export function BlackjackTable({
                 action: "hit"
               })
             }
-            className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 py-2 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-65"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-sm font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0 sm:flex-none sm:px-5"
           >
             <PlusCircle className="h-4 w-4" />
             <span>Hit</span>
@@ -1379,7 +1595,7 @@ export function BlackjackTable({
                 action: "stand"
               })
             }
-            className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-5 py-2 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-sm font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0 sm:flex-none sm:px-5"
           >
             <Hand className="h-4 w-4" />
             <span>Stand</span>
@@ -1438,7 +1654,15 @@ export function BlackjackTable({
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-start gap-2 py-0.5">
+    <div
+      className={`mx-auto flex w-full min-h-0 flex-1 flex-col justify-start ${
+        isMatchFullscreen
+          ? "max-w-none py-0"
+          : isMobileLandscape
+            ? "mt-1 max-w-6xl py-0"
+            : "max-w-6xl gap-2 py-0.5"
+      }`}
+    >
       {is3d ? (
         <LoungeTableStage
           feltId={feltId}
@@ -1501,137 +1725,16 @@ export function BlackjackTable({
             </div>
           }
           bottomHandSlot={
-            <div className="pointer-events-none flex flex-row flex-wrap items-center justify-center gap-2 pb-0.5">
-              {/* Settlement / Skip Dealer Banner cleanly stacked ABOVE viewer pills & dock */}
-              {state.phase === "hand_settlement" &&
-              casino.settlement &&
-              isRevealingDealer ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearRevealTimers();
-                    setRevealedDealerCount(bj.dealerVisibleCards.length);
-                  }}
-                  className="pointer-events-auto rounded-full border border-[var(--accent-primary)]/45 bg-[#12141a]/92 px-4 py-1 text-xs font-semibold text-[var(--accent-hover)] shadow-xl backdrop-blur-md transition hover:border-[var(--accent-primary)]"
-                >
-                  Dealer drawing… (Skip)
-                </button>
-              ) : state.phase === "hand_settlement" && casino.settlement ? (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border border-[var(--accent-primary)]/65 bg-[#101218]/95 px-4 py-1 text-center shadow-2xl backdrop-blur-md"
-                >
-                  <p className="font-['Space_Grotesk'] text-xs font-bold text-[#F6D38B] sm:text-sm">
-                    {casino.settlement.headline}
-                  </p>
-                  {viewerSettlement && viewerHands.length === 0 && (
-                    <p
-                      className={`rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold ${
-                        viewerSettlement.netDelta > 0
-                          ? "border-[var(--status-success)]/50 bg-[var(--status-success)]/15 text-[var(--status-success)]"
-                          : viewerSettlement.netDelta < 0
-                            ? "border-[var(--status-danger)]/50 bg-[var(--status-danger)]/15 text-[var(--status-danger)]"
-                            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {viewerSettlement.netDelta > 0
-                        ? `+${formatChips(viewerSettlement.netDelta)} chips`
-                        : viewerSettlement.netDelta < 0
-                          ? `${formatChips(viewerSettlement.netDelta)} chips`
-                          : "Push"}
-                    </p>
-                  )}
-                </motion.div>
-              ) : null}
-
-              {/* Compact viewer hand total / outcome pills cleanly ABOVE dock (never occluded!) */}
-              {!isSpectator && (
-                <div className="pointer-events-auto relative flex flex-wrap items-center justify-center gap-2">
-                  <SeatReactionBubble
-                    reaction={activeReactions[state.viewerPlayerId]}
-                    className="-top-8 right-0"
-                  />
-                  {viewerHands.length > 0 ? (
-                    viewerHands.map((hand, idx) => {
-                      const isActive = isViewerTurn && idx === activeHandIdx;
-                      return (
-                        <div
-                          key={hand.handId}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 backdrop-blur-md transition ${
-                            isActive
-                              ? "border-[var(--accent-primary)] bg-[#14171f]/95 shadow-[0_0_16px_rgba(229,184,105,0.28)]"
-                              : "border-[var(--border-subtle)]/80 bg-[#12141a]/92"
-                          }`}
-                        >
-                          <span className="font-mono text-xs font-bold text-[var(--text-primary)]">
-                            {formatBjValue(hand.value)}
-                          </span>
-                          <span className="opacity-35" aria-hidden="true">
-                            ·
-                          </span>
-                          <ChipBadge amount={hand.bet} size="sm" />
-                          {hand.isDoubled && (
-                            <span className="rounded bg-[var(--accent-primary)]/20 px-1 py-0.5 text-[9px] font-bold uppercase text-[var(--accent-primary)]">
-                              2×
-                            </span>
-                          )}
-                          {hand.outcome && !isRevealingDealer && (
-                            <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${getOutcomeBadgeStyle(hand.outcome)}`}
-                            >
-                              {hand.outcome === "blackjack"
-                                ? `BJ +${formatChips(hand.netDelta ?? 0)}`
-                                : hand.outcome === "win"
-                                  ? `Win +${formatChips(hand.netDelta ?? 0)}`
-                                  : hand.outcome === "push"
-                                    ? "Push"
-                                    : `-${formatChips(Math.abs(hand.netDelta ?? hand.bet))}`}
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <span className="rounded-full bg-black/68 px-3 py-1 text-[11px] text-[var(--text-muted)] backdrop-blur-sm">
-                      {viewerSeat?.isEliminated
-                        ? "Not enough chips remaining for the minimum bet."
-                        : state.phase === "betting"
-                          ? isCoarsePointer
-                            ? "Tap chips below to build your bet and deal."
-                            : "Click or drag chips onto the felt in front of you to deal."
-                          : "Waiting for next hand…"}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isSelfView || prefersReducedMotion}
-                    onClick={() => {
-                      if (prefersReducedMotion || isSelfView) return;
-                      playSoundEffect("chip", sound);
-                      setChipTrickNonce((n) => n + 1);
-                    }}
-                    title={
-                      prefersReducedMotion
-                        ? "Reduced motion active"
-                        : isSelfView
-                          ? "Return to table to perform chip trick"
-                          : "Chip trick (K)"
-                    }
-                    aria-label={
-                      prefersReducedMotion
-                        ? "Chip trick disabled (reduced motion active)"
-                        : isSelfView
-                          ? "Chip trick disabled in Self View"
-                          : "Perform chip trick (K)"
-                    }
-                    className="rounded-full border border-[var(--border-subtle)] bg-[#12141a]/88 px-2.5 py-1 text-[10px] font-semibold text-[var(--text-muted)] backdrop-blur-md transition hover:border-[var(--accent-primary)]/50 hover:text-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-65"
-                  >
-                    Chip Trick
-                  </button>
-                </div>
-              )}
-            </div>
+            isMobileLandscape ? undefined : (
+              <div className="pointer-events-none flex flex-row flex-wrap items-center justify-center gap-2 pb-0.5">
+                {renderViewerHandStatus(false)}
+                {!isSpectator && (
+                  <div className="pointer-events-auto">
+                    {renderChipTrickButton()}
+                  </div>
+                )}
+              </div>
+            )
           }
           bottomDockSlot={blackjackActionDock}
         />

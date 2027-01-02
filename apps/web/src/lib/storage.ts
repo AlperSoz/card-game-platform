@@ -7,6 +7,10 @@ import {
 } from "@talo/protocol";
 import { BRAND } from "../config/brand.js";
 import {
+  isGraphicsQualityPreference,
+  type GraphicsQualityPreference
+} from "../config/graphics.js";
+import {
   DEFAULT_THEME_PREFERENCES,
   isCardBackId,
   isCardFaceId,
@@ -25,6 +29,7 @@ const ACCOUNT_SESSION_KEY = `${BRAND.storagePrefix}:accountSession`;
 const DISPLAY_NAME_KEY = `${BRAND.storagePrefix}:displayName`;
 const THEME_KEY = `${BRAND.storagePrefix}:theme`;
 const TABLE_VIEW_KEY = `${BRAND.storagePrefix}:tableView`;
+const GRAPHICS_QUALITY_KEY = `${BRAND.storagePrefix}:graphicsQuality`;
 const AVATAR_KEY = `${BRAND.storagePrefix}:avatar`;
 const SOUND_KEY = `${BRAND.storagePrefix}:sound`;
 const FAVORITES_KEY = `${BRAND.storagePrefix}:favorites`;
@@ -159,6 +164,23 @@ export function loadStoredTableViewPreference(): TableViewPreference {
 export function saveStoredTableViewPreference(pref: TableViewPreference): void {
   try {
     window.localStorage.setItem(TABLE_VIEW_KEY, pref);
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+export function loadStoredGraphicsQuality(): GraphicsQualityPreference {
+  try {
+    const raw = window.localStorage.getItem(GRAPHICS_QUALITY_KEY);
+    return isGraphicsQualityPreference(raw) ? raw : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function saveStoredGraphicsQuality(pref: GraphicsQualityPreference): void {
+  try {
+    window.localStorage.setItem(GRAPHICS_QUALITY_KEY, pref);
   } catch {
     // Ignore storage access errors.
   }

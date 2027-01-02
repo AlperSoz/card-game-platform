@@ -1,13 +1,34 @@
 import type { GameDefinition, PlayerViewState } from "@talo/engine";
 import type { TableReaction, TurnDeadline } from "@talo/protocol";
-import { Ban, Layers, Send } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { isDrawPileActive } from "../../lib/hand-utils.js";
+import {
+  ArrowDownAZ,
+  ArrowUpAZ,
+  Ban,
+  Eraser,
+  Eye,
+  EyeOff,
+  GripHorizontal,
+  Layers,
+  Palette,
+  Send,
+  Spade
+} from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { isDrawPileActive, type HandSortMode } from "../../lib/hand-utils.js";
 import { SeatReactionBubble } from "../social/SeatReactionBubble.js";
 import { TurnTimerBadge } from "../social/TurnTimerBadge.js";
 
 const SLAM_HOLD_START_MS = 250;
 const SLAM_MAX_HOLD_MS = 850;
+
+export interface EmbeddedSortControls {
+  sortMode: HandSortMode;
+  colorOnly?: boolean | undefined;
+  handCollapsed?: boolean | undefined;
+  onToggleHandCollapsed?: (() => void) | undefined;
+  onChangeSortMode: (mode: HandSortMode) => void;
+  onClearSelection: () => void;
+}
 
 interface ActionBarProps {
   state: PlayerViewState;
@@ -15,6 +36,7 @@ interface ActionBarProps {
   selectedCount: number;
   isSubmitting: boolean;
   embedded3d?: boolean | undefined;
+  embeddedSortControls?: EmbeddedSortControls | undefined;
   selectionPreview?: { label: string; valid: boolean } | null | undefined;
   turnDeadline?: TurnDeadline | null | undefined;
   viewerReaction?: TableReaction | null | undefined;
@@ -23,12 +45,13 @@ interface ActionBarProps {
   onDraw: () => void;
 }
 
-export function ActionBar({
+export const ActionBar = memo(function ActionBar({
   state,
   definition,
   selectedCount,
   isSubmitting,
   embedded3d = false,
+  embeddedSortControls,
   selectionPreview = null,
   turnDeadline = null,
   viewerReaction = null,
@@ -163,8 +186,8 @@ export function ActionBar({
     <div
       className={
         embedded3d
-          ? "pointer-events-auto relative flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)]/70 bg-[#0f1117]/88 px-3.5 py-2 shadow-2xl backdrop-blur-md"
-          : "relative flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl"
+          ? "talo-action-bar pointer-events-auto relative flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)]/70 bg-[#0f1117]/88 px-3.5 py-2 shadow-2xl backdrop-blur-md"
+          : "talo-action-bar relative flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 py-2.5 shadow-xl"
       }
     >
       <SeatReactionBubble reaction={viewerReaction} className="-top-4 left-4" />
@@ -206,7 +229,7 @@ export function ActionBar({
         )}
 
         {viewer && (
-          <span className="hidden text-xs text-[var(--text-muted)] sm:inline">
+          <span className="hidden text-xs text-[var(--text-muted)] sm:inline talo-landscape-hide">
             Score:{" "}
             <strong className="font-mono text-[var(--text-primary)]">
               {viewer.score}
@@ -215,13 +238,120 @@ export function ActionBar({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      {embeddedSortControls && (
+        <div
+          data-testid="actionbar-sort-controls"
+          role="group"
+          aria-label="Sort hand"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/75 p-0.5 text-[10px]"
+        >
+          <button
+            type="button"
+            aria-pressed={embeddedSortControls.sortMode === "rank_asc"}
+            onClick={() => embeddedSortControls.onChangeSortMode("rank_asc")}
+            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold transition ${
+              embeddedSortControls.sortMode === "rank_asc"
+                ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <ArrowUpAZ className="h-3 w-3" />
+            <span>Rank ↑</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={embeddedSortControls.sortMode === "rank_desc"}
+            onClick={() => embeddedSortControls.onChangeSortMode("rank_desc")}
+            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold transition ${
+              embeddedSortControls.sortMode === "rank_desc"
+                ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <ArrowDownAZ className="h-3 w-3" />
+            <span>Rank ↓</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={embeddedSortControls.sortMode === "suit"}
+            onClick={() => embeddedSortControls.onChangeSortMode("suit")}
+            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold transition ${
+              embeddedSortControls.sortMode === "suit"
+                ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            {embeddedSortControls.colorOnly ? (
+              <Palette className="h-3 w-3" />
+            ) : (
+              <Spade className="h-3 w-3" />
+            )}
+            <span>{embeddedSortControls.colorOnly ? "Color" : "Suit"}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={embeddedSortControls.sortMode === "custom"}
+            onClick={() => embeddedSortControls.onChangeSortMode("custom")}
+            className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold transition ${
+              embeddedSortControls.sortMode === "custom"
+                ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <GripHorizontal className="h-3 w-3" />
+            <span>Custom</span>
+          </button>
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              aria-label={`Clear ${selectedCount} selected cards`}
+              onClick={embeddedSortControls.onClearSelection}
+              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold text-[var(--text-muted)] transition hover:text-[var(--text-primary)]"
+            >
+              <Eraser className="h-3 w-3" />
+              <span>{selectedCount}</span>
+            </button>
+          )}
+          {embeddedSortControls.onToggleHandCollapsed && (
+            <button
+              type="button"
+              data-testid="toggle-hand-collapse-btn"
+              aria-pressed={Boolean(embeddedSortControls.handCollapsed)}
+              aria-label={
+                embeddedSortControls.handCollapsed
+                  ? "Show hand"
+                  : "Hide hand to view table"
+              }
+              onClick={embeddedSortControls.onToggleHandCollapsed}
+              className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-semibold transition ${
+                embeddedSortControls.handCollapsed
+                  ? "bg-[var(--accent-primary)]/20 text-[var(--accent-primary)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {embeddedSortControls.handCollapsed ? (
+                <>
+                  <Eye className="h-3 w-3" />
+                  <span>Hand</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff className="h-3 w-3" />
+                  <span>Hide</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className={`flex flex-wrap items-center gap-2 ${embeddedSortControls ? "w-auto shrink-0" : "w-full sm:w-auto"}`}>
         {drawActive && (
           <button
             type="button"
             disabled={drawDisabled}
             onClick={onDraw}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65"
+            className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0 sm:flex-none sm:px-3.5"
           >
             <Layers className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
             <span>
@@ -244,7 +374,7 @@ export function ActionBar({
           type="button"
           disabled={!canPass || isSubmitting}
           onClick={onPass}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-65 ${
+          className={`inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0 sm:flex-none sm:px-4 ${
             highlightPass
               ? "border-[var(--accent-primary)] bg-[var(--accent-primary)]/18 text-[var(--accent-primary)] shadow-[0_0_16px_rgba(229,184,105,0.25)] hover:bg-[var(--accent-primary)]/28"
               : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--text-muted)]"
@@ -274,7 +404,7 @@ export function ActionBar({
             onPlay(0);
           }}
           title="Click to play · Hold to Slam!"
-          className={`relative inline-flex items-center gap-2 overflow-hidden rounded-xl px-5 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-65 ${
+          className={`relative inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl px-4 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0 sm:flex-none sm:px-5 ${
             isChargingSlam && slamCharge > 0.72
               ? "bg-[var(--suit-crimson)] text-white"
               : "bg-[var(--accent-primary)] text-[var(--accent-contrast)] hover:bg-[var(--accent-hover)]"
@@ -308,4 +438,4 @@ export function ActionBar({
       </div>
     </div>
   );
-}
+});

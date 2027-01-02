@@ -29,6 +29,7 @@ export function TopBar() {
   const room = useAppStore((s) => s.room);
   const matchState = useAppStore((s) => s.matchState);
   const postMatchResult = useAppStore((s) => s.postMatchResult);
+  const isMatchFullscreen = useAppStore((s) => s.isMatchFullscreen);
   const activeMainView = useAppStore((s) => s.activeMainView);
   const setActiveMainView = useAppStore((s) => s.setActiveMainView);
   const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
@@ -43,6 +44,7 @@ export function TopBar() {
   const isAdmin = (profile?.role ?? session?.role) === "admin";
 
   const inMatchView = matchState !== null || postMatchResult !== null;
+  if (inMatchView && isMatchFullscreen) return null;
   const showMainNav = Boolean(session && !room && !inMatchView);
 
   const statusMeta = {
@@ -77,12 +79,12 @@ export function TopBar() {
   return (
     <header
       className={`sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/92 backdrop-blur-md ${
-        inMatchView ? "h-11 sm:h-auto" : ""
+        inMatchView ? "talo-topbar-match h-11 sm:h-auto" : ""
       }`}
     >
       <div
         className={`mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-5 lg:px-6 ${
-          inMatchView ? "h-11 sm:h-14" : "h-14"
+          inMatchView ? "talo-topbar-match-inner h-11 sm:h-14" : "h-14"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">

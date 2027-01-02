@@ -105,6 +105,7 @@ import {
   loadRememberedDisplayName,
   loadStoredAvatarConfig,
   loadStoredFavoritePresetIds,
+  loadStoredGraphicsQuality,
   loadStoredSession,
   loadStoredSoundPreferences,
   loadStoredTableViewPreference,
@@ -114,11 +115,13 @@ import {
   saveRememberedDisplayName,
   saveStoredAvatarConfig,
   saveStoredFavoritePresetIds,
+  saveStoredGraphicsQuality,
   saveStoredSession,
   saveStoredSoundPreferences,
   saveStoredTableViewPreference,
   saveStoredThemePreferences
 } from "../lib/storage.js";
+import type { GraphicsQualityPreference } from "../config/graphics.js";
 import {
   playEventsAudio,
   playSoundEffect,
@@ -221,7 +224,9 @@ interface AppState {
   theme: ThemePreferences;
   avatar: AvatarConfig;
   tableViewPreference: TableViewPreference;
+  graphicsQuality: GraphicsQualityPreference;
   isThemeDrawerOpen: boolean;
+  isMatchFullscreen: boolean;
 
   profile: UserProfile | null;
   cosmeticCatalog: CosmeticCatalogItem[];
@@ -282,9 +287,11 @@ interface AppState {
   resetAvatarToDefault: () => void;
   setTableViewPreference: (pref: TableViewPreference) => void;
   toggleTableView: (currentEffective: TableViewMode) => void;
+  setGraphicsQuality: (pref: GraphicsQualityPreference) => void;
   resetThemeToDefault: () => void;
   openThemeDrawer: () => void;
   closeThemeDrawer: () => void;
+  setMatchFullscreen: (value: boolean) => void;
 
   openProfileDrawer: () => void;
   closeProfileDrawer: () => void;
@@ -1097,7 +1104,9 @@ export const useAppStore = create<AppState>((set, get) => {
     theme: loadStoredThemePreferences(),
     avatar: loadStoredAvatarConfig(),
     tableViewPreference: loadStoredTableViewPreference(),
+    graphicsQuality: loadStoredGraphicsQuality(),
     isThemeDrawerOpen: false,
+    isMatchFullscreen: false,
 
     profile: null,
     cosmeticCatalog: [],
@@ -1515,6 +1524,11 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ tableViewPreference: next });
     },
 
+    setGraphicsQuality(pref) {
+      saveStoredGraphicsQuality(pref);
+      set({ graphicsQuality: pref });
+    },
+
     resetThemeToDefault() {
       const next: ThemePreferences = { ...DEFAULT_THEME_PREFERENCES };
       saveStoredThemePreferences(next);
@@ -1552,6 +1566,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
     closeThemeDrawer() {
       set({ isThemeDrawerOpen: false });
+    },
+
+    setMatchFullscreen(value) {
+      set({ isMatchFullscreen: value });
     },
 
     openProfileDrawer() {

@@ -8,8 +8,7 @@ import {
   Palette,
   Spade
 } from "lucide-react";
-import { motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HandSortMode } from "../../lib/hand-utils.js";
 import { playSoundEffect } from "../../lib/sound.js";
 import { useAppStore } from "../../store/useAppStore.js";
@@ -23,6 +22,9 @@ interface PlayerHandProps {
   sortMode: HandSortMode;
   colorOnly?: boolean;
   firstPersonMode?: boolean;
+  hideSortBar?: boolean | undefined;
+  compactLandscape?: boolean | undefined;
+  collapsed?: boolean | undefined;
   onPeekChange?: (peeking: boolean) => void;
   openingRequiredCardId: string | null;
   highlightedCardIds?: readonly string[];
@@ -36,12 +38,15 @@ interface PlayerHandProps {
   onChangeSortMode: (mode: HandSortMode) => void;
 }
 
-export function PlayerHand({
+export const PlayerHand = memo(function PlayerHand({
   cards,
   selectedCardIds,
   sortMode,
   colorOnly = false,
   firstPersonMode = false,
+  hideSortBar = false,
+  compactLandscape = false,
+  collapsed = false,
   onPeekChange,
   openingRequiredCardId,
   highlightedCardIds = [],
@@ -323,14 +328,19 @@ export function PlayerHand({
   };
 
   // Dynamic card overlap & size so 1–27 cards ALWAYS fit inside the container with ZERO scrollbars
+  const isShortLandscape =
+    typeof window !== "undefined" &&
+    window.innerHeight <= 520 &&
+    window.innerWidth > window.innerHeight;
   const useCompactLgHand = count >= 21 && containerWidth < 860;
-  const desktopCardSize: "sm" | "md" | "lg" = useCompactLgHand
-    ? "sm"
-    : firstPersonMode
-      ? "md"
-      : count >= 22
+  const desktopCardSize: "sm" | "md" | "lg" =
+    isShortLandscape || useCompactLgHand
+      ? "sm"
+      : firstPersonMode
         ? "md"
-        : "lg";
+        : count >= 22
+          ? "md"
+          : "lg";
   const cardWidth =
     desktopCardSize === "sm" ? 56 : desktopCardSize === "md" ? 80 : 100;
   const usableWidth = Math.max(220, containerWidth - 40);
@@ -352,25 +362,28 @@ export function PlayerHand({
     );
   }
 
-  const maxTiltDeg =
-    count >= 18
+  const maxTiltDeg = compactLandscape
+    ? 4
+    : count >= 18
       ? 2.5
       : count >= 13
         ? 4
         : containerWidth < 520
           ? Math.min(4.5, count * 0.35)
           : Math.min(8, count * 0.55);
-  const arcAmplitude = firstPersonMode
-    ? count >= 18
-      ? 4
-      : count >= 13
-        ? 6
-        : 9
-    : count >= 18
-      ? 5
-      : count >= 13
-        ? 8
-        : 12;
+  const arcAmplitude = compactLandscape
+    ? 4
+    : firstPersonMode
+      ? count >= 18
+        ? 4
+        : count >= 13
+          ? 6
+          : 9
+      : count >= 18
+        ? 5
+        : count >= 13
+          ? 8
+          : 12;
 
   return (
     <div
@@ -382,9 +395,14 @@ export function PlayerHand({
       }`}
     >
       {/* Sort & Selection Utility Strip */}
+      {!hideSortBar && (
       <div
         className={`relative z-20 flex flex-wrap items-center justify-center gap-1.5 ${
-          firstPersonMode ? "-mb-3" : "mb-1"
+          isShortLandscape
+            ? "-mb-1 scale-90"
+            : firstPersonMode
+              ? "-mb-3"
+              : "mb-1"
         }`}
       >
         <div
@@ -490,6 +508,7 @@ export function PlayerHand({
           </span>
         )}
       </div>
+      )}
 
       {/* Arched Card Fan — adaptive 2-row staggered hand on mobile (< 640px) for 14+ cards */}
       <div className="sr-only" aria-live="polite">
@@ -499,8 +518,18 @@ export function PlayerHand({
       </div>
       <div
         data-testid="player-hand-fan"
-        className={`w-full max-w-full select-none overflow-visible ${
-          firstPersonMode ? "pb-2 pt-9" : "pb-5 pt-10"
+        data-compact-landscape={compactLandscape ? "true" : undefined}
+        data-hand-collapsed={collapsed ? "true" : undefined}
+        className={`w-full max-w-full select-none overflow-visible transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          compactLandscape
+            ? `-mb-8 pb-0 pt-2 ${collapsed ? "translate-y-[68%] opacity-75" : "translate-y-0 opacity-100"}`
+            : hideSortBar
+              ? "pb-0.5 pt-2"
+              : isShortLandscape
+                ? "pb-1 pt-4"
+                : firstPersonMode
+                  ? "pb-2 pt-9"
+                  : "pb-5 pt-10"
         } ${isDragging || draggingReorderId ? "cursor-grabbing" : ""}`}
       >
         {count === 0 ? (
@@ -603,15 +632,28 @@ export function PlayerHand({
                 cardProps.badge = badgeText;
               }
 
+              const cardY = isReorderDragging
+                ? -28
+                : selected
+                  ? compactLandscape
+                    ? -20
+                    : useTwoRowMobile
+                      ? -14
+                      : -26
+                  : arcDrop;
+              const cardScale = isReorderDragging ? 1.07 : 1;
+              const cardRot = isReorderDragging || selected ? 0 : angle;
+
               return (
-                <motion.div
+                <div
                   key={card.instanceId}
                   ref={(el) => {
                     cardWrapperRefs.current[idx] = el;
                   }}
-                  layout
                   aria-disabled={isDisabled || undefined}
-                  className={`shrink-0 transition-[opacity,filter] ${
+                  className={`hand-card-slot shrink-0 transition-[transform,opacity,filter] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+                    !isDisabled ? "hand-card-interactive" : ""
+                  } ${
                     isDisabled
                       ? "cursor-not-allowed opacity-40 brightness-[0.6] grayscale-[0.6]"
                       : dimmed
@@ -662,35 +704,21 @@ export function PlayerHand({
                     drag.touchedFallback.add(card.instanceId);
                     applySpanSelection(idx);
                   }}
-                  style={{
-                    marginLeft: rowIdx === 0 ? 0 : `${rowOverlapPx}px`,
-                    zIndex: isReorderDragging ? 80 : rowIdx + 1,
-                    transformOrigin: "bottom center"
-                  }}
-                  animate={{
-                    y: isReorderDragging
-                      ? -28
-                      : selected
-                        ? useTwoRowMobile
-                          ? -14
-                          : -26
-                        : arcDrop,
-                    scale: isReorderDragging ? 1.07 : 1,
-                    rotate: isReorderDragging || selected ? 0 : angle
-                  }}
-                  whileHover={{
-                    y: isDisabled
-                      ? arcDrop
-                      : selected
-                        ? useTwoRowMobile
-                          ? -16
-                          : -30
-                        : arcDrop - 10
-                  }}
-                  transition={{ type: "spring", stiffness: 380, damping: 26 }}
+                  style={
+                    {
+                      marginLeft: rowIdx === 0 ? 0 : `${rowOverlapPx}px`,
+                      zIndex: isReorderDragging ? 80 : rowIdx + 1,
+                      transformOrigin: "bottom center",
+                      "--card-y": `${cardY}px`,
+                      "--card-hover-y": `${isDisabled ? cardY : selected ? (useTwoRowMobile ? -16 : -30) : arcDrop - 10}px`,
+                      "--card-rot": `${cardRot}deg`,
+                      "--card-scale": String(cardScale),
+                      transform: `translate3d(0, var(--card-y), 0) rotate(var(--card-rot)) scale(var(--card-scale))`
+                    } as React.CSSProperties
+                  }
                 >
                   <PlayingCard {...cardProps} />
-                </motion.div>
+                </div>
               );
             };
 
@@ -711,7 +739,7 @@ export function PlayerHand({
               return (
                 <div
                   data-testid="player-hand-two-row"
-                  className="flex w-full max-w-full flex-col items-center gap-2 overflow-hidden"
+                  className="flex w-full max-w-full flex-col items-center gap-2 overflow-hidden pt-4"
                 >
                   <div className="flex w-fit items-end justify-center px-2">
                     {topRow.map((card, rIdx) =>
@@ -759,4 +787,4 @@ export function PlayerHand({
       </div>
     </div>
   );
-}
+});

@@ -21,6 +21,31 @@ export interface ProceduralTextureSet {
   dispose: () => void;
 }
 
+interface ProceduralCanvasCache {
+  walnutMap: HTMLCanvasElement | null;
+  walnutBump: HTMLCanvasElement | null;
+  leatherBump: HTMLCanvasElement | null;
+  leatherRoughness: HTMLCanvasElement | null;
+  fabricBump: HTMLCanvasElement | null;
+  furBump: HTMLCanvasElement | null;
+  lampHaloMap: HTMLCanvasElement | null;
+  cardShadowMap: HTMLCanvasElement | null;
+  barMirrorMap: HTMLCanvasElement | null;
+  smokedMirrorMap: HTMLCanvasElement | null;
+}
+
+let cachedBitmaps: ProceduralCanvasCache | null = null;
+let cachedBuildMs: number | null = null;
+
+export function getProceduralTextureBuildMs(): number | null {
+  return cachedBuildMs;
+}
+
+export function clearProceduralTextureCacheForTests(): void {
+  cachedBitmaps = null;
+  cachedBuildMs = null;
+}
+
 function seededRand(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -72,7 +97,10 @@ function finishTexture(
   return tex;
 }
 
-function createWalnutTextures(): { walnutMap: Texture; walnutBump: Texture } {
+function createWalnutCanvases(): {
+  walnutMap: HTMLCanvasElement | null;
+  walnutBump: HTMLCanvasElement | null;
+} {
   const colorSurf = makeCanvas(256, 256);
   const bumpSurf = makeCanvas(256, 256);
   const rand = seededRand(4109);
@@ -86,7 +114,6 @@ function createWalnutTextures(): { walnutMap: Texture; walnutBump: Texture } {
     bCtx.fillStyle = "#808080";
     bCtx.fillRect(0, 0, 256, 256);
 
-    // Rich horizontal walnut grain ribbons
     for (let y = 0; y < 256; y++) {
       const wave =
         Math.sin(y * 0.14) * 0.45 +
@@ -104,7 +131,6 @@ function createWalnutTextures(): { walnutMap: Texture; walnutBump: Texture } {
       bCtx.fillRect(0, y, 256, 1);
     }
 
-    // Subtle organic grain streaks & dark pores
     for (let i = 0; i < 420; i++) {
       const x = rand() * 256;
       const y = rand() * 256;
@@ -136,19 +162,14 @@ function createWalnutTextures(): { walnutMap: Texture; walnutBump: Texture } {
   }
 
   return {
-    walnutMap: finishTexture(colorSurf?.canvas ?? null, {
-      srgb: true,
-      repeat: [4, 1.5]
-    }),
-    walnutBump: finishTexture(bumpSurf?.canvas ?? null, {
-      repeat: [4, 1.5]
-    })
+    walnutMap: colorSurf?.canvas ?? null,
+    walnutBump: bumpSurf?.canvas ?? null
   };
 }
 
-function createLeatherTextures(): {
-  leatherBump: Texture;
-  leatherRoughness: Texture;
+function createLeatherCanvases(): {
+  leatherBump: HTMLCanvasElement | null;
+  leatherRoughness: HTMLCanvasElement | null;
 } {
   const bumpSurf = makeCanvas(256, 256);
   const roughSurf = makeCanvas(256, 256);
@@ -163,21 +184,21 @@ function createLeatherTextures(): {
     rCtx.fillStyle = "#989898";
     rCtx.fillRect(0, 0, 256, 256);
 
-    // Tightly packed pebbled leather cells (wrap around tile edges)
-    for (let i = 0; i < 1400; i++) {
+    // Optimized pebbled leather cells (650 cells with early edge-wrap skip)
+    for (let i = 0; i < 650; i++) {
       const x = rand() * 256;
       const y = rand() * 256;
-      const rad = 2.1 + rand() * 3.1;
+      const rad = 3.0 + rand() * 3.8;
       const peak = 165 + Math.round(rand() * 75);
       const rPeak = 108 + Math.round(rand() * 44);
 
-      for (const ox of [-256, 0, 256]) {
-        for (const oy of [-256, 0, 256]) {
-          const cx = x + ox;
+      const xOffsets = x < rad ? [0, 256] : x > 256 - rad ? [-256, 0] : [0];
+      const yOffsets = y < rad ? [0, 256] : y > 256 - rad ? [-256, 0] : [0];
+
+      for (const ox of xOffsets) {
+        const cx = x + ox;
+        for (const oy of yOffsets) {
           const cy = y + oy;
-          if (cx < -rad || cx > 256 + rad || cy < -rad || cy > 256 + rad) {
-            continue;
-          }
           const grad = bCtx.createRadialGradient(cx, cy, 0, cx, cy, rad);
           grad.addColorStop(0, `rgb(${peak},${peak},${peak})`);
           grad.addColorStop(0.75, "rgb(112,112,112)");
@@ -200,14 +221,12 @@ function createLeatherTextures(): {
   }
 
   return {
-    leatherBump: finishTexture(bumpSurf?.canvas ?? null, { repeat: [3, 2] }),
-    leatherRoughness: finishTexture(roughSurf?.canvas ?? null, {
-      repeat: [3, 2]
-    })
+    leatherBump: bumpSurf?.canvas ?? null,
+    leatherRoughness: roughSurf?.canvas ?? null
   };
 }
 
-function createFabricBump(): Texture {
+function createFabricBumpCanvas(): HTMLCanvasElement | null {
   const surf = makeCanvas(128, 128);
   const rand = seededRand(2399);
   if (surf) {
@@ -215,7 +234,6 @@ function createFabricBump(): Texture {
     ctx.fillStyle = "#808080";
     ctx.fillRect(0, 0, 128, 128);
 
-    // Subtle diagonal twill weave for tailored wool & velvet
     for (let y = 0; y < 128; y += 2) {
       for (let x = 0; x < 128; x += 2) {
         const diag = ((x + y) >> 1) % 2 === 0;
@@ -226,10 +244,10 @@ function createFabricBump(): Texture {
       }
     }
   }
-  return finishTexture(surf?.canvas ?? null, { repeat: [4, 4] });
+  return surf?.canvas ?? null;
 }
 
-function createFurBump(): Texture {
+function createFurBumpCanvas(): HTMLCanvasElement | null {
   const surf = makeCanvas(128, 128);
   const rand = seededRand(7741);
   if (surf) {
@@ -237,7 +255,7 @@ function createFurBump(): Texture {
     ctx.fillStyle = "#7c7c7c";
     ctx.fillRect(0, 0, 128, 128);
 
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 1200; i++) {
       const x = rand() * 128;
       const y = rand() * 128;
       const len = 6 + rand() * 14;
@@ -251,10 +269,10 @@ function createFurBump(): Texture {
       ctx.stroke();
     }
   }
-  return finishTexture(surf?.canvas ?? null, { repeat: [2, 2] });
+  return surf?.canvas ?? null;
 }
 
-function createLampHaloMap(): Texture {
+function createLampHaloCanvas(): HTMLCanvasElement | null {
   const surf = makeCanvas(256, 256);
   if (surf) {
     const { ctx } = surf;
@@ -267,29 +285,28 @@ function createLampHaloMap(): Texture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
   }
-  return finishTexture(surf?.canvas ?? null, { srgb: true, clamp: true });
+  return surf?.canvas ?? null;
 }
 
-function createCardShadowMap(): Texture {
+function createCardShadowCanvas(): HTMLCanvasElement | null {
   const surf = makeCanvas(128, 128);
   if (surf) {
     const { ctx } = surf;
     ctx.clearRect(0, 0, 128, 128);
     const grad = ctx.createRadialGradient(64, 64, 18, 64, 64, 62);
-    grad.addColorStop(0, "rgba(0, 0, 0, 0.46)");
-    grad.addColorStop(0.55, "rgba(0, 0, 0, 0.26)");
+    grad.addColorStop(0, "rgba(0, 0, 0, 0.48)");
+    grad.addColorStop(0.55, "rgba(0, 0, 0, 0.28)");
     grad.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 128);
   }
-  return finishTexture(surf?.canvas ?? null, { clamp: true });
+  return surf?.canvas ?? null;
 }
 
-function createBarMirrorMap(): Texture {
+function createBarMirrorCanvas(): HTMLCanvasElement | null {
   const surf = makeCanvas(256, 256);
   if (surf) {
     const { ctx } = surf;
-    // Deep smoked-glass mirror gradient with candlelit amber shelf bands (no flat orange slab!)
     const vert = ctx.createLinearGradient(0, 0, 0, 256);
     vert.addColorStop(0.0, "#120c09");
     vert.addColorStop(0.24, "#2d1a0d");
@@ -300,7 +317,6 @@ function createBarMirrorMap(): Texture {
     ctx.fillStyle = vert;
     ctx.fillRect(0, 0, 256, 256);
 
-    // Subtle soft horizontal shelf glow streaks
     for (const sy of [66, 134, 200]) {
       const band = ctx.createLinearGradient(0, sy - 18, 0, sy + 18);
       band.addColorStop(0, "rgba(255, 200, 118, 0)");
@@ -310,7 +326,6 @@ function createBarMirrorMap(): Texture {
       ctx.fillRect(0, sy - 18, 256, 36);
     }
 
-    // Soft dark side vignette framing the liquor gallery
     const horiz = ctx.createLinearGradient(0, 0, 256, 0);
     horiz.addColorStop(0.0, "rgba(8,6,6,0.55)");
     horiz.addColorStop(0.2, "rgba(8,6,6,0)");
@@ -319,18 +334,16 @@ function createBarMirrorMap(): Texture {
     ctx.fillStyle = horiz;
     ctx.fillRect(0, 0, 256, 256);
   }
-  return finishTexture(surf?.canvas ?? null, { srgb: true, clamp: true });
+  return surf?.canvas ?? null;
 }
 
-function createSmokedMirrorMap(): Texture {
+function createSmokedMirrorCanvas(): HTMLCanvasElement | null {
   const surf = makeCanvas(256, 256);
   if (surf) {
     const { ctx } = surf;
-    // Deep smoked-glass base matching Mat_SmokedMirror
     ctx.fillStyle = "#0e0c10";
     ctx.fillRect(0, 0, 256, 256);
 
-    // Subtle vertical ambient vignette so glass feels recessed in mahogany frame
     const vig = ctx.createLinearGradient(0, 0, 0, 256);
     vig.addColorStop(0.0, "rgba(0,0,0,0.42)");
     vig.addColorStop(0.28, "rgba(0,0,0,0.06)");
@@ -339,7 +352,6 @@ function createSmokedMirrorMap(): Texture {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, 256, 256);
 
-    // Soft feathered wide + narrow diagonal reflection bands (0% -> 13% -> 4% -> 0%)
     ctx.save();
     ctx.translate(128, 128);
     ctx.rotate(-0.46);
@@ -360,22 +372,66 @@ function createSmokedMirrorMap(): Texture {
     ctx.fillRect(25, -240, 80, 480);
     ctx.restore();
   }
-  return finishTexture(surf?.canvas ?? null, { srgb: true, clamp: true });
+  return surf?.canvas ?? null;
+}
+
+function getOrBuildProceduralBitmaps(): ProceduralCanvasCache {
+  if (cachedBitmaps) {
+    return cachedBitmaps;
+  }
+  const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+  const { walnutMap, walnutBump } = createWalnutCanvases();
+  const { leatherBump, leatherRoughness } = createLeatherCanvases();
+  cachedBitmaps = {
+    walnutMap,
+    walnutBump,
+    leatherBump,
+    leatherRoughness,
+    fabricBump: createFabricBumpCanvas(),
+    furBump: createFurBumpCanvas(),
+    lampHaloMap: createLampHaloCanvas(),
+    cardShadowMap: createCardShadowCanvas(),
+    barMirrorMap: createBarMirrorCanvas(),
+    smokedMirrorMap: createSmokedMirrorCanvas()
+  };
+  cachedBuildMs = typeof performance !== "undefined" ? performance.now() - t0 : 0;
+  return cachedBitmaps;
 }
 
 /**
- * Generates cached procedural PBR micro-textures for the 3D Lounge once per WebGL context.
- * Safely degrades to bare disposable Texture instances in headless/jsdom test environments.
+ * Generates procedural PBR micro-texture bitmaps ONCE per session and wraps them
+ * in fresh disposable `CanvasTexture` instances per WebGL context so `Lounge3DCanvas`
+ * and `Avatar3DPreview` never share mutable GPU texture handles across contexts.
  */
 export function createProceduralTextureSet(): ProceduralTextureSet {
-  const { walnutMap, walnutBump } = createWalnutTextures();
-  const { leatherBump, leatherRoughness } = createLeatherTextures();
-  const fabricBump = createFabricBump();
-  const furBump = createFurBump();
-  const lampHaloMap = createLampHaloMap();
-  const cardShadowMap = createCardShadowMap();
-  const barMirrorMap = createBarMirrorMap();
-  const smokedMirrorMap = createSmokedMirrorMap();
+  const bitmaps = getOrBuildProceduralBitmaps();
+
+  const walnutMap = finishTexture(bitmaps.walnutMap, {
+    srgb: true,
+    repeat: [4, 1.5]
+  });
+  const walnutBump = finishTexture(bitmaps.walnutBump, {
+    repeat: [4, 1.5]
+  });
+  const leatherBump = finishTexture(bitmaps.leatherBump, { repeat: [3, 2] });
+  const leatherRoughness = finishTexture(bitmaps.leatherRoughness, {
+    repeat: [3, 2]
+  });
+  const fabricBump = finishTexture(bitmaps.fabricBump, { repeat: [4, 4] });
+  const furBump = finishTexture(bitmaps.furBump, { repeat: [2, 2] });
+  const lampHaloMap = finishTexture(bitmaps.lampHaloMap, {
+    srgb: true,
+    clamp: true
+  });
+  const cardShadowMap = finishTexture(bitmaps.cardShadowMap, { clamp: true });
+  const barMirrorMap = finishTexture(bitmaps.barMirrorMap, {
+    srgb: true,
+    clamp: true
+  });
+  const smokedMirrorMap = finishTexture(bitmaps.smokedMirrorMap, {
+    srgb: true,
+    clamp: true
+  });
 
   return {
     walnutMap,

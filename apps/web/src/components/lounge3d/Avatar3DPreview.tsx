@@ -89,7 +89,9 @@ export default function Avatar3DPreview({
     };
     renderer.domElement.addEventListener("webglcontextlost", handleContextLost);
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const maxPreviewDpr =
+      typeof window !== "undefined" && window.innerWidth < 768 ? 1.15 : 1.5;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPreviewDpr));
     renderer.outputColorSpace = SRGBColorSpace;
     renderer.toneMapping = ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -166,6 +168,7 @@ export default function Avatar3DPreview({
 
     let rafId = 0;
     let lastTime = performance.now();
+    let lastRenderAt = 0;
     const startTime = lastTime;
 
     const renderOnce = () => {
@@ -232,6 +235,11 @@ export default function Avatar3DPreview({
         lastTime = now;
         return;
       }
+      // Cap idle turntable sway to 30fps; full 60fps while actively dragging
+      if (!orbitRef.current.dragging && now - lastRenderAt < 32) {
+        return;
+      }
+      lastRenderAt = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       const elapsed = (now - startTime) / 1000;

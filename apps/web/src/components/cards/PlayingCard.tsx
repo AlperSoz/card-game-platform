@@ -1,5 +1,5 @@
 import { Crown, Sparkles } from "lucide-react";
-import type { MouseEvent } from "react";
+import { memo, type MouseEvent } from "react";
 import type { CardInstance } from "@talo/engine";
 import {
   CARD_COLOR_PALETTE,
@@ -149,7 +149,7 @@ const SURFACE_CLASSES: Record<CardFaceId, string> = {
   "tournament-4color": "card-surface-tournament"
 };
 
-export function PlayingCard({
+export const PlayingCard = memo(function PlayingCard({
   card,
   size = "lg",
   selected = false,
@@ -539,4 +539,4 @@ export function PlayingCard({
       {content}
     </button>
   );
-}
+});

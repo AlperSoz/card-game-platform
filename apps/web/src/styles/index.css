@@ -175,6 +175,93 @@ textarea:focus-visible,
   background: #3b4050;
 }
 
+/* Tactile fast touch targets */
+button,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* GPU-composited card hover lift (desktop/fine pointers only) */
+@media (hover: hover) and (pointer: fine) {
+  .hand-card-interactive:hover {
+    transform: translate3d(0, var(--card-hover-y, 0px), 0)
+      rotate(var(--card-rot, 0deg)) scale(var(--card-scale, 1)) !important;
+  }
+}
+
+/* Mobile compositor optimization: eliminate costly backdrop-blur readbacks & multi-pass shadows */
+@media (max-width: 767px) {
+  .lounge-stage [class*="backdrop-blur"],
+  [data-table-view] [class*="backdrop-blur"],
+  header[class*="backdrop-blur"] {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .lounge-stage [class*="backdrop-blur"] {
+    background-color: rgba(15, 17, 23, 0.94);
+  }
+
+  header[class*="backdrop-blur"] {
+    background-color: rgba(14, 15, 18, 0.97);
+  }
+
+  .playing-card-shadow {
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  }
+
+  .playing-card-selected-shadow {
+    box-shadow: 0 6px 14px rgba(229, 184, 105, 0.32);
+  }
+
+  .table-felt {
+    box-shadow:
+      inset 0 0 0 1px var(--felt-rail-border),
+      0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+}
+
+/* Mobile landscape (e.g. 844×390 or ~320px Chrome sideways phone): reclaim full viewport height */
+@media (max-height: 520px) and (orientation: landscape) {
+  .talo-topbar-match {
+    display: none !important;
+  }
+
+  .talo-match-shell:not([data-fullscreen="true"]) {
+    height: 100dvh !important;
+    min-height: 0 !important;
+    padding: 0.2rem 0.4rem !important;
+    overflow: hidden !important;
+  }
+
+  .talo-match-hud {
+    padding: 0.15rem 0.5rem !important;
+    border-radius: 0.75rem !important;
+    flex-wrap: nowrap !important;
+  }
+
+  .talo-landscape-hide {
+    display: none !important;
+  }
+
+  .talo-action-bar {
+    padding: 0.2rem 0.5rem !important;
+    gap: 0.25rem !important;
+  }
+
+  .talo-action-bar button {
+    min-height: 1.75rem !important;
+    padding-top: 0.2rem !important;
+    padding-bottom: 0.2rem !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape), (hover: none) {
+  kbd {
+    display: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,5 +1,5 @@
 import { evaluateBestPokerHand, type PlayerViewState } from "@talo/engine";
-import { ArrowRight, Bot, FastForward, Trophy } from "lucide-react";
+import { ArrowRight, Bot, FastForward, Info, Trophy, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -16,6 +16,7 @@ import type {
   TableFeltId,
   TableViewMode
 } from "../../config/themes.js";
+import { useEffectiveTableView } from "../../hooks/useEffectiveTableView.js";
 import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion.js";
 import { useTableShortcuts } from "../../hooks/useTableShortcuts.js";
 import { playSoundEffect } from "../../lib/sound.js";
@@ -80,6 +81,8 @@ export function PokerTable({
   onSubmitIntent
 }: PokerTableProps) {
   const sound = useAppStore((s) => s.sound);
+  const isMatchFullscreen = useAppStore((s) => s.isMatchFullscreen);
+  const { isMobileLandscape } = useEffectiveTableView();
   const prefersReducedMotion = usePrefersReducedMotion();
   const peekRetryTimerRef = useRef<number | null>(null);
   const soundRef = useRef(sound);
@@ -119,6 +122,21 @@ export function PokerTable({
   );
   const [topUpOpen, setTopUpOpen] = useState<boolean>(false);
   const [topUpInput, setTopUpInput] = useState<number>(0);
+  const [showTableInfo, setShowTableInfo] = useState<boolean>(false);
+  const [potHoveredOrTapped, setPotHoveredOrTapped] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!showTableInfo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowTableInfo(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [showTableInfo]);
 
   // Dramatic all-in community card runout staging
   const [visibleCommunityCount, setVisibleCommunityCount] = useState<number>(
@@ -1209,55 +1227,134 @@ export function PokerTable({
 
   const is3d = tableViewMode === "lounge-3d";
 
-  // Compact HUD pills projected directly ABOVE the 5 pushed-forward community cards
+  // Unobtrusive hover/tap hotspot anchored directly over the center pot chips in 3D view.
+  // Permanent PRE-FLOP / Blinds / Pot pills are removed from center felt; see corner Info toggle instead!
+  const blindsLabel =
+    poker.format === "tournament"
+      ? `Lvl ${poker.blindLevelIndex + 1} · ${poker.currentSmallBlind}/${poker.currentBigBlind}${poker.currentAnte > 0 ? ` (${poker.currentAnte})` : ""}${poker.handsUntilNextBlindLevel !== null ? ` · ↑${poker.handsUntilNextBlindLevel}h` : ""}`
+      : `Blinds ${poker.currentSmallBlind}/${poker.currentBigBlind}`;
+
   const poker3dHudPills = (
-    <div className="pointer-events-auto flex max-w-[92vw] flex-wrap items-center justify-center gap-1.5 lg:flex-nowrap">
-      <span className="rounded-full border border-[var(--border-subtle)] bg-[#101218]/92 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] shadow-lg backdrop-blur-md">
-        {state.phase === "buy_in" ? "Buy-In" : streetBadgeText}
-      </span>
-
-      <span className="rounded-full border border-[var(--border-subtle)] bg-[#101218]/90 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--text-primary)] shadow-lg backdrop-blur-md">
-        {poker.format === "tournament"
-          ? `Lvl ${poker.blindLevelIndex + 1} · ${poker.currentSmallBlind}/${poker.currentBigBlind}${poker.currentAnte > 0 ? ` (${poker.currentAnte})` : ""}${poker.handsUntilNextBlindLevel !== null ? ` · ↑${poker.handsUntilNextBlindLevel}h` : ""}`
-          : `Blinds ${poker.currentSmallBlind}/${poker.currentBigBlind}`}
-      </span>
-
-      {casino.endAfterCurrentHand && (
-        <span className="rounded-full border border-[var(--status-danger)]/50 bg-[var(--status-danger)]/18 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#FCA5A5] backdrop-blur-sm">
-          Ending
-        </span>
+    <div className="pointer-events-auto relative flex flex-col items-center justify-center">
+      <button
+        type="button"
+        data-testid="poker-pot-hotspot"
+        aria-label={`Pot ${formatChips(poker.potTotal)} chips. Hover or tap for details.`}
+        aria-expanded={potHoveredOrTapped}
+        onMouseEnter={() => setPotHoveredOrTapped(true)}
+        onMouseLeave={() => setPotHoveredOrTapped(false)}
+        onFocus={() => setPotHoveredOrTapped(true)}
+        onBlur={() => setPotHoveredOrTapped(false)}
+        onClick={() => setPotHoveredOrTapped((cur) => !cur)}
+        className="h-14 w-28 cursor-pointer rounded-full bg-transparent transition hover:ring-1 hover:ring-[var(--accent-primary)]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+      />
+      {(potHoveredOrTapped || isRunoutActive) && (
+        <div className="pointer-events-auto absolute -top-8 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap">
+          {potHoveredOrTapped && (
+            <span
+              data-testid="poker-pot-tooltip"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/60 bg-[#101218]/95 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#F6D38B] shadow-xl backdrop-blur-md"
+            >
+              Pot {formatChips(poker.potTotal)}
+            </span>
+          )}
+          {potHoveredOrTapped &&
+            poker.allInPlayerIds.length > 0 &&
+            poker.pots.length > 1 &&
+            poker.pots.map((pot, idx) => (
+              <span
+                key={idx}
+                className="rounded-full border border-[var(--border-subtle)] bg-[#101218]/95 px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)] shadow-lg backdrop-blur-md"
+              >
+                {idx === 0 ? "Main" : `Side ${idx}`}: {formatChips(pot.amount)}
+              </span>
+            ))}
+          {isRunoutActive && (
+            <>
+              <span className="inline-flex animate-pulse items-center gap-1 rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)]/20 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-[var(--status-danger)]">
+                RUNOUT
+              </span>
+              <button
+                type="button"
+                onClick={handleSkipRunout}
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[#101218]/92 px-2 py-0.5 text-[10px] font-semibold text-[var(--text-primary)] backdrop-blur-md transition hover:border-[var(--accent-primary)]/60 hover:text-[var(--accent-primary)]"
+              >
+                <FastForward className="h-3 w-3" />
+                <span>Skip</span>
+              </button>
+            </>
+          )}
+        </div>
       )}
+    </div>
+  );
 
-      {isRunoutActive && (
-        <span className="inline-flex animate-pulse items-center gap-1 rounded-full border border-[var(--status-danger)]/60 bg-[var(--status-danger)]/20 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-[var(--status-danger)]">
-          RUNOUT
-        </span>
-      )}
+  // Subtle corner Info button + popover displaying Street, Format, Blinds & Pot cleanly out of the felt center
+  const poker3dInfoOverlay = (
+    <div className="pointer-events-auto absolute left-2.5 top-2.5 z-[28] flex flex-col items-start gap-1.5">
+      <button
+        type="button"
+        data-testid="poker-info-toggle"
+        aria-expanded={showTableInfo}
+        aria-label="Table blinds and pot info"
+        onClick={() => setShowTableInfo((cur) => !cur)}
+        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-lg backdrop-blur-md transition ${
+          showTableInfo
+            ? "border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+            : "border-[var(--accent-primary)]/40 bg-[#101218]/88 text-[var(--accent-primary)] hover:border-[var(--accent-primary)]/80 hover:bg-[#141822]/95"
+        }`}
+      >
+        {showTableInfo ? (
+          <X className="h-3.5 w-3.5" />
+        ) : (
+          <Info className="h-3.5 w-3.5" />
+        )}
+        <span className="hidden sm:inline talo-landscape-hide">Info</span>
+      </button>
 
-      <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)]/50 bg-[#101218]/92 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#F6D38B] shadow-lg backdrop-blur-md">
-        Pot {formatChips(poker.potTotal)}
-      </span>
-
-      {poker.allInPlayerIds.length > 0 &&
-        poker.pots.length > 1 &&
-        poker.pots.map((pot, idx) => (
-          <span
-            key={idx}
-            className="rounded-full border border-[var(--border-subtle)] bg-[#101218]/90 px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)] backdrop-blur-md"
-          >
-            {idx === 0 ? "Main" : `Side ${idx}`}: {formatChips(pot.amount)}
-          </span>
-        ))}
-
-      {isRunoutActive && (
-        <button
-          type="button"
-          onClick={handleSkipRunout}
-          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[#101218]/92 px-2 py-0.5 text-[10px] font-semibold text-[var(--text-primary)] backdrop-blur-md transition hover:border-[var(--accent-primary)]/60 hover:text-[var(--accent-primary)]"
+      {showTableInfo && (
+        <div
+          data-testid="poker-info-popover"
+          role="dialog"
+          aria-label="Texas Hold'em table info"
+          className="flex min-w-[184px] flex-col gap-1.5 rounded-xl border border-[var(--accent-primary)]/45 bg-[#101218]/95 p-3 text-left text-[11px] shadow-2xl backdrop-blur-md"
         >
-          <FastForward className="h-3 w-3" />
-          <span>Skip</span>
-        </button>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)]">
+              {state.phase === "buy_in" ? "Buy-In" : streetBadgeText}
+            </span>
+            <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[var(--text-muted)]">
+              {poker.format === "tournament" ? "Tournament" : "Cash Game"}
+            </span>
+          </div>
+          <div className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+            {blindsLabel}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]/70 pt-1.5 font-mono">
+            <span className="text-[var(--text-muted)]">Total Pot</span>
+            <span className="font-bold text-[#F6D38B]">
+              {formatChips(poker.potTotal)}
+            </span>
+          </div>
+          {poker.allInPlayerIds.length > 0 &&
+            poker.pots.length > 1 &&
+            poker.pots.map((pot, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--text-muted)]"
+              >
+                <span>{idx === 0 ? "Main Pot" : `Side Pot ${idx}`}</span>
+                <span className="text-[var(--text-primary)]">
+                  {formatChips(pot.amount)}
+                </span>
+              </div>
+            ))}
+          {casino.endAfterCurrentHand && (
+            <span className="mt-0.5 self-start rounded-full border border-[var(--status-danger)]/50 bg-[var(--status-danger)]/18 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[#FCA5A5]">
+              Ending after hand
+            </span>
+          )}
+        </div>
       )}
     </div>
   );
@@ -1734,7 +1831,7 @@ export function PokerTable({
                   action: "fold"
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--status-danger)]/55 bg-[#2a151b]/80 px-3.5 py-2 text-xs font-bold text-[#FCA5A5] transition hover:bg-[var(--status-danger)]/25 disabled:cursor-not-allowed disabled:opacity-65"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--status-danger)]/55 bg-[#2a151b]/80 px-3.5 py-2 text-xs font-bold text-[#FCA5A5] transition hover:bg-[var(--status-danger)]/25 disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0"
             >
               <span>Fold</span>
               <kbd
@@ -1755,7 +1852,7 @@ export function PokerTable({
                     action: "check"
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-5 py-2 text-xs font-bold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65"
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-5 py-2 text-xs font-bold text-[var(--text-primary)] transition hover:border-[var(--accent-primary)]/60 disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0"
               >
                 <span>Check</span>
                 <kbd
@@ -1775,7 +1872,7 @@ export function PokerTable({
                     action: "call"
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 px-5 py-2 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/24 disabled:cursor-not-allowed disabled:opacity-65"
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-primary)]/50 bg-[var(--accent-primary)]/14 px-5 py-2 text-xs font-bold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/24 disabled:cursor-not-allowed disabled:opacity-65 sm:min-h-0"
               >
                 <span>
                   {toCall >= (viewerSeat?.chips ?? 0) && toCall > 0
@@ -1882,7 +1979,7 @@ export function PokerTable({
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleBetOrRaise}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-65"
+                className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-xs font-bold text-[var(--accent-contrast)] transition hover:bg-[var(--accent-hover)] disabled:opacity-65 sm:min-h-0"
               >
                 <span>
                   {betTarget >= maxTotalBet
@@ -1916,7 +2013,15 @@ export function PokerTable({
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-start gap-2 py-0.5">
+    <div
+      className={`mx-auto flex w-full min-h-0 flex-1 flex-col justify-start ${
+        isMatchFullscreen
+          ? "max-w-none py-0"
+          : isMobileLandscape
+            ? "mt-1 max-w-6xl py-0"
+            : "max-w-6xl gap-2 py-0.5"
+      }`}
+    >
       {is3d ? (
         <LoungeTableStage
           feltId={feltId}
@@ -1952,6 +2057,7 @@ export function PokerTable({
           onWebGLFallback={onWebGLFallback}
           seats={loungeSeats}
           pokerHudSlot={poker3dHudPills}
+          overlaySlot={poker3dInfoOverlay}
           tableSurfaceSlot={poker3dSurfaceOverlay}
           bottomHandSlot={poker3dViewerHand}
           bottomDockSlot={pokerActionDock}

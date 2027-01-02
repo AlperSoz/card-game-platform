@@ -5,7 +5,7 @@ import type {
 } from "@talo/engine";
 import { Flame, Layers, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { SeatSlot } from "../../lib/table-layout.js";
 import {
   formatCardTemplateHint,
@@ -28,6 +28,7 @@ interface CenterPileProps {
   isViewerTurn: boolean;
   lastActorSlot?: SeatSlot | "viewer" | null | undefined;
   compact3dMode?: boolean | undefined;
+  hoverInfoOnly?: boolean | undefined;
   heldTrickWin?: {
     cards: PlayerViewState["activeTrick"]["plays"][number]["cards"];
     combo: PlayerViewState["activeTrick"]["plays"][number]["combo"];
@@ -56,13 +57,14 @@ function getEntryOffset(slot: SeatSlot | "viewer" | null | undefined): {
   }
 }
 
-export function CenterPile({
+export const CenterPile = memo(function CenterPile({
   state,
   definition,
   recentEvents,
   isViewerTurn,
   lastActorSlot = null,
   compact3dMode = false,
+  hoverInfoOnly = false,
   heldTrickWin = null,
   onDrawCard
 }: CenterPileProps) {
@@ -291,7 +293,7 @@ export function CenterPile({
     }
 
     return (
-      <div className="pointer-events-auto relative mx-auto flex w-max max-w-[90vw] flex-col items-center justify-center gap-1">
+      <div className="pointer-events-none relative mx-auto flex w-max max-w-[90vw] flex-col items-center justify-center gap-1">
         <div className="sr-only" aria-live="polite">
           {srTrickSummary}
         </div>
@@ -327,8 +329,11 @@ export function CenterPile({
               <Sparkles className="h-3 w-3 text-[var(--accent-primary)]" />
               Trick Won by {heldTrickWin.winnerName}
             </span>
-          ) : (
-            <>
+          ) : hoverInfoOnly ? null : (
+            <div
+              data-testid="trick-cards-tooltip"
+              className="flex flex-wrap items-center justify-center gap-1.5"
+            >
               {latestPlay && isBombCombo(latestPlay.combo) && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-primary)] bg-[var(--accent-primary)]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--accent-primary)] shadow backdrop-blur-sm">
                   <Flame className="h-3 w-3" />
@@ -367,7 +372,7 @@ export function CenterPile({
                   </span>
                 </span>
               )}
-            </>
+            </div>
           )}
 
           {partnerWonTrick && (
@@ -674,4 +679,4 @@ export function CenterPile({
       )}
     </div>
   );
-}
+});

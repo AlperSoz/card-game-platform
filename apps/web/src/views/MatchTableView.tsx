@@ -10,11 +10,16 @@ import {
   DoorOpen,
   Eye,
   LayoutGrid,
+  Maximize2,
   MessageSquare,
+  Minimize2,
+  Palette,
   RotateCcw,
   RotateCw,
   ScrollText,
   UserRound,
+  Volume2,
+  VolumeX,
   X
 } from "lucide-react";
 import { motion } from "motion/react";
@@ -31,6 +36,7 @@ import { DealingOverlay } from "../components/table/DealingOverlay.js";
 import { DeckCutOverlay } from "../components/table/DeckCutOverlay.js";
 import { RoundSummaryOverlay } from "../components/table/RoundSummaryOverlay.js";
 import { DEFAULT_AVATAR_CONFIG } from "@talo/protocol";
+import { preloadLoungeGlbAssets } from "../components/lounge3d/glb-assets.js";
 import { PlayingCard } from "../components/cards/PlayingCard.js";
 import { CenterPile } from "../components/table/CenterPile.js";
 import type { LoungeSeatViewModel } from "../components/table/LoungeSeatOverlay.js";
@@ -109,6 +115,8 @@ export function MatchTableView() {
   const playtestOrigin = useAppStore((s) => s.playtestOrigin);
   const builderSession = useAppStore((s) => s.builderSession);
   const isThemeDrawerOpen = useAppStore((s) => s.isThemeDrawerOpen);
+  const isMatchFullscreen = useAppStore((s) => s.isMatchFullscreen);
+  const setMatchFullscreen = useAppStore((s) => s.setMatchFullscreen);
   const chatMessages = useAppStore((s) => s.chatMessages);
   const unreadChatCount = useAppStore((s) => s.unreadChatCount);
   const latestFloatingChat = useAppStore((s) => s.latestFloatingChat);
@@ -133,6 +141,8 @@ export function MatchTableView() {
   );
   const respondJoinRequest = useAppStore((s) => s.respondJoinRequest);
   const toggleSoundMuted = useAppStore((s) => s.toggleSoundMuted);
+  const soundMuted = useAppStore((s) => s.sound.muted);
+  const openThemeDrawer = useAppStore((s) => s.openThemeDrawer);
   const toggleTableView = useAppStore((s) => s.toggleTableView);
   const theme = useAppStore((s) => s.theme);
   const viewerAvatar = useAppStore((s) => s.avatar);
@@ -140,7 +150,14 @@ export function MatchTableView() {
   const sendChatMessage = useAppStore((s) => s.sendChatMessage);
   const sendReaction = useAppStore((s) => s.sendReaction);
 
-  const { effectiveView, canUseLounge3d } = useEffectiveTableView();
+  const { effectiveView, canUseLounge3d, isNarrowMobile, isMobileLandscape } =
+    useEffectiveTableView();
+
+  useEffect(() => {
+    if (effectiveView === "lounge-3d") {
+      preloadLoungeGlbAssets();
+    }
+  }, [effectiveView]);
 
   const [wildPickerTarget, setWildPickerTarget] = useState<
     "color" | "suit" | null
@@ -149,6 +166,48 @@ export function MatchTableView() {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState(false);
   const [showEndSessionConfirm, setShowEndSessionConfirm] = useState(false);
   const [isSelfView, setIsSelfView] = useState(false);
+  const [trickHoveredOrTapped, setTrickHoveredOrTapped] = useState(false);
+  const [mobileHandCollapsed, setMobileHandCollapsed] = useState(false);
+  const enteredNativeFsRef = useRef(false);
+
+  const toggleMatchFullscreen = useCallback(() => {
+    if (useAppStore.getState().isMatchFullscreen) {
+      setMatchFullscreen(false);
+      enteredNativeFsRef.current = false;
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    } else {
+      setMatchFullscreen(true);
+      if (typeof document !== "undefined") {
+        document.documentElement
+          .requestFullscreen?.()
+          .then(() => {
+            enteredNativeFsRef.current = true;
+          })
+          .catch(() => {});
+      }
+    }
+  }, [setMatchFullscreen]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onFsChange = () => {
+      if (!document.fullscreenElement && enteredNativeFsRef.current) {
+        enteredNativeFsRef.current = false;
+        setMatchFullscreen(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      setMatchFullscreen(false);
+      if (enteredNativeFsRef.current && document.fullscreenElement) {
+        enteredNativeFsRef.current = false;
+        document.exitFullscreen?.().catch(() => {});
+      }
+    };
+  }, [setMatchFullscreen]);
   const [isPeekingHand, setIsPeekingHand] = useState(false);
   const [localWebGLFallback, setLocalWebGLFallback] = useState(false);
   const [skippedPlayerId, setSkippedPlayerId] = useState<string | null>(null);
@@ -209,6 +268,12 @@ export function MatchTableView() {
   const selfViewToggleRef = useRef<HTMLButtonElement>(null);
   const prevSelfViewRef = useRef(false);
   const displayState = matchState ?? postMatchResult?.finalState ?? null;
+
+  useEffect(() => {
+    if (displayState?.phase !== "playing") {
+      setMobileHandCollapsed(false);
+    }
+  }, [displayState?.phase]);
 
   useEffect(() => {
     if (prevSelfViewRef.current && !isSelfView) {
@@ -617,7 +682,9 @@ export function MatchTableView() {
     onToggleShortcuts: () =>
       setTableInfoTab((cur) => (cur === "shortcuts" ? null : "shortcuts")),
     onEscape: () => {
-      if (isSelfView) {
+      if (isMatchFullscreen) {
+        toggleMatchFullscreen();
+      } else if (isSelfView) {
         setIsSelfView(false);
       } else if (tableInfoTab !== null) {
         setTableInfoTab(null);
@@ -1155,10 +1222,38 @@ export function MatchTableView() {
     : undefined;
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] w-full max-w-full flex-col justify-between overflow-x-clip bg-[var(--bg-canvas)] px-3 pb-3 pt-3 sm:px-6">
+    <div
+      data-fullscreen={isMatchFullscreen ? "true" : undefined}
+      className={
+        isMatchFullscreen
+          ? "talo-match-shell flex h-[100dvh] w-full max-w-full flex-col overflow-hidden bg-[var(--bg-canvas)] p-0"
+          : "talo-match-shell flex min-h-[calc(100vh-2.75rem)] w-full max-w-full flex-col justify-between overflow-x-clip bg-[var(--bg-canvas)] px-2 pb-2 pt-2 sm:min-h-[calc(100vh-3.5rem)] sm:px-6 sm:pb-3 sm:pt-3"
+      }
+    >
+      {/* Floating exit control when in Fullscreen / Immersive mode */}
+      {isMatchFullscreen && (
+        <button
+          type="button"
+          data-testid="exit-fullscreen-btn"
+          aria-label="Exit fullscreen"
+          title="Exit fullscreen"
+          onClick={toggleMatchFullscreen}
+          className="fixed right-2.5 top-2.5 z-40 rounded-full border border-[var(--border-subtle)]/70 bg-[#0f1117]/75 p-2 text-[var(--text-muted)] opacity-70 backdrop-blur-sm transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] hover:opacity-100"
+        >
+          <Minimize2 className="h-4 w-4" />
+        </button>
+      )}
+
       {/* Compact Single-Row Table HUD */}
-      <div className="relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2.5 py-1.5 sm:px-3.5 lg:flex-nowrap">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2 lg:flex-nowrap">
+      {!isMatchFullscreen && (
+      <div className="talo-match-hud relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 px-2.5 py-1.5 sm:px-3.5 lg:flex-nowrap">
+        <div
+          className={`flex min-w-0 items-center gap-1.5 sm:gap-2 ${
+            isMobileLandscape
+              ? "flex-nowrap overflow-hidden"
+              : "flex-wrap lg:flex-nowrap"
+          }`}
+        >
           <span className="max-w-[140px] truncate font-['Space_Grotesk'] text-sm font-bold text-[var(--accent-primary)]">
             {displayState.presetName}
           </span>
@@ -1173,7 +1268,7 @@ export function MatchTableView() {
           </span>
           {hasTeams && (
             <div
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-0.5 text-[11px]"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] sm:px-2.5"
               aria-label="Team scoreboard"
             >
               {teams.map((team, idx) => {
@@ -1214,7 +1309,7 @@ export function MatchTableView() {
               ) : (
                 <RotateCcw className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
               )}
-              <span className="hidden sm:inline">
+              <span className="talo-landscape-hide hidden sm:inline">
                 {displayState.direction === 1 ? "Clockwise" : "Reversed"}
               </span>
             </span>
@@ -1236,14 +1331,21 @@ export function MatchTableView() {
           )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1 sm:gap-1.5 lg:flex-nowrap">
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1 sm:w-auto sm:shrink-0 sm:justify-end sm:gap-1.5 lg:flex-nowrap">
           {canUseLounge3d && (
             <button
               type="button"
               onClick={() => {
                 setIsSelfView(false);
                 setLocalWebGLFallback(false);
+                const switchingTo3d = effectiveView !== "lounge-3d";
                 toggleTableView(effectiveView);
+                if (switchingTo3d && isNarrowMobile) {
+                  const orient = screen.orientation as
+                    | (ScreenOrientation & { lock?: (o: string) => Promise<void> })
+                    | undefined;
+                  orient?.lock?.("landscape")?.catch?.(() => {});
+                }
               }}
               data-testid="toggle-table-view-btn"
               aria-label={
@@ -1300,7 +1402,36 @@ export function MatchTableView() {
             </button>
           )}
 
-          <QuickReactionsBar compact onSend={sendReaction} />
+          <div className="talo-landscape-hide hidden sm:inline-flex">
+            <QuickReactionsBar compact onSend={sendReaction} />
+          </div>
+
+          {isMobileLandscape && (
+            <>
+              <button
+                type="button"
+                onClick={toggleSoundMuted}
+                aria-label={soundMuted ? "Unmute sound" : "Mute sound"}
+                title={soundMuted ? "Unmute sound" : "Mute sound"}
+                className="inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+              >
+                {soundMuted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={openThemeDrawer}
+                aria-label="Table Appearance"
+                title="Table Appearance"
+                className="inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+              >
+                <Palette className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -1311,7 +1442,7 @@ export function MatchTableView() {
             className="relative inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
           >
             <MessageSquare className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-            <span className="hidden sm:inline">Chat</span>
+            <span className="talo-landscape-hide hidden sm:inline">Chat</span>
             {unreadChatCount > 0 && (
               <span className="rounded-full bg-[var(--status-danger)] px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-white">
                 {unreadChatCount > 9 ? "9+" : unreadChatCount}
@@ -1328,7 +1459,7 @@ export function MatchTableView() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
           >
             <ScrollText className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-            <span className="hidden sm:inline">Log</span>
+            <span className="talo-landscape-hide hidden sm:inline">Log</span>
             {logCount > 0 && (
               <span className="rounded-full bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-[var(--accent-primary)]">
                 {logCount}
@@ -1345,7 +1476,7 @@ export function MatchTableView() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)] sm:px-2.5"
           >
             <BookOpen className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
-            <span className="hidden sm:inline">Rules</span>
+            <span className="talo-landscape-hide hidden sm:inline">Rules</span>
           </button>
 
           {isCasinoMode && isHost && !isSpectator && matchState && !postMatchResult && (
@@ -1356,12 +1487,28 @@ export function MatchTableView() {
               className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)]/12 px-2 py-1 text-xs font-semibold text-[var(--accent-primary)] transition hover:bg-[var(--accent-primary)]/22 disabled:opacity-65 xl:px-2.5"
             >
               <span>
-                {displayState.casino?.endAfterCurrentHand
-                  ? "Ending…"
-                  : "End Session"}
+                {displayState.casino?.endAfterCurrentHand ? (
+                  "Ending…"
+                ) : (
+                  <>
+                    <span className="sm:hidden">End</span>
+                    <span className="hidden sm:inline">End Session</span>
+                  </>
+                )}
               </span>
             </button>
           )}
+
+          <button
+            type="button"
+            data-testid="toggle-fullscreen-btn"
+            onClick={toggleMatchFullscreen}
+            aria-label="Enter fullscreen"
+            title="Fullscreen"
+            className="inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--accent-primary)]/45 hover:text-[var(--text-primary)]"
+          >
+            <Maximize2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+          </button>
 
           <button
             type="button"
@@ -1370,10 +1517,11 @@ export function MatchTableView() {
             className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)] transition hover:border-[var(--status-danger)]/50 hover:text-[#FCA5A5]"
           >
             <DoorOpen className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Leave</span>
+            <span className="talo-landscape-hide hidden sm:inline">Leave</span>
           </button>
         </div>
       </div>
+      )}
 
       {/* Host Join Request Banner (live mid-match moderation) */}
       {isHost && room && room.pendingJoinRequests.length > 0 && (
@@ -1547,7 +1695,15 @@ export function MatchTableView() {
       ) : (
         <>
           {effectiveView === "lounge-3d" ? (
-            <div className="mx-auto my-1.5 flex w-full max-w-6xl flex-1 flex-col justify-center gap-2">
+            <div
+              className={`mx-auto flex w-full min-h-0 flex-1 flex-col justify-center ${
+                isMatchFullscreen
+                  ? "max-w-none"
+                  : isMobileLandscape
+                    ? "mt-1 max-w-6xl"
+                    : "my-1.5 max-w-6xl gap-2"
+              }`}
+            >
               <LoungeTableStage
                 feltId={theme.feltId}
                 cardBackId={theme.cardBackId}
@@ -1589,16 +1745,45 @@ export function MatchTableView() {
                 seats={lounge3dSeats}
                 trickHudSlot={
                   displayState.phase === "playing" ? (
-                    <CenterPile
-                      state={displayState}
-                      definition={definition}
-                      recentEvents={recentEvents}
-                      isViewerTurn={isViewerTurn}
-                      lastActorSlot={lastActorSlot}
-                      compact3dMode
-                      heldTrickWin={heldTrickWin}
-                      onDrawCard={() => void submitIntent({ type: "draw_card" })}
-                    />
+                    definition?.playRules.mode === "match_top" ? (
+                      <CenterPile
+                        state={displayState}
+                        definition={definition}
+                        recentEvents={recentEvents}
+                        isViewerTurn={isViewerTurn}
+                        lastActorSlot={lastActorSlot}
+                        compact3dMode
+                        heldTrickWin={heldTrickWin}
+                        onDrawCard={() => void submitIntent({ type: "draw_card" })}
+                      />
+                    ) : (
+                      <div className="pointer-events-none relative flex flex-col items-center">
+                        <div className="pointer-events-none absolute bottom-full mb-1.5">
+                          <CenterPile
+                            state={displayState}
+                            definition={definition}
+                            recentEvents={recentEvents}
+                            isViewerTurn={isViewerTurn}
+                            lastActorSlot={lastActorSlot}
+                            compact3dMode
+                            hoverInfoOnly={!trickHoveredOrTapped}
+                            heldTrickWin={heldTrickWin}
+                            onDrawCard={() => void submitIntent({ type: "draw_card" })}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="trick-cards-hotspot"
+                          aria-label="Inspect played cards"
+                          onMouseEnter={() => setTrickHoveredOrTapped(true)}
+                          onMouseLeave={() => setTrickHoveredOrTapped(false)}
+                          onFocus={() => setTrickHoveredOrTapped(true)}
+                          onBlur={() => setTrickHoveredOrTapped(false)}
+                          onClick={() => setTrickHoveredOrTapped((v) => !v)}
+                          className="pointer-events-auto h-20 w-44 cursor-pointer rounded-full bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/60"
+                        />
+                      </div>
+                    )
                   ) : undefined
                 }
                 tableSurfaceSlot={
@@ -1669,13 +1854,21 @@ export function MatchTableView() {
                         sortMode={handSortMode}
                         colorOnly={isColorOnly}
                         firstPersonMode
+                        hideSortBar={isMobileLandscape && displayState.phase === "playing"}
+                        compactLandscape={isMobileLandscape}
+                        collapsed={isMobileLandscape && mobileHandCollapsed}
                         onPeekChange={setIsPeekingHand}
                         openingRequiredCardId={openingRequiredCardId}
                         highlightedCardIds={exchangeHighestIds}
                         highlightBadge="Highest"
                         dimmedCardIds={dimmedCardIds}
                         disabledCardIds={exchangeDisabledIds}
-                        onToggleCard={toggleCardSelection}
+                        onToggleCard={(cardId) => {
+                          if (isMobileLandscape && mobileHandCollapsed) {
+                            setMobileHandCollapsed(false);
+                          }
+                          toggleCardSelection(cardId);
+                        }}
                         onSetSelectedCardIds={setSelectedCardIds}
                         onReorderCards={setCustomCardOrder}
                         onClearSelection={clearSelectedCards}
@@ -1686,9 +1879,22 @@ export function MatchTableView() {
                 }
                 bottomDockSlot={
                   !isSpectator && displayState.phase === "playing" ? (
-                    <div className="mx-auto w-full max-w-3xl">
+                    <div className={`mx-auto w-full ${isMobileLandscape ? "max-w-full" : "max-w-3xl"}`}>
                       <ActionBar
                         embedded3d
+                        embeddedSortControls={
+                          isMobileLandscape
+                            ? {
+                                sortMode: handSortMode,
+                                colorOnly: isColorOnly,
+                                handCollapsed: mobileHandCollapsed,
+                                onToggleHandCollapsed: () =>
+                                  setMobileHandCollapsed((v) => !v),
+                                onChangeSortMode: setHandSortMode,
+                                onClearSelection: clearSelectedCards
+                              }
+                            : undefined
+                        }
                         state={displayState}
                         definition={definition}
                         selectedCount={selectedCardIds.length}
@@ -1707,9 +1913,9 @@ export function MatchTableView() {
             </div>
           ) : (
             /* Classic Oval Felt Arena + Perimeter Seating */
-            <div className="mx-auto my-3 flex w-full max-w-6xl flex-1 flex-col justify-center">
+            <div className="mx-auto my-1.5 flex w-full max-w-6xl flex-1 flex-col justify-center sm:my-3">
             {/* Mobile / Tablet compact opponent row (< lg avoids cramped 768px side overlaps) */}
-            <div className="mb-2 flex flex-wrap items-center justify-center gap-2 lg:hidden">
+            <div className="mb-1.5 flex flex-wrap items-center justify-center gap-1.5 sm:mb-2 sm:gap-2 lg:hidden">
               {opponents.map((opp) => {
                 const lobbyPlayer = room?.players.find(
                   (p) => p.playerId === opp.playerId

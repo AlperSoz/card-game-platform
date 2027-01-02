@@ -4,6 +4,7 @@ import {
   CanvasTexture,
   Group,
   LinearFilter,
+  LinearMipmapLinearFilter,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -86,10 +87,10 @@ export interface SeatAnchorLookup {
   seatYawBySeatId?: ReadonlyMap<string, number> | undefined;
 }
 
-const CARD_W = 0.34;
-const CARD_H = 0.48;
+const CARD_W = 0.41;
+const CARD_H = 0.58;
 const CARD_T = 0.006;
-export const POKER_CARD_SCALE = 0.82;
+export const POKER_CARD_SCALE = 0.86;
 
 function hashString(input: string): number {
   let h = 2166136261 >>> 0;
@@ -157,23 +158,25 @@ function getCardInkColor(card: CardInstance, faceId: CardFaceId): string {
   if (is4C && card.suit === "diamonds") return "#1D4ED8";
   if (is4C && card.suit === "clubs") return "#047857";
   if (card.suit === "hearts" || card.suit === "diamonds") {
-    return isNoir ? "#FF7A85" : "#C42533";
+    return isNoir ? "#FF7A85" : "#C81E2B";
   }
   if (card.suit === "spades" || card.suit === "clubs") {
-    return isNoir ? "#F4F5F7" : "#151820";
+    return isNoir ? "#F4F5F7" : "#11141B";
   }
-  if (card.color === "red") return isNoir ? "#FF7A85" : "#C42533";
+  if (card.color === "red") return isNoir ? "#FF7A85" : "#C81E2B";
   if (card.color === "blue") return isNoir ? "#60A5FA" : "#1D4ED8";
   if (card.color === "green") return isNoir ? "#34D399" : "#047857";
   if (card.color === "yellow") return isNoir ? "#FBBF24" : "#B45309";
-  return isNoir ? "#F0C97E" : "#151820";
+  return isNoir ? "#F0C97E" : "#11141B";
 }
 
 export function renderCardFaceTexture(
   card: CardInstance,
   faceId: CardFaceId,
   emblemImages: ReadonlyMap<string, HTMLImageElement>,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  texWidth = 512,
+  texHeight = 720
 ): Texture {
   if (typeof document === "undefined") {
     return new Texture();
@@ -181,33 +184,36 @@ export function renderCardFaceTexture(
   const w = 512;
   const h = 720;
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = texWidth;
+  canvas.height = texHeight;
   const ctx = canvas.getContext("2d");
   if (!ctx) return new Texture();
+  if (texWidth !== w || texHeight !== h) {
+    ctx.scale(texWidth / w, texHeight / h);
+  }
 
   const isNoir = faceId === "noir-slate";
   const isGilded = faceId === "royal-gilded";
   const is4C = faceId === "tournament-4color";
 
-  // Matte warm stock tuned to avoid glare under pendant lighting
+  // Crisp warm ivory stock tuned to stay sharp & legible under pendant lighting
   const bgColor = isNoir
     ? "#1A1E28"
     : isGilded
-      ? "#ECE3CE"
+      ? "#FBF6E8"
       : is4C
-        ? "#ECEAE4"
-        : "#E9E3D7";
+        ? "#F9F8F4"
+        : "#FAF7F0";
   ctx.fillStyle = bgColor;
   ctx.fillRect(0, 0, w, h);
 
   drawRoundedRect(ctx, 10, 10, w - 20, h - 20, 32);
   ctx.strokeStyle = isNoir
-    ? "rgba(229, 184, 105, 0.5)"
+    ? "rgba(229, 184, 105, 0.65)"
     : isGilded
-      ? "rgba(176, 128, 48, 0.72)"
-      : "rgba(21, 24, 32, 0.18)";
-  ctx.lineWidth = isGilded ? 8 : 5;
+      ? "rgba(176, 128, 48, 0.85)"
+      : "rgba(18, 21, 28, 0.38)";
+  ctx.lineWidth = isGilded ? 9 : 7;
   ctx.stroke();
 
   if (isGilded) {
@@ -288,27 +294,33 @@ export function renderCardFaceTexture(
     ctx.font = "800 208px Space Grotesk, sans-serif";
     ctx.fillText(label, w / 2, h / 2 + 100);
   } else {
-    // High-contrast JUMBO tabletop layout: top-half bold rank + suit read cleanly even from 3D angle!
+    // High-contrast JUMBO tabletop layout: top-left vertical corner index (rank + suit directly underneath)
+    // stays readable even when fanned tightly in 5–10 card straights!
     const rankStr = card.rank;
     const isTen = rankStr === "10";
 
-    // Huge bold top-left / top-half rank & suit
+    // Bold top-left rank + crisp suit pip directly below it (stays clear of court frame!)
     ctx.fillStyle = ink;
     ctx.textAlign = "left";
-    ctx.font = `800 ${isTen ? 168 : 196}px Space Grotesk, Inter, sans-serif`;
-    ctx.fillText(rankStr, isTen ? 28 : 40, 190);
+    ctx.font = `900 ${isTen ? 148 : 178}px Space Grotesk, Inter, sans-serif`;
+    ctx.fillText(rankStr, isTen ? 24 : 34, 158);
 
+    ctx.textAlign = "center";
+    ctx.font = "bold 98px serif";
+    ctx.fillText(suitSym, isTen ? 104 : 86, 254);
+
+    // Top-right suit pip for exposed right-most cards
     ctx.textAlign = "right";
-    ctx.font = "bold 156px serif";
-    ctx.fillText(suitSym, w - 36, 182);
+    ctx.font = "bold 148px serif";
+    ctx.fillText(suitSym, w - 34, 162);
 
     // Subtle hairline separator beneath header band
     ctx.strokeStyle = isNoir
       ? "rgba(229, 184, 105, 0.22)"
-      : "rgba(21, 24, 32, 0.1)";
+      : "rgba(18, 21, 28, 0.10)";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(38, 224);
+    ctx.moveTo(188, 224);
     ctx.lineTo(w - 38, 224);
     ctx.stroke();
 
@@ -320,12 +332,12 @@ export function renderCardFaceTexture(
 
     if (courtEmb) {
       ctx.save();
-      drawRoundedRect(ctx, 88, 252, w - 176, 386, 20);
+      drawRoundedRect(ctx, 88, 276, w - 176, 360, 20);
       ctx.clip();
       if (!isNoir) ctx.globalCompositeOperation = "multiply";
-      ctx.drawImage(courtEmb, 88, 252, w - 176, 386);
+      ctx.drawImage(courtEmb, 88, 276, w - 176, 360);
       ctx.restore();
-      drawRoundedRect(ctx, 88, 252, w - 176, 386, 20);
+      drawRoundedRect(ctx, 88, 276, w - 176, 360, 20);
       ctx.strokeStyle = isGilded
         ? "rgba(176, 128, 48, 0.6)"
         : "rgba(21, 24, 32, 0.16)";
@@ -353,7 +365,9 @@ export function renderCardFaceTexture(
 
   const tex = new CanvasTexture(canvas);
   tex.colorSpace = SRGBColorSpace;
-  tex.minFilter = LinearFilter;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.generateMipmaps = true;
   tex.anisotropy = Math.max(1, Math.min(8, maxAnisotropy));
   tex.needsUpdate = true;
   return tex;
@@ -432,6 +446,8 @@ export function createLoungeTableCardsController(
   options?: {
     dimensions?: TableDimensions | undefined;
     maxAnisotropy?: number | undefined;
+    texWidth?: number | undefined;
+    texHeight?: number | undefined;
     onEmblemsUpdated?: (() => void) | undefined;
     onTextureLoaded?: (() => void) | undefined;
   }
@@ -445,6 +461,8 @@ export function createLoungeTableCardsController(
   const dims = options?.dimensions ?? TABLE_DIMENSIONS;
   const anchors = getScaledFeltAnchors(dims);
   const maxAnisotropy = options?.maxAnisotropy ?? 4;
+  const texWidth = options?.texWidth ?? 512;
+  const texHeight = options?.texHeight ?? 720;
 
   const loader = new TextureLoader();
   let cardFaceId: CardFaceId = initialCardFaceId;
@@ -456,7 +474,9 @@ export function createLoungeTableCardsController(
   const shadowGeo = new PlaneGeometry(CARD_W * 1.18, CARD_H * 1.14);
 
   const edgeMat = new MeshStandardMaterial({
-    color: 0xd9d1c0,
+    color: 0xeae3d5,
+    emissive: 0x3b352c,
+    emissiveIntensity: 0.28,
     roughness: 0.85,
     metalness: 0.0
   });
@@ -551,7 +571,9 @@ export function createLoungeTableCardsController(
             card,
             cardFaceId,
             emblemImages,
-            maxAnisotropy
+            maxAnisotropy,
+            texWidth,
+            texHeight
           );
           faceTexCache.set(cacheKey, next);
           replaced.set(cacheKey, { next, prev });
@@ -597,7 +619,9 @@ export function createLoungeTableCardsController(
       card,
       cardFaceId,
       emblemImages,
-      maxAnisotropy
+      maxAnisotropy,
+      texWidth,
+      texHeight
     );
     faceTexCache.set(cacheKey, created);
     return created;
@@ -641,8 +665,10 @@ export function createLoungeTableCardsController(
     // Synthetic hole/fold cards bind `backMat` on BOTH faces so zero blank white slab can ever flash!
     const topMat = isSyntheticFaceDown ? backMat : faceMat;
     const mesh = new Mesh(cardGeo, [edgeMat, edgeMat, topMat, backMat, edgeMat, edgeMat]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    // Cards rely on baked felt contact shadows (`cardShadowMap`) and skip shadow receiving
+    // to prevent grazing-angle shadow acne / black rim flicker on thin front card edges.
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     cardGroup.add(mesh);
 
     // Only attach soft contact shadow when requested (bottom-layer cards directly on felt!)
@@ -782,12 +808,12 @@ export function createLoungeTableCardsController(
       const m = new Mesh(cardGeo, [edgeMat, edgeMat, backMat, backMat, edgeMat, edgeMat]);
       m.position.set(
         Math.sin(i * 1.4) * 0.004,
-        0.004 + i * 0.006,
+        0.010 + i * 0.006,
         Math.cos(i * 1.7) * 0.004
       );
       m.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.03;
-      m.castShadow = true;
-      m.receiveShadow = true;
+      m.castShadow = false;
+      m.receiveShadow = false;
       drawStackVisual.add(m);
     }
   };
@@ -854,14 +880,14 @@ export function createLoungeTableCardsController(
             seats.seatOriginBySeatId.get(play.actorId) ?? anchors.viewerOrigin;
           const count = play.cards.length;
           const spread = isLatest
-            ? Math.min(0.33, count > 1 ? 1.32 / (count - 1) : 0)
-            : Math.min(0.19, count > 1 ? 0.78 / (count - 1) : 0);
+            ? Math.min(0.39, count > 1 ? 1.56 / (count - 1) : 0)
+            : Math.min(0.22, count > 1 ? 0.90 / (count - 1) : 0);
 
           // Wider natural scattered pile for older plays, ALL completely flat on felt (`tilt: 0`)!
           const scatterX = isLatest ? 0 : (seedX - 0.5) * 0.86;
           const scatterZ = isLatest ? 0.04 : (seedZ - 0.5) * 0.50;
           const scatterYaw = isLatest ? 0 : (seedR - 0.5) * 1.36;
-          const baseY = 0.004 + playIdx * 0.007;
+          const baseY = 0.010 + playIdx * 0.012;
 
           play.cards.forEach((card, cIdx) => {
             const key = `trick:${play.playKey}:${card.instanceId}`;
@@ -874,7 +900,7 @@ export function createLoungeTableCardsController(
 
             const target = {
               x: anchors.trickCenter.x + scatterX + t * spread + cJitterX,
-              y: baseY + cIdx * 0.0045,
+              y: baseY + cIdx * 0.006,
               z:
                 anchors.trickCenter.z +
                 scatterZ +
@@ -957,7 +983,7 @@ export function createLoungeTableCardsController(
         }
 
         const dCount = dealerCardsToRender.length;
-        const dStep = dCount >= 4 ? 0.25 : dCount === 3 ? 0.31 : 0.38;
+        const dStep = dCount >= 4 ? 0.30 : dCount === 3 ? 0.37 : 0.44;
         dealerCardsToRender.forEach((card, idx) => {
           const isSyntheticHole =
             card.instanceId === SYNTHETIC_HOLE_CARD.instanceId;
@@ -968,7 +994,7 @@ export function createLoungeTableCardsController(
           const t = dCount > 1 ? idx - (dCount - 1) / 2 : 0;
           const target = {
             x: anchors.dealerCard.x + t * dStep,
-            y: 0.004 + idx * 0.0045,
+            y: 0.010 + idx * 0.006,
             z: anchors.dealerCard.z,
             yaw: 0,
             tilt: 0,
@@ -1043,7 +1069,7 @@ export function createLoungeTableCardsController(
           seatGroup.hands.forEach((hand, hIdx) => {
             const hOff = hCount > 1 ? (hIdx - (hCount - 1) / 2) * 0.44 : 0;
             const cCount = hand.cards.length;
-            const cardStep = cCount >= 5 ? 0.105 : cCount === 4 ? 0.118 : cCount === 3 ? 0.165 : 0.205;
+            const cardStep = cCount >= 5 ? 0.125 : cCount === 4 ? 0.14 : cCount === 3 ? 0.195 : 0.24;
             hand.cards.forEach((card, cIdx) => {
               const key = `bj:seat:${seatGroup.seatId}:${hand.handId}:${card.instanceId}`;
               nextKeys.add(key);
@@ -1051,7 +1077,7 @@ export function createLoungeTableCardsController(
               const lateral = hOff + t * cardStep;
               const target = {
                 x: anchor.x + rightX * lateral,
-                y: 0.004 + cIdx * 0.0045,
+                y: 0.010 + cIdx * 0.006,
                 z: anchor.z + rightZ * lateral,
                 yaw: seatYaw - t * 0.05,
                 tilt: 0,
@@ -1098,14 +1124,14 @@ export function createLoungeTableCardsController(
         spec.viewerHands.forEach((hand, hIdx) => {
           const hOff = vHandsCount > 1 ? (hIdx - (vHandsCount - 1) / 2) * 0.94 : 0;
           const cCount = hand.cards.length;
-          const vStep = cCount >= 4 ? 0.25 : cCount === 3 ? 0.31 : 0.38;
+          const vStep = cCount >= 4 ? 0.30 : cCount === 3 ? 0.37 : 0.44;
           hand.cards.forEach((card, cIdx) => {
             const key = `bj:viewer:${hand.handId}:${card.instanceId}`;
             nextKeys.add(key);
             const t = cCount > 1 ? cIdx - (cCount - 1) / 2 : 0;
             const target = {
               x: anchors.viewerCard.x + hOff + t * vStep,
-              y: 0.005 + cIdx * 0.0045,
+              y: 0.010 + cIdx * 0.006,
               z: anchors.viewerCard.z,
               yaw: -t * 0.04,
               tilt: 0,
@@ -1225,7 +1251,7 @@ export function createLoungeTableCardsController(
             const sr = hashString(key + "mr") - 0.5;
             const target = {
               x: anchors.pokerMuck.x + sx * 0.16,
-              y: 0.004 + muckIdx * 0.0038,
+              y: 0.010 + muckIdx * 0.005,
               z: anchors.pokerMuck.z + sz * 0.11,
               yaw: sr * 1.1,
               tilt: 0,
@@ -1280,8 +1306,8 @@ export function createLoungeTableCardsController(
             nextKeys.add(key);
             const t = vCount > 1 ? cIdx - (vCount - 1) / 2 : 0;
             const target = {
-              x: anchors.pokerViewerCards.x + t * 0.13,
-              y: 0.005 + cIdx * 0.0045,
+              x: anchors.pokerViewerCards.x + t * 0.155,
+              y: 0.010 + cIdx * 0.006,
               z: anchors.pokerViewerCards.z,
               yaw: -t * 0.10,
               tilt: 0,
@@ -1403,9 +1429,9 @@ export function createLoungeTableCardsController(
             const isWin = spec.winningCardIds.has(card.instanceId);
             const t = cCount > 1 ? cIdx - (cCount - 1) / 2 : 0;
             const target = {
-              x: anchor.x + rightX * (t * 0.195),
+              x: anchor.x + rightX * (t * 0.23),
               y: isWin ? 0.018 : 0.004 + cIdx * 0.0045,
-              z: anchor.z + rightZ * (t * 0.195),
+              z: anchor.z + rightZ * (t * 0.23),
               yaw: seatYaw - t * 0.06,
               tilt: 0,
               flip: 0

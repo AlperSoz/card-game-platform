@@ -10,7 +10,6 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  MeshPhysicalMaterial,
   MeshStandardMaterial,
   Object3D,
   SphereGeometry,
@@ -257,15 +256,13 @@ function makeFabricMat(
   roughness: number,
   sheen: number,
   bumpMap?: Texture | null
-): MeshPhysicalMaterial {
-  return new MeshPhysicalMaterial({
+): MeshStandardMaterial {
+  const sheenLift = Math.min(0.16, sheen);
+  return new MeshStandardMaterial({
     color,
-    roughness: Math.max(0.66, roughness),
-    metalness: 0.03,
-    sheen: Math.min(0.16, sheen),
-    sheenRoughness: 0.82,
-    sheenColor: color,
-    envMapIntensity: 0.13,
+    roughness: Math.max(0.62, roughness - sheenLift * 0.25),
+    metalness: 0.04,
+    envMapIntensity: 0.22 + sheenLift * 0.4,
     bumpMap: bumpMap ?? null,
     bumpScale: 0.012
   });
@@ -287,12 +284,11 @@ function addExpressiveEyes(
   scleraScaleY?: number
 ): void {
   const scleraMat = makeMat(scleraColor, 0.16, 0.03);
-  const irisMat = new MeshPhysicalMaterial({
+  const irisMat = new MeshStandardMaterial({
     color: irisColor,
-    roughness: 0.10,
-    metalness: 0.12,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.08
+    roughness: 0.08,
+    metalness: 0.18,
+    envMapIntensity: 1.1
   });
   const pupilMat = makeMat(0x0d0e12, 0.08, 0.1);
   const glintMat = new MeshBasicMaterial({ color: 0xfffaf0 });
@@ -496,11 +492,11 @@ export function buildProceduralSeatActor(
     tex?.fabricBump
   );
   const trousersMat = makeFabricMat(trousersColor, 0.78, 0.08, tex?.fabricBump);
-  const shoeMat = new MeshPhysicalMaterial({
+  const shoeMat = new MeshStandardMaterial({
     color: 0x16110f,
-    roughness: 0.30,
-    metalness: 0.08,
-    clearcoat: 0.42
+    roughness: 0.22,
+    metalness: 0.14,
+    envMapIntensity: 0.9
   });
   const limbMat = makeMat(
     limbColor,
@@ -725,11 +721,11 @@ export function buildProceduralSeatActor(
       localCreatedInstanced.push(linkInst);
       torsoGroup.add(linkInst);
     } else if (avatar.jewelry === "jewelry-ruby-cravat") {
-      const rubyMat = new MeshPhysicalMaterial({
+      const rubyMat = new MeshStandardMaterial({
         color: 0xd63644,
-        roughness: 0.1,
-        metalness: 0.15,
-        clearcoat: 1.0
+        roughness: 0.08,
+        metalness: 0.25,
+        envMapIntensity: 1.25
       });
       localCreatedMats.push(rubyMat);
       const bg = new RoundedBoxGeometry(0.088, 0.012, 0.016, 2, 0.004);
@@ -743,11 +739,11 @@ export function buildProceduralSeatActor(
       gem.position.set(0, 0.36, 0.252);
       torsoGroup.add(gem);
     } else if (avatar.jewelry === "jewelry-deco-brooch") {
-      const diaMat = new MeshPhysicalMaterial({
+      const diaMat = new MeshStandardMaterial({
         color: 0xe8f3ff,
         roughness: 0.06,
-        metalness: 0.5,
-        clearcoat: 1.0
+        metalness: 0.55,
+        envMapIntensity: 1.35
       });
       localCreatedMats.push(diaMat);
       const bg = new SphereGeometry(0.032, 10, 10);
@@ -786,14 +782,12 @@ export function buildProceduralSeatActor(
     const pantherMat = makeMat(0x242a38, 0.68, 0.08, tex?.furBump, 0.012);
     const pantherPadMat = makeMat(0x363d50, 0.64, 0.05, tex?.furBump, 0.008);
     // Rich PBR vertex-color fur material reading Blender's baked feathered fur & raycast AO!
-    const animalFurVcMat = new MeshPhysicalMaterial({
+    const animalFurVcMat = new MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: isHound ? 0.66 : 0.78,
-      metalness: 0.02,
-      sheen: 0.28,
-      sheenRoughness: 0.72,
-      envMapIntensity: 0.24,
+      roughness: isHound ? 0.64 : 0.76,
+      metalness: 0.03,
+      envMapIntensity: 0.34,
       bumpMap: tex?.furBump ?? null,
       bumpScale: 0.014
     });
@@ -804,11 +798,11 @@ export function buildProceduralSeatActor(
     });
     const skinMat = makeMat(skinColors.base, 0.84, 0.01);
     const lipMat = makeMat(skinColors.lip, 0.72, 0.02);
-    const noseMat = new MeshPhysicalMaterial({
+    const noseMat = new MeshStandardMaterial({
       color: 0x151212,
-      roughness: 0.14,
-      metalness: 0.12,
-      clearcoat: 0.85
+      roughness: 0.12,
+      metalness: 0.18,
+      envMapIntensity: 1.05
     });
     localCreatedMats.push(
       foxMat,
@@ -936,11 +930,11 @@ export function buildProceduralSeatActor(
       }
 
       if (!options.isDealer && avatar.jewelry === "jewelry-pearl-studs") {
-        const pearlMat = new MeshPhysicalMaterial({
+        const pearlMat = new MeshStandardMaterial({
           color: 0xfaf6ec,
-          roughness: 0.14,
-          metalness: 0.12,
-          clearcoat: 0.9
+          roughness: 0.12,
+          metalness: 0.16,
+          envMapIntensity: 1.1
         });
         const pg = new SphereGeometry(0.02, 10, 8);
         localCreatedMats.push(pearlMat);
@@ -1057,14 +1051,14 @@ export function buildProceduralSeatActor(
     headGroup.add(bridge);
     addTempleArms(isAnimal ? 0.22 : 0.20, tortMat, 0.036);
   } else if (eyewearId === "eyewear-amber-aviators") {
-    const lensMat = new MeshPhysicalMaterial({
+    const lensMat = new MeshStandardMaterial({
       color: 0xe3a23a,
       roughness: 0.06,
-      metalness: 0.22,
+      metalness: 0.25,
       transparent: true,
       opacity: 0.30,
       depthWrite: false,
-      clearcoat: 1.0
+      envMapIntensity: 1.2
     });
     const lg = new SphereGeometry(0.056, 16, 12);
     const rg = new TorusGeometry(0.056, 0.008, 10, 24);
@@ -1279,7 +1273,7 @@ export function buildProceduralSeatActor(
       card.position.set(t * 0.048, 0.105 + Math.abs(t) * -0.008, zCentered);
       card.rotation.z = -t * 0.22;
       card.rotation.x = -0.04;
-      card.castShadow = true;
+      card.castShadow = false;
       cardFanGroup.add(card);
     }
     syncLeftArmPose(visible);

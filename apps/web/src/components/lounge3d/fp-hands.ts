@@ -5,7 +5,6 @@ import {
   CylinderGeometry,
   Group,
   Mesh,
-  MeshPhysicalMaterial,
   MeshStandardMaterial,
   SphereGeometry,
   Texture
@@ -78,27 +77,25 @@ export function createFirstPersonHandsRig(
   group.add(leftAnchor);
   group.add(rightAnchor);
 
-  const skinMat = new MeshPhysicalMaterial({
+  const skinMat = new MeshStandardMaterial({
     color: SKIN_HEX[initialAvatar.base] ?? 0xe2be9f,
-    roughness: 0.78,
+    roughness: 0.84,
     metalness: 0.01,
-    sheen: 0.06,
-    sheenRoughness: 0.80,
+    envMapIntensity: 0.22,
     bumpMap: null,
     bumpScale: 0.014
   });
-  const clawMat = new MeshPhysicalMaterial({
+  const clawMat = new MeshStandardMaterial({
     color: 0x16141a,
-    roughness: 0.36,
-    metalness: 0.08,
-    clearcoat: 0.28
+    roughness: 0.28,
+    metalness: 0.14,
+    envMapIntensity: 0.9
   });
-  const sleeveMat = new MeshPhysicalMaterial({
+  const sleeveMat = new MeshStandardMaterial({
     color: OUTFIT_SLEEVE_HEX[initialAvatar.outfit] ?? 0x262c3a,
-    roughness: 0.76,
-    metalness: 0.03,
-    sheen: 0.14,
-    sheenRoughness: 0.82,
+    roughness: 0.74,
+    metalness: 0.04,
+    envMapIntensity: 0.24,
     bumpMap: textures?.fabricBump ?? null,
     bumpScale: 0.012
   });
@@ -309,15 +306,13 @@ export function createFirstPersonHandsRig(
     const nextBump = isAnimal ? (textures?.furBump ?? null) : null;
     const hasBump = Boolean(nextBump);
     skinMat.bumpMap = nextBump;
-    skinMat.roughness = isAnimal ? 0.90 : 0.86;
-    skinMat.sheen = isAnimal ? 0.34 : 0.04;
-    skinMat.sheenRoughness = isAnimal ? 0.78 : 0.85;
+    skinMat.roughness = isAnimal ? 0.88 : 0.84;
+    skinMat.envMapIntensity = isAnimal ? 0.32 : 0.22;
     const skinVc = getExistingVc(skinMat);
     if (skinVc) {
       skinVc.color.copy(skinMat.color);
       skinVc.roughness = skinMat.roughness;
-      skinVc.sheen = skinMat.sheen;
-      skinVc.sheenRoughness = skinMat.sheenRoughness;
+      skinVc.envMapIntensity = skinMat.envMapIntensity;
       skinVc.bumpMap = nextBump;
       if (hasBump !== lastHadBump) skinVc.needsUpdate = true;
     }
@@ -327,15 +322,15 @@ export function createFirstPersonHandsRig(
     }
 
     sleeveMat.color.setHex(OUTFIT_SLEEVE_HEX[avatar.outfit] ?? 0x262c3a);
-    sleeveMat.sheen =
+    sleeveMat.envMapIntensity =
       avatar.outfit === "outfit-crimson-tux" || avatar.outfit === "outfit-emerald-jacket"
-        ? 0.20
-        : 0.14;
+        ? 0.30
+        : 0.22;
     cuffMat.visible = avatar.outfit !== "outfit-noir-turtleneck";
     const sleeveVc = getExistingVc(sleeveMat);
     if (sleeveVc) {
       sleeveVc.color.copy(sleeveMat.color);
-      sleeveVc.sheen = sleeveMat.sheen;
+      sleeveVc.envMapIntensity = sleeveMat.envMapIntensity;
     }
     const cuffVc = getExistingVc(cuffMat);
     if (cuffVc) {
@@ -375,12 +370,12 @@ export function createFirstPersonHandsRig(
       const faceMat = new MeshStandardMaterial({
         map: tex,
         color: 0xffffff,
-        emissive: 0x26231e,
+        emissive: 0x1c1914,
         emissiveMap: tex,
-        emissiveIntensity: 0.28,
-        roughness: 0.88,
+        emissiveIntensity: 0.14,
+        roughness: 0.92,
         metalness: 0.0,
-        envMapIntensity: 0.16
+        envMapIntensity: 0.08
       });
       heldCardTextures.push(tex);
       heldCardMats.push(faceMat);
@@ -421,15 +416,15 @@ export function createFirstPersonHandsRig(
       if (hasHeld3dCards) {
         // Real 3D cards lifted cleanly left of Flop Slot 0 with visible supporting seamless palm!
         leftAnchor.position.set(
-          (isWideCamera ? -0.32 : -0.28) + swayX,
-          (isWideCamera ? -0.205 : -0.195) + swayY + peekLiftY,
-          -0.66 + peekCloseZ
+          (isWideCamera ? -0.34 : -0.31) + swayX,
+          (isWideCamera ? -0.215 : -0.205) + swayY + peekLiftY,
+          -0.68 + peekCloseZ
         );
         leftAnchor.rotation.set(0.08 + (isPeeking ? 0.08 : 0), 0.16, -0.04);
-        leftAnchor.scale.setScalar(isWideCamera ? 0.72 : 0.76);
+        leftAnchor.scale.setScalar(isWideCamera ? 0.68 : 0.72);
 
-        const rightY = isWideCamera ? -0.165 : -0.16;
-        const rightX = isWideCamera ? 0.34 : 0.32;
+        const rightY = isWideCamera ? -0.175 : -0.17;
+        const rightX = isWideCamera ? 0.35 : 0.33;
         rightAnchor.position.set(
           rightX - swayX * 0.6,
           rightY + swayY * 0.6 + reachArc * 0.10,
